@@ -45,9 +45,18 @@ const english: Catalogue = {
   "app.outsideTauri": "The interface is running outside the desktop shell; nothing is connected.",
 
   "reader.opening": "Opening the document…",
-  "reader.close": "Close the reader",
   "reader.failed": "The document could not be opened: {message}",
   "reader.fallback": "Open it with the system viewer",
+  // S7–S9 of `odd/tasks/reader.md`: the work and its controls in the window's own bar.
+  "reader.back": "Back to the library",
+  "reader.jump": "Go to the page",
+  "reader.zoom": "Zoom level",
+  "reader.fit.page": "Fit page",
+  "reader.fit.width": "Fit width",
+  "reader.fit.auto": "Automatic",
+  "reader.concentrate": "Read in full screen",
+  "reader.concentration": "Concentration",
+  "reader.exitConcentration": "Leave concentration",
 
   "window.controls": "Window controls",
   "window.minimize": "Minimise",
@@ -319,9 +328,18 @@ const spanish: Catalogue = {
     "La interfaz se está ejecutando fuera del entorno de escritorio; no hay nada conectado.",
 
   "reader.opening": "Abriendo el documento…",
-  "reader.close": "Cerrar",
   "reader.failed": "No se pudo abrir el documento: {message}",
   "reader.fallback": "Abrirlo con el visor del sistema",
+  // S7–S9: la obra y sus controles en la barra de la ventana.
+  "reader.back": "Volver a la biblioteca",
+  "reader.jump": "Ir a la página",
+  "reader.zoom": "Nivel de zoom",
+  "reader.fit.page": "Ajustar a la página",
+  "reader.fit.width": "Ajustar al ancho",
+  "reader.fit.auto": "Automático",
+  "reader.concentrate": "Leer en pantalla completa",
+  "reader.concentration": "Concentración",
+  "reader.exitConcentration": "Salir de concentración",
 
   "window.controls": "Controles de la ventana",
   "window.minimize": "Minimizar",

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { catalogues } from "./i18n";
 import {
   DEFAULT_WINDOW_LAYOUT,
@@ -11,11 +11,24 @@ import {
   loadWindowPreset,
   navMode,
   RESTORE_WINDOW_LAYOUT,
+  setWindowFullscreen,
   WINDOW_LAYOUT_CHANGED_EVENT,
   windowControls,
   windowLayouts,
   type PresetInvoke,
 } from "./window";
+
+/**
+ * The window API's own fullscreen call, recorded instead of performed.
+ *
+ * `setWindowFullscreen` reaches `@tauri-apps/api/window` through a dynamic import, exactly as `invoke`
+ * reaches its module, so the window is faked here rather than a Tauri global being planted: what the
+ * test asks is that the call goes to the WINDOW (`setFullscreen`) and not to the stored layout.
+ */
+const fullscreen = vi.hoisted(() => ({ set: vi.fn(async (_value: boolean) => {}) }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ label: "main", setFullscreen: fullscreen.set }),
+}));
 
 describe("the window controls", () => {
   // S4 of `odd/tasks/desktop-chrome.md` and R6 of the same record: the four controls, minimise first
@@ -233,5 +246,62 @@ describe("the remembered window preset", () => {
     }) as PresetInvoke;
 
     await expect(loadWindowPreset(invoke)).rejects.toThrow("the database could not be opened");
+  });
+});
+
+/**
+ * S8 of `odd/tasks/reader.md`: concentration puts the WINDOW in fullscreen, which is a different state
+ * from the stored layout.
+ *
+ * They are easy to confuse — both make the window larger — and confusing them is what would leave a
+ * reader who left concentration in a window sized for three cards, or a reader who entered it still
+ * looking at a titled window on the compositor's work area. The call therefore goes to the window API's
+ * `setFullscreen`, with the boolean that says which way, and never to `set_window_layout`.
+ */
+describe("concentration's fullscreen", () => {
+  it("puts the window in fullscreen and takes it out again, through the window's own API", async () => {
+    await setWindowFullscreen(true);
+    expect(fullscreen.set).toHaveBeenLastCalledWith(true);
+
+    await setWindowFullscreen(false);
+    expect(fullscreen.set).toHaveBeenLastCalledWith(false);
+  });
+});
+
+/**
+ * S7–S9's words: every control the reader adds to the window's bar is named by the catalogue, in both
+ * languages, and no two languages share a sentence. A missing key renders the key itself, which reads as
+ * a control with a name only a programmer can read — so presence is the assertion, not merely truthiness.
+ */
+describe("the reader's controls in the window's bar", () => {
+  const keys = [
+    "reader.back",
+    "reader.jump",
+    "reader.zoom",
+    "reader.fit.page",
+    "reader.fit.width",
+    "reader.fit.auto",
+    "reader.concentrate",
+    "reader.concentration",
+    "reader.exitConcentration",
+  ] as const;
+
+  it("names each of them in both languages, differently", () => {
+    for (const key of keys) {
+      expect(catalogues.en[key]?.trim(), key).toBeTruthy();
+      expect(catalogues.es[key]?.trim(), key).toBeTruthy();
+      expect(catalogues.en[key], key).not.toBe(key);
+      expect(catalogues.es[key], key).not.toBe(key);
+      expect(catalogues.es[key], key).not.toBe(catalogues.en[key]);
+    }
+  });
+
+  // The three fit rules are one control's choices: a reader who reads the menu must be able to tell them
+  // apart, or the control offers the same word three times.
+  it("names the three fit rules differently from each other", () => {
+    const labels = ["reader.fit.page", "reader.fit.width", "reader.fit.auto"].map(
+      (key) => catalogues.es[key],
+    );
+    expect(new Set(labels).size).toBe(labels.length);
   });
 });

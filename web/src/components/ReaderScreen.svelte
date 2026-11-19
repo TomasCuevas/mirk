@@ -5,19 +5,24 @@
   // anything; `../lib/reader-source` owns the bytes and never draws. This file is the small piece
   // between them: it holds the loading state, the failure state, and the way out.
   //
-  // It takes the window (S3). The window's own bar above it stays, because the window is undecorated
-  // and that bar is the only way to move or close it; what goes away is the navigation and the screens.
+  // It takes the window (S3), and it also takes the window's bar (S7–S9): the work's cover, title and
+  // author, the page field, the zoom and the way into concentration are drawn by `WindowBar`, which is
+  // the window's ONE strip. This screen PUBLISHES that bar state up (through `onBar`) instead of owning
+  // a strip of its own, because the state behind every control on it is the reader's: the zoom belongs to
+  // the page view, the page typed in the field is clamped by this document, and concentration changes what
+  // this screen draws. The bar draws it; nothing about it is duplicated here.
   //
   // The chrome is the margin (design/pdf-reader/03-margins.html): the page number and the progress rail
   // live in a gutter beside the paper, so nothing ever covers the document — the one thing a reader is
-  // looking at. The controls sit in the top bar and the percentage in the bottom one, both outside the
-  // page's own width.
-  import { onMount } from "svelte";
+  // looking at. The percentage stays in the bottom strip, outside the page's own width, and concentration
+  // puts even that away.
+  import { onMount, untrack } from "svelte";
   import ReaderPages from "./ReaderPages.svelte";
   import { openReaderDocument, type ReaderSource } from "../lib/reader-source";
   import { invoke } from "../lib/tauri";
   import { createPageRecorder } from "../lib/reader-progress";
   import { createReadingSession } from "../lib/reader-session";
+  import { setWindowFullscreen, type ReaderBar, type ReaderFit } from "../lib/window";
   import type { LibraryEntry } from "../lib/library";
   import type { Translate } from "../lib/i18n";
 
@@ -26,6 +31,7 @@
     t,
     onClose,
     onFallback,
+    onBar,
   }: {
     entry: LibraryEntry;
     /** The interface's word catalogue. */
@@ -34,6 +40,8 @@
     onClose: () => void;
     /** Opens the document with the system's own application, when the reader cannot lay it out. */
     onFallback: () => void;
+    /** Publishes what the window's bar draws while this document is open (S7–S9). */
+    onBar?: (bar: ReaderBar) => void;
   } = $props();
 
   /** The loaded document, or `null` while it is still being opened. */
@@ -47,48 +55,65 @@
   let currentPage = $state(0);
   /** The document's own cover, as a URL the webview can load, or `null` while it is unknown. */
   let cover = $state<string | null>(null);
-  /** Whether the footer is asking for a page number. */
-  let asking = $state(false);
-  /** What the reader typed in the footer. */
-  let typed = $state("");
   /** The page the reader asked to jump to, zero-based; the page view scrolls to it and it is cleared. */
   let jumpToPage = $state<number | null>(null);
-  /** Whether the zoom menu is open. */
-  let zooming = $state(false);
   /** The fit rule in force, and the percentage when the reader named one instead. */
-  let fitMode = $state<"page" | "width" | "auto">("auto");
+  let fitMode = $state<ReaderFit>("auto");
   let pinned = $state<number | null>(null);
   /** The ladder the menu offers, the same one the design has. */
   const ladder = [50, 70, 85, 100, 125, 150, 175, 200, 300, 400];
-  const fitLabels: Record<"page" | "width" | "auto", string> = {
-    page: "Fit Page",
-    width: "Fit Width",
-    auto: "Automatic",
-  };
   /** What the button says: the rule in force, or the percentage the reader chose. */
-  const zoomLabel = $derived(pinned !== null ? `${pinned}%` : fitLabels[fitMode]);
+  const zoomLabel = $derived(
+    pinned !== null ? `${pinned}%` : t(`reader.fit.${fitMode}`),
+  );
+
+  /**
+   * S8: concentration. No chrome at all — no bar, no footer, no gutter — and the window in real
+   * fullscreen, which is a different state from the stored `auto` layout.
+   */
+  let concentrating = $state(false);
+  /** Whether the way out is showing; it fades after two still seconds and comes back with the pointer. */
+  let pillVisible = $state(true);
+  let pillTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Shows the way out, and starts the stillness that hides it again. */
+  function revealPill(): void {
+    if (!concentrating) return;
+    pillVisible = true;
+    if (pillTimer !== null) clearTimeout(pillTimer);
+    pillTimer = setTimeout(() => {
+      pillTimer = null;
+      pillVisible = false;
+    }, 2000);
+  }
+
+  /** Enters concentration: the chrome leaves and the way out shows itself first. */
+  function concentrate(): void {
+    concentrating = true;
+    pillVisible = true;
+    revealPill();
+  }
+
   /** How wide the paper is actually drawn, reported by the page view; `null` until it knows. */
   let pageWidth = $state<number | null>(null);
 
-  /** The page view's imperative handle, for the controls that belong to this bar. */
+  /** The page view's imperative handle, for the controls that live in the window's bar. */
   let pages = $state<{
     zoomBy: (direction: "in" | "out") => void;
     setScale: (value: number) => void;
-    fitTo: (mode: "page" | "width" | "auto") => void;
+    fitTo: (mode: ReaderFit) => void;
   } | null>(null);
 
-  /** Applies a fit rule and closes the menu. */
-  function chooseFit(mode: "page" | "width" | "auto"): void {
+  /** Applies a fit rule. The menu that named it closes itself; this is the rule, not the menu. */
+  function chooseFit(mode: ReaderFit): void {
     fitMode = mode;
     pinned = null;
-    zooming = false;
     pages?.fitTo(mode);
   }
 
   /** Applies a named percentage; a percentage is an instruction, not a hint. */
   function choosePercent(value: number): void {
     pinned = value;
-    zooming = false;
     pages?.setScale(value / 100);
   }
   /** The document's page count, when the library knows it. */
@@ -116,23 +141,64 @@
   let session: ReturnType<typeof createReadingSession> | null = null;
 
   /**
-   * Sends the typed page to the page view.
+   * Sends the page the reader typed to the page view.
    *
    * The number the reader types is one-based, like every page number they see; the view speaks zero-based
-   * offsets, so the conversion happens here and nowhere else. A number outside the document is clamped to
-   * its own ends rather than refused: the reader meant a page, and the nearest real one is the answer.
+   * offsets, so the conversion happens here and nowhere else — the bar that collects the number hands it
+   * over untouched. A number outside the document is clamped to its own ends rather than refused: the
+   * reader meant a page, and the nearest real one is the answer.
    */
-  function jump(): void {
-    // `bind:value` on a number input hands back a NUMBER, so the field is stringified before it is parsed:
+  function jump(asked: string | number): void {
+    // `bind:value` on a number input hands back a NUMBER, so the value is stringified before it is parsed:
     // calling `.trim()` on it threw inside the handler and the button did nothing at all.
-    const asked = Number.parseInt(String(typed).trim(), 10);
-    asking = false;
-    typed = "";
-    if (!Number.isFinite(asked)) return;
-    const last = total === null ? asked : total;
-    const page = Math.min(Math.max(asked, 1), Math.max(last, 1));
+    const value = Number.parseInt(String(asked).trim(), 10);
+    if (!Number.isFinite(value)) return;
+    const last = total === null ? value : total;
+    const page = Math.min(Math.max(value, 1), Math.max(last, 1));
     jumpToPage = page - 1;
   }
+
+  // S7–S9: the window's bar is drawn by `WindowBar`, and what it draws is reported up from here. The
+  // effect reads only state that belongs to this screen, so a repaint of the shell cannot feed back into
+  // it — the bar is a projection of the reader, never a second copy. The call itself is untracked: the
+  // shell stores what it is handed and will re-render, and subscribing to its callback would turn that
+  // re-render into another publish, and that publish into another render.
+  $effect(() => {
+    const bar: ReaderBar = {
+      onBack: onClose,
+      cover,
+      title: entry.title,
+      byline: entry.authors.join(", "),
+      zoom: {
+        label: zoomLabel,
+        fit: fitMode,
+        pinned,
+        ladder,
+        onFit: chooseFit,
+        onPercent: choosePercent,
+      },
+      onJump: jump,
+      concentrating,
+      onConcentrate: concentrate,
+    };
+    untrack(() => onBar?.(bar));
+  });
+
+  // S8: concentration is REAL fullscreen, which is the window's own state and not the stored layout. The
+  // effect's cleanup is what makes leaving unconditional: Esc, the pill's button, or the reader closing
+  // all end with the same `setFullscreen(false)`, so no way out can leave the shell hidden behind a
+  // fullscreen window.
+  $effect(() => {
+    if (!concentrating) return;
+    void setWindowFullscreen(true).catch((error: unknown) => {
+      console.error("the window could not be made fullscreen", error);
+    });
+    return () => {
+      void setWindowFullscreen(false).catch((error: unknown) => {
+        console.error("the window could not leave fullscreen", error);
+      });
+    };
+  });
 
   onMount(() => {
     // A screen that is replaced before the document settles must not keep it: the loader owns a worker
@@ -159,13 +225,26 @@
       session?.interact();
       syncActivity();
     };
+    // S8: Esc leaves concentration, wherever the focus is — the reader is looking at the page, not at a
+    // control, so the way out cannot depend on what has focus.
+    const onKeydown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && concentrating) {
+        concentrating = false;
+      }
+    };
+    // The way out is revealed by movement, which is the one gesture that says "I am still here".
+    const onPointerMove = (): void => {
+      revealPill();
+    };
 
     document.addEventListener("visibilitychange", syncActivity);
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", syncActivity);
     window.addEventListener("wheel", onInteraction, { passive: true });
     window.addEventListener("keydown", onInteraction);
+    window.addEventListener("keydown", onKeydown);
     window.addEventListener("pointerdown", onInteraction);
+    window.addEventListener("pointermove", onPointerMove);
 
     // The page and the document are asked for at the same time: the reader must not open at page one and
     // then jump, and the store's answer is needed before the page view exists.
@@ -207,7 +286,13 @@
       window.removeEventListener("blur", syncActivity);
       window.removeEventListener("wheel", onInteraction);
       window.removeEventListener("keydown", onInteraction);
+      window.removeEventListener("keydown", onKeydown);
       window.removeEventListener("pointerdown", onInteraction);
+      window.removeEventListener("pointermove", onPointerMove);
+      if (pillTimer !== null) {
+        clearTimeout(pillTimer);
+        pillTimer = null;
+      }
       // The last page of a session is the one a resume needs, so it is written before the recorder goes
       // away rather than lost with the quiet period it was waiting out.
       void recorder?.flush();
@@ -229,65 +314,10 @@
   });
 </script>
 
-<section class="screen" aria-label={entry.title}>
-  <header class="top">
-    {#if cover !== null}
-      <img class="cover" src={cover} alt="" aria-hidden="true" />
-    {:else}
-      <span class="mark" aria-hidden="true"></span>
-    {/if}
-    <div class="meta">
-      <p class="title">{entry.title}</p>
-      {#if entry.authors.length > 0}
-        <p class="byline">{entry.authors.join(", ")}</p>
-      {/if}
-    </div>
-    <div class="zoom">
-      <button
-        class="zoom-button"
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={zooming}
-        onclick={() => (zooming = !zooming)}
-      >
-        {zoomLabel} <span class="caret" aria-hidden="true">▾</span>
-      </button>
-      {#if zooming}
-        <div class="zoom-menu" role="listbox" aria-label="Zoom">
-          {#each ["page", "width", "auto"] as const as mode (mode)}
-            <button
-              class="opt"
-              type="button"
-              role="option"
-              aria-selected={pinned === null && fitMode === mode}
-              onclick={() => chooseFit(mode)}
-            >
-              <span>{fitLabels[mode]}</span><span class="dot"></span>
-            </button>
-          {/each}
-          <div class="sep" role="presentation"></div>
-          {#each ladder as value (value)}
-            <button
-              class="opt"
-              type="button"
-              role="option"
-              aria-selected={pinned === value}
-              onclick={() => choosePercent(value)}
-            >
-              <span>{value}%</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
-    <button
-      class="close-icon"
-      type="button"
-      onclick={onClose}
-      aria-label={t("reader.close")}
-      title={t("reader.close")}>✕</button
-    >
-  </header>
+<section class="screen" class:concentrating aria-label={entry.title}>
+  <!-- S7: there is no header of its own. The work's cover, title and author, the page field and the zoom
+       live in the WINDOW's bar (`WindowBar`), published from here — one strip, so the paper gains the
+       height the reader's second one used to take. -->
 
   {#if failure !== null}
     <div class="state">
@@ -299,14 +329,17 @@
   {:else}
     <div class="body">
       <div class="frame">
-      <!-- The margin does the bookkeeping: where you are, the rail, and how long the book is. It is
-           decoration for a sighted reader — `ReaderPages` keeps the live region that announces the same
-           page to assistive technology — so it is hidden from the accessibility tree on purpose. -->
-      <aside class="gutter" aria-hidden="true">
-        <span class="page">{currentPage + 1}</span>
-        <span class="rail"><i style:height={`${percent ?? 0}%`}></i></span>
-        <span class="total">{total ?? "—"}{#if total !== null}<em>Páginas</em>{/if}</span>
-      </aside>
+      <!-- S8: concentration has no gutter either. The paper is the whole screen. -->
+      {#if !concentrating}
+        <!-- The margin does the bookkeeping: where you are, the rail, and how long the book is. It is
+             decoration for a sighted reader — `ReaderPages` keeps the live region that announces the same
+             page to assistive technology — so it is hidden from the accessibility tree on purpose. -->
+        <aside class="gutter" aria-hidden="true">
+          <span class="page">{currentPage + 1}</span>
+          <span class="rail"><i style:height={`${percent ?? 0}%`}></i></span>
+          <span class="total">{total ?? "—"}{#if total !== null}<em>Páginas</em>{/if}</span>
+        </aside>
+      {/if}
       <div class="stage" style:--page-width={pageWidth === null ? null : `${pageWidth}px`}>
         <ReaderPages
           document={source.document}
@@ -325,32 +358,53 @@
       </div>
     </div>
 
-    <footer class="foot">
-      {#if asking}
-        <form class="ask" onsubmit={(event) => { event.preventDefault(); jump(); }}>
-          <label class="ask-label" for="reader-jump">Ir a la página</label>
-          <input
-            id="reader-jump"
-            class="ask-input"
-            type="number"
-            min="1"
-            max={total ?? undefined}
-            bind:value={typed}
-            onblur={() => { asking = false; typed = ""; }}
-          />
-        </form>
-      {:else}
-        <button class="jump" type="button" onclick={() => (asking = true)}
-          ><span class="jump-icon" aria-hidden="true">⇥</span>Ir a la página…</button
+    <!-- S9: the footer keeps the meter and the percentage. The page field moved into the window's bar,
+         with the rest of the controls that act on the document; the footer is only the reading position
+         now. S8: concentration puts the footer away as well — no chrome at all. -->
+    {#if !concentrating}
+      <footer class="foot">
+        {#if percent !== null}
+          <div class="progress" role="img" aria-label="{percent} % del libro leído">
+            <span class="meter"><i style:width={`${percent}%`}></i></span>
+            <span class="percent">{percent} %</span>
+          </div>
+        {/if}
+      </footer>
+    {/if}
+  {/if}
+
+  <!-- S8: the way out of concentration. Not a bar: a pill at the top centre that appears when the pointer
+       moves and fades after two still seconds, so the paper is all that is left to look at. Esc is shown
+       as the key it is; the button is the same way out for anyone who does not know the key. -->
+  {#if concentrating}
+    <div class="concentration" class:hidden={!pillVisible} role="status">
+      <span>{t("reader.concentration")}</span>
+      <kbd>Esc</kbd>
+      <button
+        type="button"
+        aria-label={t("reader.exitConcentration")}
+        title={t("reader.exitConcentration")}
+        onclick={() => (concentrating = false)}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
         >
-      {/if}
-      {#if percent !== null}
-        <div class="progress" role="img" aria-label="{percent} % del libro leído">
-          <span class="meter"><i style:width={`${percent}%`}></i></span>
-          <span class="percent">{percent} %</span>
-        </div>
-      {/if}
-    </footer>
+          <path d="M9 4H4v5" />
+          <path d="M15 4h5v5" />
+          <path d="M15 20h5v-5" />
+          <path d="M9 20H4v-5" />
+        </svg>
+      </button>
+    </div>
   {/if}
 </section>
 
@@ -373,173 +427,22 @@
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
-  }
-
-  .top {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3, 12px);
-    padding: 10px 14px;
-  }
-
-  /* The mark, not a logo: it stands in for a cover that could not be rendered. */
-  .mark {
-    flex: none;
-    width: 20px;
-    height: 26px;
-    border-radius: var(--r-xs, 4px);
-    background: var(--brand);
-  }
-
-  /* The book's own cover, at the size of a spine label: enough to recognise the title next to it. */
-  .cover {
-    flex: none;
-    width: 20px;
-    height: 26px;
-    object-fit: cover;
-    border-radius: var(--r-xs, 4px);
-    border: 1px solid var(--line);
-    background: var(--surface-1);
-  }
-
-  .meta {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .title {
-    margin: 0;
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
-    color: var(--fg);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* The one loud control on this screen: leaving is the only thing here that is not reading. */
-  /* Author under the title once the window has the room for it; nothing else changes with width. */
-  .byline {
-    display: none;
-    margin: 1px 0 0;
-    font-size: var(--text-xs);
-    color: var(--fg-subtle);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* The zoom is a menu, as in the design: one control that names the rule in force, and a list under it.
-     It replaced three controls (−, the level, +) that said less and took the same room. */
-  .zoom {
+    /* The way out of concentration floats over the paper, so this surface is its containing block. */
     position: relative;
-    flex: none;
   }
 
-  .zoom-button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 26px;
-    padding: 0 10px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm, 6px);
-    background: var(--surface-1);
-    color: var(--fg);
-    font: inherit;
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
+  /* S8: concentration is the paper and nothing else. The panel's own frame is chrome too — a border and a
+     rounded corner around a fullscreen window read as a window inside the screen — so it goes with the
+     bars, and the gutter's column with it. */
+  .screen.concentrating {
+    background: transparent;
+    border-color: transparent;
+    border-radius: 0;
   }
 
-  .zoom-button .caret {
-    font-size: 9px;
-    color: var(--fg-muted);
-  }
-
-  .zoom-menu {
-    position: absolute;
-    top: 32px;
-    right: 0;
-    z-index: 5;
-    min-width: 176px;
-    padding: 6px;
-    background: #14101d;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md, 8px);
-    box-shadow: var(--shadow-modal);
-  }
-
-  .opt {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    height: 26px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--r-sm, 6px);
-    background: none;
-    color: var(--fg-muted);
-    font: inherit;
-    font-size: var(--text-xs);
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .opt:hover {
-    background: var(--surface-2);
-    color: var(--fg);
-  }
-
-  .opt[aria-selected="true"] {
-    color: var(--fg);
-  }
-
-  .opt .dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.16);
-  }
-
-  .opt[aria-selected="true"] .dot {
-    background: var(--success);
-    box-shadow: 0 0 0 2px rgba(143, 214, 180, 0.22);
-  }
-
-  .sep {
-    height: 1px;
-    margin: 6px 8px;
-    background: var(--line);
-  }
-
-  /* Leaving is an icon: it was a white pill that competed with the book's title for the same row. */
-  .close-icon {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm, 6px);
-    background: var(--surface-1);
-    color: var(--fg-muted);
-    font: inherit;
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-
-  .close-icon:hover {
-    color: var(--fg);
-    background: var(--surface-2);
-  }
-
-  .close-icon:focus-visible {
-    outline: 2px solid var(--line-focus);
-    outline-offset: 2px;
+  .screen.concentrating .frame {
+    --gutter: 0px;
+    max-width: none;
   }
 
   /* `minmax(0, 1fr)` on BOTH axes is what makes the page view scrollable: with an `auto` row the stack
@@ -692,53 +595,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .jump-icon {
-    font-size: 9px;
-    color: var(--fg-subtle);
-  }
-
-  /* The one action the footer carries: jumping is the only way to move without scrolling. */
-  .jump {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 10px 3px 8px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-full, 999px);
-    background: var(--surface-1);
-    color: var(--fg-muted);
-    font: inherit;
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-
-  .jump:hover {
-    border-color: var(--line-strong);
-    color: var(--fg);
-  }
-
-  .ask {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .ask-label {
-    color: var(--fg-subtle);
-  }
-
-  .ask-input {
-    width: 56px;
-    padding: 2px 6px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-xs, 4px);
-    background: var(--surface-1);
-    color: var(--fg);
-    font: inherit;
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-  }
-
   /* One rule per window mode, at the widths the window actually takes (430 / 634 / 838) plus full screen.
      The margin is the first thing to give way, and the zoom level the second. */
   @media (max-width: 520px) {
@@ -755,12 +611,6 @@
   @media (min-width: 521px) and (max-width: 700px) {
     .frame {
       --gutter: 48px;
-    }
-  }
-
-  @media (min-width: 701px) {
-    .byline {
-      display: block;
     }
   }
 
@@ -812,5 +662,73 @@
     color: var(--fg);
     font: inherit;
     cursor: pointer;
+  }
+
+  /* S8: the way out of concentration, and the only thing drawn while it is in force
+     (`design/pdf-reader-responsive/05-concentration.html`). It is not a bar: a pill at the top centre, revealed
+     when the pointer moves and faded after two still seconds. */
+  .concentration {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    padding: 0 6px 0 12px;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-full, 999px);
+    /* Solid, not glass: over the paper the translucent tint composites to ~#8c8b8f and its muted
+       label reads at ~1.35:1. A solid canvas pill keeps the shape and passes AA. */
+    background: var(--canvas);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    font-size: 12px;
+    color: var(--fg-muted);
+    transition: opacity 180ms var(--ease);
+  }
+
+  .concentration.hidden {
+    opacity: 0;
+    /* An invisible control that still takes the pointer would make the page impossible to click at the
+       top of the screen. */
+    pointer-events: none;
+  }
+
+  .concentration kbd {
+    font: inherit;
+    font-size: 10px;
+    padding: 2px 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    background: var(--surface-1);
+    color: var(--fg);
+  }
+
+  .concentration button {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+
+  .concentration button:hover {
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+
+  /* L4's rule for the interface, applied here: a fade is motion, and someone who asked for less motion
+     gets the way out without one. The reveal still works — it simply appears and goes. */
+  @media (prefers-reduced-motion: reduce) {
+    .concentration {
+      transition: none;
+    }
   }
 </style>

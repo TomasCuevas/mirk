@@ -8,6 +8,32 @@ import { LIBRARY_REFRESH_MS } from "../lib/library";
 const english = translate("en");
 
 /**
+ * The reader's two heavy neighbours, stubbed for the tests that open a document.
+ *
+ * Opening a real book needs pdf.js and a real PDF; what the shell's tests ask is that the work and its
+ * controls reach the WINDOW's bar and that the bar's actions reach the reader. `ReaderPages` is a stub
+ * that keeps the props it is handed (the same object Svelte keeps updating), and `reader-source` answers
+ * a document that draws nothing.
+ */
+const readerPages = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
+const readerFullscreen = vi.hoisted(() => ({ set: vi.fn(async (_value: boolean) => {}) }));
+
+vi.mock("./ReaderPages.svelte", () => ({
+  default: (_anchor: unknown, props: Record<string, unknown>) => {
+    readerPages.props = props;
+  },
+}));
+vi.mock("../lib/reader-source", () => ({
+  openReaderDocument: async () => ({ document: {}, stats: {}, destroy: () => {} }),
+}));
+// The wrapper is replaced rather than Tauri's window API: `window.test.ts` proves the wrapper reaches
+// `setFullscreen`, and what the shell must get right is when concentration asks for it.
+vi.mock("../lib/window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/window")>()),
+  setWindowFullscreen: readerFullscreen.set,
+}));
+
+/**
  * The scroll position of the shell, exercised in a simulated browser.
  *
  * The user's report: *"si se ha hecho scroll en una pantalla y luego se navega a otra, esta nueva
@@ -814,5 +840,200 @@ describe("the suggestions screen in the shell", () => {
       english("suggestions.historyError", { message: "Error: observe_recent_documents failed" }),
     );
     expect(text).toContain("/library/cosmos.pdf");
+  });
+});
+
+/**
+ * S7–S9 of `odd/tasks/reader.md`: the work lives in the WINDOW's bar.
+ *
+ * The user's request: *"El titulo, autor y portada de la obra debe intentar ponerse en la parte superior,
+ * la misma donde esta 'mirk' y los botones de la pestaña"* — one strip, so the paper gains the height the
+ * reader's own second strip used to take. *"Tambien alli, falta colocar el boton 'Ir a la pagina'"* moves
+ * the page field into the same strip, and *"hay que agregar un boton para permitir la lectura en
+ * fullscreen/modo concentracion"* adds the way into a screen with no chrome at all.
+ *
+ * Only the shell can show this: the bar belongs to `App`, the state behind its controls belongs to
+ * `ReaderScreen`, and the wire between them is what these tests exist to pin. The page view is a stub, so
+ * "lands on the requested page" is observed where the reader actually puts it.
+ */
+describe("the reader in the window's bar", () => {
+  let component: ReturnType<typeof mount> | null = null;
+  const calls: { command: string; args?: unknown }[] = [];
+
+  /** The document the library holds, in the shape `list_library` answers. */
+  const work = {
+    id: 7,
+    path: "/home/somebody/Libros/Ficciones.pdf",
+    title: "Ficciones",
+    userTitle: null,
+    authors: ["Jorge Luis Borges"],
+    readerAuthors: [],
+    pages: 436,
+    progress: null,
+  };
+
+  afterEach(() => {
+    if (component !== null) {
+      unmount(component);
+      component = null;
+    }
+    calls.length = 0;
+    readerPages.props = null;
+    readerFullscreen.set.mockClear();
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__;
+    window.document.body.innerHTML = "";
+    window.location.hash = "";
+  });
+
+  function fakeDesktop(extra: Record<string, unknown> = {}): void {
+    const answers: Record<string, unknown> = {
+      get_language: null,
+      get_window_layout: "columns-3",
+      get_window_preset: null,
+      list_library: [work],
+      document_cover: "asset://localhost/ficciones.png",
+      progress_providers: [],
+      watched_folders: [],
+      list_suggestions: [],
+      suggestion_detector: { id: "none", availability: "unsupported" },
+      "plugin:event|listen": 1,
+      "plugin:event|unlisten": null,
+      ...extra,
+    };
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: (command: string, args?: unknown) => {
+        calls.push({ command, args });
+        return Promise.resolve(command in answers ? answers[command] : null);
+      },
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      unregisterListener: () => {},
+      convertFileSrc: (path: string) => path,
+    };
+    (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: () => {},
+    };
+  }
+
+  async function settle(): Promise<void> {
+    // The startup reads and the document's own reads travel through dynamic imports and promises, so
+    // they need turns of the loop rather than only the microtask queue.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    flushSync();
+  }
+
+  /** Walks to the library and opens the work from its card, which is how a reader reaches the reader. */
+  async function openReader(): Promise<void> {
+    window.location.hash = "#/library";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await settle();
+
+    const open = window.document.querySelector<HTMLButtonElement>(".cover-open");
+    if (open === null) {
+      throw new Error("the card offers the document");
+    }
+    open.click();
+    await settle();
+  }
+
+  function header(): HTMLElement {
+    const element = window.document.querySelector("header");
+    if (element === null) {
+      throw new Error("the window bar renders");
+    }
+    return element as HTMLElement;
+  }
+
+  it("shows the cover, the title, the author and the page control instead of the wordmark", async () => {
+    fakeDesktop();
+    component = shell.mount();
+    await settle();
+    await openReader();
+
+    expect(header().querySelector(".brand")).toBeNull();
+    expect(header().querySelector<HTMLImageElement>("img.cover")?.getAttribute("src")).toBe(
+      "asset://localhost/ficciones.png",
+    );
+    expect(header().querySelector(".title")?.textContent).toBe("Ficciones");
+    expect(header().querySelector(".byline")?.textContent).toBe("Jorge Luis Borges");
+    expect(header().querySelector(".jump")?.textContent?.trim()).toBe(english("reader.jump"));
+
+    // S9: the page control left the footer, which keeps only the meter and the percentage.
+    expect(window.document.querySelector(".foot .jump")).toBeNull();
+    expect(window.document.querySelector(".foot .percent")).not.toBeNull();
+  });
+
+  it("leaves the reader from the back control, the outcome the reader's own close control had", async () => {
+    fakeDesktop();
+    component = shell.mount();
+    await settle();
+    await openReader();
+    expect(window.document.querySelector(".reading-pane")).not.toBeNull();
+
+    header().querySelector<HTMLButtonElement>(".back")?.click();
+    await settle();
+
+    expect(window.document.querySelector(".reading-pane")).toBeNull();
+    // The bar is the window's again: the wordmark is back and the work is gone.
+    expect(header().querySelector(".brand")?.textContent).toBe(english("app.name"));
+    expect(header().querySelector(".title")).toBeNull();
+  });
+
+  it("goes to concentration with no chrome and real fullscreen, and Escape brings both back", async () => {
+    fakeDesktop();
+    component = shell.mount();
+    await settle();
+    await openReader();
+    expect(header().querySelector(".concentrate")).not.toBeNull();
+
+    header().querySelector<HTMLButtonElement>(".concentrate")?.click();
+    await settle();
+
+    // S8: no bar, no footer, no gutter — only the paper and the way out.
+    expect(window.document.querySelector("header")).toBeNull();
+    expect(window.document.querySelector(".foot")).toBeNull();
+    expect(window.document.querySelector(".gutter")).toBeNull();
+    expect(window.document.querySelector(".concentration")?.textContent).toContain(
+      english("reader.concentration"),
+    );
+    expect(readerFullscreen.set).toHaveBeenLastCalledWith(true);
+    // Fullscreen is the WINDOW's state, not the stored layout: nothing here resizes the window to a row.
+    expect(calls.map((call) => call.command)).not.toContain("set_window_layout");
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await settle();
+
+    expect(header().querySelector(".concentrate")).not.toBeNull();
+    expect(window.document.querySelector(".foot")).not.toBeNull();
+    expect(window.document.querySelector(".gutter")).not.toBeNull();
+    expect(window.document.querySelector(".concentration")).toBeNull();
+    expect(readerFullscreen.set).toHaveBeenLastCalledWith(false);
+  });
+
+  it("lands the page view on the page the bar asks for", async () => {
+    fakeDesktop();
+    component = shell.mount();
+    await settle();
+    await openReader();
+
+    header().querySelector<HTMLButtonElement>(".jump")?.click();
+    await settle();
+
+    const input = window.document.querySelector<HTMLInputElement>(".ask-input");
+    if (input === null) {
+      throw new Error("the page field opens in the bar");
+    }
+    input.value = "21";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    window.document
+      .querySelector("form.ask")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+
+    // One-based in the field, zero-based in the view, which is the boundary the store also speaks.
+    expect(readerPages.props?.jumpToPage).toBe(20);
   });
 });

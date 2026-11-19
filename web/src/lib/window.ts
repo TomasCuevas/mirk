@@ -224,3 +224,81 @@ export function layoutLabelKey(layout: WindowLayout): string {
     ? "settings.window.auto"
     : `settings.window.columns${layout.slice("columns-".length)}`;
 }
+
+/**
+ * The fit rules the reader's zoom control offers (S9 of `odd/tasks/reader.md`).
+ *
+ * They are the page view's three rules, named here because the bar draws the control that chooses them:
+ * the whole page, the column's width, or the rule that adapts to the window's own mode.
+ */
+export type ReaderFit = "page" | "width" | "auto";
+
+/**
+ * The zoom control the window bar draws while a reader is open.
+ *
+ * The label, the rule in force and the pin travel with the actions that change them, so the bar renders
+ * one state and cannot drift from the page view's actual scale.
+ */
+export interface ReaderZoom {
+  /** What the control says: the fit rule in force, or the percentage the reader named. */
+  label: string;
+  /** The fit rule in force. */
+  fit: ReaderFit;
+  /** The percentage the reader named, or `null` while a fit rule is in force. */
+  pinned: number | null;
+  /** The percentages the menu offers. */
+  ladder: readonly number[];
+  /** Applies a fit rule. */
+  onFit: (fit: ReaderFit) => void;
+  /** Applies a named percentage. */
+  onPercent: (percent: number) => void;
+}
+
+/**
+ * What the window bar shows while a reader has the window (S7–S9).
+ *
+ * The bar is the window's ONE strip: the work's cover, title and author take the wordmark's place there,
+ * and the controls that act on the document sit beside them, so the paper gains the height a second
+ * strip used to take. It is reported UP by `ReaderScreen` rather than held here or in the shell, because
+ * the state behind every one of these controls is the reader's own — the zoom belongs to the page view,
+ * and the page the reader typed is interpreted against the document they have open. The bar draws them;
+ * the reader owns them.
+ */
+export interface ReaderBar {
+  /** Leaves the reader: the same outcome the reader's own close control had. */
+  onBack: () => void;
+  /** The work's cover as a URL the webview can load, or `null` while it is unknown. */
+  cover: string | null;
+  /** The work's title, as the listing resolved it. */
+  title: string;
+  /** The authors, joined for the bar; empty when nobody is named. */
+  byline: string;
+  zoom: ReaderZoom;
+  /**
+   * Sends the page the reader typed to the reader, which owns the conversion: one-based in the field,
+   * zero-based in the store, clamped to the document. A number arrives as a number, because
+   * `<input type="number">` hands one back.
+   */
+  onJump: (typed: string | number) => void;
+  /** Whether concentration is in force, which the bar shows as a pressed control. */
+  concentrating: boolean;
+  /** Enters concentration: no chrome at all, and the window in real fullscreen (S8). */
+  onConcentrate: () => void;
+}
+
+/**
+ * Puts the window in real fullscreen, or takes it out (S8 of `odd/tasks/reader.md`).
+ *
+ * This is the window's own state and NOT the stored layout `windowLayouts` describes. The layout sizes
+ * the window for a row of cards and is remembered; fullscreen is the compositor hiding everything but
+ * the window, and concentration needs the second. Confusing them would leave a reader who left
+ * concentration in a window sized for three cards, or one who entered it still looking at a titled
+ * window on the work area.
+ *
+ * The dynamic import has the same reason as `tauri.ts`'s: the module resolves in a plain browser, where
+ * there is no window to put anywhere.
+ */
+export async function setWindowFullscreen(fullscreen: boolean): Promise<void> {
+  const api = await import("@tauri-apps/api/window");
+  await api.getCurrentWindow().setFullscreen(fullscreen);
+}

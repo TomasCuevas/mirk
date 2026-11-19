@@ -2,6 +2,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ReaderScreen from "./ReaderScreen.svelte";
 import type { LibraryEntry } from "../lib/library";
+import type { ReaderBar } from "../lib/window";
 
 /**
  * The screen that opens a document, mounted.
@@ -15,7 +16,36 @@ import type { LibraryEntry } from "../lib/library";
  * replaced by a promise the test settles, so no file, worker or protocol is involved.
  */
 
-vi.mock("./ReaderPages.svelte", () => ({ default: () => {} }));
+/**
+ * What the page view stub was handed, and what its handle was asked to do.
+ *
+ * A mocked legacy component is called with the anchor first and the props second, and what it RETURNS is
+ * the instance `bind:this` receives — which is how the screen's imperative calls can be observed at all.
+ */
+const view = vi.hoisted(() => ({
+  props: null as Record<string, unknown> | null,
+  setScale: vi.fn(),
+  fitTo: vi.fn(),
+}));
+vi.mock("./ReaderPages.svelte", () => ({
+  default: (_anchor: unknown, props: Record<string, unknown>) => {
+    view.props = props;
+    return { zoomBy: () => {}, setScale: view.setScale, fitTo: view.fitTo };
+  },
+}));
+
+/**
+ * The fullscreen call, recorded instead of performed (S8).
+ *
+ * The project module is replaced rather than Tauri's window API: that wrapper is the one thing that
+ * touches the window, and `window.test.ts` proves it reaches `setFullscreen`. Here what matters is WHEN
+ * the reader asks for fullscreen and when it gives it back.
+ */
+const fullscreen = vi.hoisted(() => ({ set: vi.fn(async (_value: boolean) => {}) }));
+vi.mock("../lib/window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/window")>()),
+  setWindowFullscreen: fullscreen.set,
+}));
 
 /** The IPC surface, so a test can read what the screen asked the application to record. */
 const ipc = vi.hoisted(() => ({
@@ -57,20 +87,48 @@ afterEach(() => {
   source.openReaderDocument.mockReset();
   ipc.invoke.mockClear();
   ipc.invoke.mockImplementation(async () => null);
+  view.props = null;
+  view.setScale.mockClear();
+  view.fitTo.mockClear();
+  fullscreen.set.mockClear();
 });
 
 function render(
   _unused?: undefined,
   overrides: Partial<LibraryEntry> = {},
-): { onClose: () => void; onFallback: () => void; target: HTMLElement } {
+): {
+  onClose: () => void;
+  onFallback: () => void;
+  target: HTMLElement;
+  /** The bar the screen published, which is what `App` hands to the window's bar. */
+  bar: () => ReaderBar | null;
+} {
   const onClose = vi.fn();
   const onFallback = vi.fn();
+  let published: ReaderBar | null = null;
   const target = document.createElement("div");
   document.body.append(target);
-  const props = { entry: { ...entry, ...overrides }, t, onClose, onFallback };
+  const props = {
+    entry: { ...entry, ...overrides },
+    t,
+    onClose,
+    onFallback,
+    onBar: (bar: ReaderBar) => {
+      published = bar;
+    },
+  };
   mounted = mount(ReaderScreen, { target, props }) as never;
   flushSync();
-  return { onClose, onFallback, target };
+  return { onClose, onFallback, target, bar: () => published };
+}
+
+/** The published bar, or a failure that says the screen never offered one. */
+function publishedBar(bar: () => ReaderBar | null): ReaderBar {
+  const state = bar();
+  if (state === null) {
+    throw new Error("the reader publishes what the window's bar shows");
+  }
+  return state;
 }
 
 describe("the reader screen", () => {
@@ -82,12 +140,26 @@ describe("the reader screen", () => {
     expect(source.openReaderDocument).toHaveBeenCalledWith(entry.path);
   });
 
-  it("says it is opening until the document is there, and shows the title meanwhile", () => {
+  it("says it is opening until the document is there, and names the work in the bar meanwhile", () => {
     source.openReaderDocument.mockReturnValue(new Promise(() => {}));
-    const { target } = render();
+    const { target, bar } = render();
 
     expect(target.textContent).toContain("reader.opening");
-    expect(target.textContent).toContain(entry.title);
+    // S7: the work's name lives in the window's bar from the moment the reader opens, not after the
+    // document settles — the reader must be able to see what they opened while it opens.
+    expect(publishedBar(bar).title).toBe(entry.title);
+    expect(publishedBar(bar).byline).toBe("Lydia Hallie");
+  });
+
+  it("carries the document's own cover into the bar when the store has one", async () => {
+    // The cover is the reader's own read, so the bar does not ask for it a second time.
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "document_cover" ? "asset://localhost/cover.png" : null,
+    );
+    source.openReaderDocument.mockReturnValue(new Promise(() => {}));
+    const { bar } = render();
+
+    await vi.waitFor(() => expect(publishedBar(bar).cover).toBe("asset://localhost/cover.png"));
   });
 
   it("offers the system viewer, with the reason, when the document cannot be opened", async () => {
@@ -158,36 +230,159 @@ describe("the reader screen", () => {
     expect(args.facts.visits.map((visit) => visit.page)).toEqual([0]);
   });
 
-  it("asks for a page and survives the number the input hands back", async () => {
-    // `bind:value` on `<input type="number">` gives back a NUMBER. Parsing it as a string threw inside the
-    // submit handler, so the control did nothing at all — a silent failure with no error on screen.
+  it("sends the page the bar asks for to the page view, one-based in and zero-based out", async () => {
+    // S9: the field moved to the bar; the conversion did not. The number a person types is one-based,
+    // the view speaks zero-based offsets, and the document's own ends are the clamp — a page outside it
+    // is the nearest real one rather than a refusal.
+    //
+    // `bind:value` on `<input type="number">` hands back a NUMBER. The reader used to throw on it inside
+    // its own handler, which is why the value is stringified before it is parsed.
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
-    const { target } = render();
+    const { target, bar } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".jump")).not.toBeNull());
-    target.querySelector<HTMLButtonElement>(".jump")?.click();
+    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    const state = publishedBar(bar);
 
-    await vi.waitFor(() => expect(target.querySelector(".ask-input")).not.toBeNull());
-    const input = target.querySelector<HTMLInputElement>(".ask-input");
-    if (input === null) throw new Error("the ask field did not open");
-    input.value = "21";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    state.onJump(21);
+    flushSync();
+    expect(view.props?.jumpToPage).toBe(20);
 
-    target
-      .querySelector("form.ask")
-      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    state.onJump("1");
+    flushSync();
+    expect(view.props?.jumpToPage).toBe(0);
 
-    // The form closes only if the handler ran to the end; a throw leaves it open.
-    await vi.waitFor(() => expect(target.querySelector(".ask-input")).toBeNull());
-    expect(target.querySelector(".jump")).not.toBeNull();
+    // 436 pages, so the last one is index 435 whatever the reader typed.
+    state.onJump("9999");
+    flushSync();
+    expect(view.props?.jumpToPage).toBe(435);
+
+    // Not a page at all: the view is left where it was rather than sent to page one.
+    state.onJump("twenty");
+    flushSync();
+    expect(view.props?.jumpToPage).toBe(435);
   });
 
-  it("closes on its own button", () => {
+  it("reports the way out in the bar it publishes", () => {
+    // The reader's own close control is gone: leaving is the bar's back control now, and it is the same
+    // outcome — the screen asks the shell to close it.
     source.openReaderDocument.mockReturnValue(new Promise(() => {}));
-    const { target, onClose } = render();
+    const { bar, onClose } = render();
 
-    target.querySelector<HTMLButtonElement>(".close-icon")?.click();
+    publishedBar(bar).onBack();
+
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("publishes the zoom the page view is in, and applies what the bar chooses", async () => {
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target, bar } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    const state = publishedBar(bar);
+    expect(state.zoom.label).toBe("reader.fit.auto");
+    expect(state.zoom.pinned).toBeNull();
+    expect(state.zoom.ladder).toContain(150);
+
+    state.zoom.onPercent(150);
+    flushSync();
+    expect(publishedBar(bar).zoom.label).toBe("150%");
+    expect(publishedBar(bar).zoom.pinned).toBe(150);
+    // A percentage is an instruction: it reaches the page view as a scale.
+    expect(view.setScale).toHaveBeenCalledWith(1.5);
+
+    state.zoom.onFit("width");
+    flushSync();
+    expect(publishedBar(bar).zoom.label).toBe("reader.fit.width");
+    expect(publishedBar(bar).zoom.pinned).toBeNull();
+    expect(view.fitTo).toHaveBeenCalledWith("width");
+  });
+
+  it("enters concentration: no bar, no footer, no gutter, and real fullscreen", async () => {
+    // S8. The window goes to REAL fullscreen, which is a different state from the stored `auto` layout:
+    // nothing here touches `set_window_layout`, and the chrome leaves while it is in force.
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target, bar } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".gutter")).not.toBeNull());
+    expect(target.querySelector(".foot")).not.toBeNull();
+
+    publishedBar(bar).onConcentrate();
+    flushSync();
+
+    expect(target.querySelector(".gutter")).toBeNull();
+    expect(target.querySelector(".foot")).toBeNull();
+    // The one thing left is the way out, and it names itself.
+    expect(target.querySelector(".concentration")?.textContent).toContain("reader.concentration");
+    expect(target.querySelector(".concentration kbd")?.textContent).toBe("Esc");
+    // The call travels through a dynamic import, so it lands a microtask after the state changes.
+    await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(true));
+    // The bar is the shell's, so what the reader reports is that it should not be drawn.
+    expect(publishedBar(bar).concentrating).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    flushSync();
+
+    expect(target.querySelector(".gutter")).not.toBeNull();
+    expect(target.querySelector(".foot")).not.toBeNull();
+    expect(target.querySelector(".concentration")).toBeNull();
+    expect(publishedBar(bar).concentrating).toBe(false);
+    await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(false));
+  });
+
+  it("leaves concentration from the pill's own control", async () => {
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target, bar } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    publishedBar(bar).onConcentrate();
+    flushSync();
+
+    const exit = target.querySelector<HTMLButtonElement>(".concentration button");
+    expect(exit?.getAttribute("aria-label")).toBe("reader.exitConcentration");
+    exit?.click();
+    flushSync();
+
+    expect(target.querySelector(".foot")).not.toBeNull();
+    await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(false));
+  });
+
+  it("reveals the way out while the pointer moves and hides it after two still seconds", async () => {
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target, bar } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    publishedBar(bar).onConcentrate();
+    flushSync();
+
+    const pill = (): Element | null => target.querySelector(".concentration");
+    // Entering is a movement of its own: the way out is visible at once.
+    expect(pill()?.className).not.toContain("hidden");
+
+    window.dispatchEvent(new Event("pointermove"));
+    flushSync();
+    expect(pill()?.className).not.toContain("hidden");
+
+    await vi.waitFor(() => expect(pill()?.className).toContain("hidden"), {
+      timeout: 3000,
+      interval: 100,
+    });
+  });
+
+  it("leaves fullscreen when the reader closes while concentrated", async () => {
+    // D: concentration ends with the reader. A window left in fullscreen after the book closed would
+    // hide the shell the reader is returning to.
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target, bar } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    publishedBar(bar).onConcentrate();
+    flushSync();
+    await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(true));
+
+    unmount(mounted as never);
+    mounted = null;
+
+    await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(false));
   });
 
   it("lets the document go when the screen leaves, even if it settles afterwards", async () => {

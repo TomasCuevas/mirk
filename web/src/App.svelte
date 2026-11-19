@@ -55,6 +55,7 @@
     navMode,
     RESTORE_WINDOW_LAYOUT,
     WINDOW_LAYOUT_CHANGED_EVENT,
+    type ReaderBar,
     type WindowControl,
     type WindowLayout,
   } from "./lib/window";
@@ -513,9 +514,29 @@
   // place in the window's column.
   let reading = $state<LibraryEntry | null>(null);
 
+  /**
+   * What the reader reports for the WINDOW's bar (S7–S9), or `null` when no reader is open.
+   *
+   * The bar belongs to the shell and the state behind its controls belongs to the reader, so this is the
+   * one wire between them: `ReaderScreen` publishes, the shell stores, `WindowBar` draws. Nothing here
+   * interprets the state — it is passed through untouched, which is what keeps the two from disagreeing.
+   */
+  let readerBar = $state<ReaderBar | null>(null);
+
+  /** The bar the window draws: the reader's, and only while a reader is actually open. */
+  const windowBar = $derived(reading === null ? null : readerBar);
+
+  /** Stores what the reader published. A named function, so the reader's effect is not re-fed by it. */
+  function publishReaderBar(bar: ReaderBar): void {
+    readerBar = bar;
+  }
+
   /** Leaves the reader. The screen behind it was hidden, not unmounted, so it is exactly as it was. */
   function closeReader(): void {
     reading = null;
+    // D of R5: concentration ends with the reader. The reader restores the window as it goes, and this
+    // forgets the state that drew no bar, so the next document opens with a bar. */
+    readerBar = null;
   }
 
   // The card's open action (S1, S3): the document opens in mirk's own reader, which takes the window.
@@ -523,6 +544,8 @@
   // handoff survives as the fallback a failed open offers, because a document this reader cannot lay
   // out must not become a document that cannot be opened at all.
   function openDocument(entry: LibraryEntry): void {
+    // A bar left over from the previous document would name the wrong work for one frame.
+    readerBar = null;
     reading = entry;
   }
 
@@ -532,6 +555,7 @@
   async function openWithSystemViewer(entry: LibraryEntry | null): Promise<void> {
     if (entry === null) return;
     reading = null;
+    readerBar = null;
     const [settled] = await Promise.allSettled([
       invoke<OpenedDocument>("open_document", { id: entry.id }),
     ]);
@@ -819,14 +843,19 @@
        never interactive; the panes above blur it, so the interface reads as layered rather than painted. -->
   <div class="aurora" aria-hidden="true"></div>
 
-  <WindowBar
-    {t}
-    {inTauri}
-    {maximized}
-    onAction={runWindowAction}
-    onDrag={startDrag}
-    onToggle={toggleWindowLayout}
-  />
+  <!-- S8: concentration draws no chrome at all, and the bar is chrome. Its reader owns the state (and the
+       window's fullscreen), so the shell only obeys what it was told. -->
+  {#if windowBar === null || !windowBar.concentrating}
+    <WindowBar
+      {t}
+      {inTauri}
+      {maximized}
+      reader={windowBar}
+      onAction={runWindowAction}
+      onDrag={startDrag}
+      onToggle={toggleWindowLayout}
+    />
+  {/if}
 
   <!-- The shell's body is what the layout arranges: a column (screen, then bottom bar) in a window, a
        row (sidebar, then screen) in full screen. It is the same screen element either way, so the
@@ -959,6 +988,7 @@
         {t}
         onClose={closeReader}
         onFallback={() => void openWithSystemViewer(reading)}
+        onBar={publishReaderBar}
       />
     </div>
   {/if}
