@@ -1,0 +1,14 @@
+{
+  "title": "Ajustes → Lectura",
+  "brief": "De dónde puede leer Mirk su posición: los proveedores, lo que cada uno puede decir y la procedencia que imprimen las tarjetas.",
+  "feature": "odd/tasks/design-refresh.md",
+  "artboards": [
+    {
+      "file": "07-settings-reading.html",
+      "title": "Ajustes → Lectura — 430 px",
+      "tradeoff": "Lectura separa el estado del proveedor (punto, insignia y explicación) de la lista de frases, suma a Mirk como fuente propia y termina traduciendo las tres procedencias que muestran las tarjetas. El costo: más palabras por fila y una leyenda que repite textos del catálogo, que hay que mantener en sincronía.",
+      "width": 430,
+      "height": 844
+    }
+  ]
+}

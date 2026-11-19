@@ -1,33 +1,40 @@
 {
-  "title": "Lector en todas las dimensiones",
-  "brief": "El lector en cada modo de ventana (2, 3 y 4 por fila, y pantalla completa), sin las tres franjas de cromo apiladas y con el papel creciendo con la ventana",
+  "title": "El lector, una sola familia",
+  "brief": "El lector en sus cinco formas —2, 3 y 4 por fila, pantalla completa y concentración— con una sola barra de 44 px: la de la ventana, que mientras se lee lleva la obra (volver, tapa, título y autor, «Ir a la página», zoom y concentración) junto a los cuatro controles del sistema. Sin la segunda franja del lector, sin la barra falsa de puntos y sin un pie que repita controles: el papel gana los 46 px de alto que ocupaba su franja propia en todos los modos.",
   "feature": "odd/tasks/reader.md",
   "artboards": [
     {
       "file": "01-two-per-row.html",
       "title": "2 por fila — 430 px",
-      "tradeoff": "Una sola barra y margen de 30 px: el título se corta y el nivel de zoom se esconde, pero el papel gana todo el alto. En este ancho no cabe nada más.",
+      "tradeoff": "El ancho más chico de la ventana. La barra sigue siendo una sola de 44 px y el papel gana los 46 px de la franja que el lector tenía propia; el autor, la etiqueta del zoom y la palabra de «Ir a la página» ceden su texto, no su acción, y nada se apila en una segunda fila. El título se queda con unos 89 px: alcanza para «Ficciones» y para nada más.",
       "width": 430,
       "height": 844
     },
     {
       "file": "02-three-per-row.html",
       "title": "3 por fila — 634 px",
-      "tradeoff": "La ventana que ya existe: barra única con zoom y nivel, margen de 48 px y página centrada. Es el punto de equilibrio entre cromo y papel.",
+      "tradeoff": "La barra recupera todas sus palabras: autor, «Ir a la página» y el zoom con su regla. Con 48 px de margen y una página de 519 × 734, es el primer ancho donde el cromo no tiene que callarse nada; gana los mismos 46 px de alto y pierde la franja falsa de puntos, que dibujaba una ventana que no existe.",
       "width": 634,
       "height": 844
     },
     {
       "file": "03-four-per-row.html",
       "title": "4 por fila — 838 px",
-      "tradeoff": "El título recupera el autor debajo y el margen crece a 56 px. Más aire alrededor del papel, mismo cromo que 634.",
+      "tradeoff": "El ancho de la ventana que el dueño eligió para la barra: 44 px exactos, margen de 56 y la misma página de 519 × 734, ahora con unos 120 px de aire a los costados. La obra ocupa el lugar de la marca y volver queda donde estaba «mirk»; la segunda franja no existe, así que el papel gana 46 px de alto. Es la referencia de medidas de toda la familia.",
       "width": 838,
       "height": 844
     },
     {
       "file": "04-fullscreen.html",
-      "title": "Pantalla completa — 1920 px",
-      "tradeoff": "El papel manda: 744 px de ancho, todo el alto disponible, márgenes de 88 px. El ancho extra va a los márgenes y a la página, no a una tira a la izquierda. 46 px de barra en vez de tres franjas.",
+      "title": "Pantalla completa — 1920 × 1080",
+      "tradeoff": "El papel manda: una página de 686 × 970 centrada, márgenes de 88 y el ancho extra repartido como aire alrededor del libro, no como una tira a la izquierda. Una barra de 44 en lugar de dos franjas —46 px más de papel— y los mismos controles a mano aunque el documento ocupe la pantalla.",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "file": "05-concentration.html",
+      "title": "Concentración — 1920 × 1080",
+      "tradeoff": "El botón de la barra entra acá: ni barra, ni pie, ni margen. El papel usa los 1080 px de alto y crece a 764 de ancho; se sale con Esc o con la píldora que aparece al mover el puntero, y la contra es que no queda dónde dibujar los controles de la ventana.",
       "width": 1920,
       "height": 1080
     }

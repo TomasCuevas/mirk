@@ -1,0 +1,14 @@
+{
+  "title": "Ajustes → Aplicación",
+  "brief": "El idioma con palabras reales de cada interfaz, la versión instalada y el estado de la actualización.",
+  "feature": "odd/tasks/design-refresh.md",
+  "artboards": [
+    {
+      "file": "10-settings-app.html",
+      "title": "Ajustes → Aplicación — 430 px",
+      "tradeoff": "El idioma se elige viendo palabras reales de la interfaz en cada lengua, y la versión instalada se dice siempre junto al estado, no sólo cuando hay una nueva. El costo: el control de idioma crece a dos líneas por opción y la versión queda duplicada en el índice de Ajustes.",
+      "width": 430,
+      "height": 844
+    }
+  ]
+}

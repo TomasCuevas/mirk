@@ -1,0 +1,14 @@
+{
+  "title": "Ajustes → Biblioteca",
+  "brief": "Las carpetas vigiladas, el escaneo y su alcance: qué lee Mirk y qué no.",
+  "feature": "odd/tasks/design-refresh.md",
+  "artboards": [
+    {
+      "file": "12-settings-library.html",
+      "title": "Ajustes → Biblioteca — 430 px",
+      "tradeoff": "Las carpetas vigiladas dejan de ser una ruta y un botón: cada una lleva su número de documentos, la clase de vigilancia que tiene y su quitar en la misma fila, y el escaneo muestra el estado que la aplicación sí reporta —«Escaneando…», con la carpeta que está leyendo y sin barra— junto al último resultado, más una lista que dice con palabras del catálogo qué lee Mirk y qué no. El costo: el almacén no expone los documentos por carpeta —hoy sólo los calcula el plan de quita—, la aplicación no conserva el resumen al empezar otro escaneo y todo escaneo registra la carpeta con subcarpetas, así que el número pide un dato nuevo, la línea del último escaneo un estado más y la fila «solo el primer nivel» un control para elegirlo; el escaneo en curso se dice con una palabra porque no hay conteo que dibujar.",
+      "width": 430,
+      "height": 844
+    }
+  ]
+}

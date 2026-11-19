@@ -7,106 +7,170 @@
 <style>
   :root {
     --canvas: #0a0714; --surface: rgba(255,255,255,0.035); --surface-1: rgba(255,255,255,0.05);
-    --line: rgba(255,255,255,0.07); --line-strong: rgba(255,255,255,0.13); --fg: #f2eef9;
-    --fg-muted: #a79fbb; --fg-subtle: #7b7391; --fg-on-loud: #0b0714; --brand: #e6a3c9; --brand-mid: #c47aa8;
+    --surface-2: rgba(255,255,255,0.075);
+    --glass: rgba(18,13,32,0.5); --glass-border: rgba(255,255,255,0.1);
+    --line: rgba(255,255,255,0.07); --line-strong: rgba(255,255,255,0.13); --line-focus: #a9b8f0;
+    --fg: #f2eef9; --fg-muted: #a79fbb; --fg-subtle: #7b7391;
+    --brand: #e6a3c9; --brand-mid: #c47aa8;
     --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif; --font-display: Georgia, serif;
+    --fast: 120ms; --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   * { box-sizing: border-box; }
   body { margin: 0; display: grid; place-items: center; background: #050308; font-family: var(--font-sans); color: var(--fg); }
+  button { font: inherit; cursor: pointer; }
+  /* El foco se ve sobre el vidrio y sobre el papel: una acción alcanzada con el teclado tiene que decir cuál es. */
+  button:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+  /* Un tablero quieto; si alguien pidió menos movimiento, tampoco hay transición. */
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
   .window {
-    position: relative; width: 838px; height: 844px; overflow: hidden; border-radius: 12px;
+    position: relative; width: 838px; height: 844px; overflow: hidden;
     background: radial-gradient(120% 80% at 20% 0%, #221534 0%, var(--canvas) 60%);
     box-shadow: 0 30px 80px rgba(0,0,0,0.6); display: flex; flex-direction: column;
   }
-  .wbar { flex: none; height: 32px; display: flex; align-items: center; padding: 0 12px; font-size: 11px; color: var(--fg-subtle); }
-  .wbar .dots { margin-left: auto; display: flex; gap: 7px; }
-  .wbar .dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line-strong); }
-  .bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line); }
-  .cover { flex: none; width: 20px; height: 28px; border-radius: 3px; background: linear-gradient(160deg,#3a2c52,#1a1426); border: 1px solid var(--line); }
-  .meta { flex: 1; min-width: 0; }
-  .meta b { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .meta span { display: block; font-size: 11px; color: var(--fg-subtle); }
-  /* El zoom es un desplegable: un boton que dice el modo actual, como en la referencia. */
-  .zoom { position: relative; }
-  .zoom-button {
-    display: flex; align-items: center; gap: 6px;
-    height: 28px; padding: 0 8px;
-    border: 1px solid var(--line-strong); border-radius: 6px;
-    background: var(--surface-1); color: var(--fg);
-    font: inherit; font-size: 11px;
-  }
-  .zoom-button .caret { font-size: 8px; color: var(--fg-muted); }
-  .close-icon {
-    display: grid; place-items: center;
-    width: 28px; height: 28px;
-    border: 1px solid var(--line-strong); border-radius: 6px;
-    background: var(--surface-1); color: var(--fg-muted);
-    font: inherit; font-size: 12px;
-  }
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 56px minmax(0,1fr); }
-  .gutter { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
-  .page-num, .total { writing-mode: vertical-rl; color: var(--fg-muted); font-size: 14px; letter-spacing: 0.14em; }
-  .page-num { font-family: var(--font-display); font-size: 19px; letter-spacing: 0.16em; color: var(--fg); }
-  .total em { font-style: normal; font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--fg-subtle); margin-inline-start: 0.5em; }
 
-  .rail { position: relative; flex: 0 0 180px; width: 4px; border-radius: 999px; background: rgba(255,255,255,0.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); overflow: hidden; }
-  .rail i { position: absolute; inset: 0 0 auto 0; height: 22%; border-radius: 999px; background: linear-gradient(to bottom, var(--brand), var(--brand-mid)); box-shadow: inset 0 -2px 0 rgba(255,255,255,0.92); }
-  .stage { min-width: 0; min-height: 0; padding: 8px 10px 8px 0; display: flex; flex-direction: column; }
-  .sheet { flex: 1; min-height: 0; overflow: hidden; background: #fbfaf7; color: #1b1720; padding: 40px 52px; font-family: var(--font-display); font-size: 15px; line-height: 1.6; box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
-  .sheet h2 { font-size: 16px; font-weight: 400; margin: 0 0 16px; color: #2a2333; }
-  .sheet p { margin: 0 0 12px; }
-  .foot { flex: none; height: 30px; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-top: 1px solid var(--line); font-size: 11px; color: var(--fg-subtle); }
+  /* LA barra. Es la de la ventana: arrastra la ventana, lleva los controles del sistema y, mientras se lee,
+     lleva también la obra. No hay una segunda franja con el libro, ni una barra de puntos que la simule.
+     Las medidas son las mismas en los cinco tableros: 44 px de alto, controles de 28, píldoras de 26, tapa
+     de 24 × 30, título de 13 y firma de 11. */
+  .bar {
+    flex: none; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 8px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.015)), var(--glass);
+    border-bottom: 1px solid var(--glass-border); box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+  }
+  .icon-button {
+    flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: none; border-radius: 6px; background: transparent; color: var(--fg-muted);
+    transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+  }
+  .icon-button:hover { background: var(--surface-2); color: var(--fg); }
+  .cover {
+    flex: none; width: 24px; height: 30px; border-radius: 3px; overflow: hidden;
+    background: linear-gradient(160deg, #6d5a8f 0%, #2c2140 55%, #17111f 100%);
+    border: 1px solid var(--line-strong); display: grid; place-items: center;
+  }
+  .cover span { font-family: var(--font-display); font-size: 10px; color: rgba(255,255,255,0.55); }
+  /* El título y la firma son una pieza del alto de la tapa, cada línea con su interlineado y el par centrado
+     contra ella. Antes el título tenía el interlineado por defecto y la firma quedaba pegada abajo. */
+  .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; height: 30px; gap: 2px; }
+  .title { margin: 0; font-size: 13px; line-height: 1.1; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .byline { margin: 0; font-size: 11px; line-height: 1.1; letter-spacing: 0.005em; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Ir a la página es una acción de la obra, no del pie: vive al lado del zoom. */
   .jump {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 10px 3px 8px;
-    border: 1px solid var(--line-strong); border-radius: 999px;
-    background: var(--surface-1); color: var(--fg-muted);
-    font: inherit; font-size: 11px;
+    flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--fg-muted);
+    font-size: 11px; transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
   }
+  .jump:hover { background: var(--surface-1); color: var(--fg); }
+  .jump svg { opacity: 0.75; }
+  /* El zoom dice la regla en vigor; las reglas y la escalera están en su menú. */
+  .zoom {
+    flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-1); color: var(--fg);
+    font-size: 11px; transition: background var(--fast) var(--ease);
+  }
+  .zoom:hover { background: var(--surface-2); }
+  .zoom .caret { font-size: 8px; color: var(--fg-muted); }
+  .divider { flex: none; width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
+  .controls { flex: none; display: flex; gap: 1px; }
+  .controls .icon-button { width: 28px; height: 28px; }
+  .controls .close:hover { background: #e58a95; color: #fff; }
 
-  .jump-icon { font-size: 9px; color: var(--fg-subtle); }
+  /* El margen y el papel son UNA columna centrada: el margen va pegado a la hoja y la columna entera se
+     centra, en vez de dejar el número flotando contra el borde de la ventana. */
+  .body { flex: 1; min-height: 0; display: flex; justify-content: center; }
+  .frame { display: grid; grid-template-columns: 56px auto; height: 100%; min-height: 0; }
+  .gutter { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  .page-num, .total { writing-mode: vertical-rl; font-size: 12px; letter-spacing: 0.14em; }
+  .page-num { font-family: var(--font-display); font-size: 15px; letter-spacing: 0.16em; color: var(--fg); }
+  .total { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .rail { width: 4px; height: 180px; border-radius: 2px; background: rgba(255,255,255,0.09); overflow: hidden; position: relative; }
+  .rail i { position: absolute; inset: 0 0 auto 0; height: 33%; background: linear-gradient(180deg, var(--brand), var(--brand-mid)); }
 
-  .progress { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-  .meter { display: block; width: 120px; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); overflow: hidden; }
-  .meter i { display: block; height: 100%; width: 22%; border-radius: 999px; background: linear-gradient(to right, var(--brand), var(--brand-mid)); box-shadow: inset -2px 0 0 rgba(255,255,255,0.9); }
-  .pct { font-size: 11px; color: var(--fg); font-variant-numeric: tabular-nums; }
+  /* La hoja conserva la proporción de una página (210 × 297) y se ajusta a la ventana sin deformarse: el
+     alto manda, así que el papel mide lo mismo que en 634 y el ancho extra es aire alrededor del libro. */
+  .stage { display: grid; place-items: center; min-height: 0; padding: 16px 20px 16px 0; }
+  .paper {
+    width: 519px; height: 734px; background: #f7f4ef; border-radius: 3px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45); padding: 44px 48px; overflow: hidden;
+    color: #241f2c; font-family: var(--font-display); display: flex; flex-direction: column; gap: 16px;
+  }
+  .paper h1 { margin: 0; font-size: 26px; font-weight: 400; letter-spacing: 0.01em; }
+  .paper p { margin: 0; font-size: 13px; line-height: 1.85; color: #3a3344; }
+
+  /* El pie es sólo la lectura: el metro y la cifra. El botón de página subió a la barra. */
+  .foot {
+    flex: none; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    padding: 0 16px; border-top: 1px solid var(--line); color: var(--fg-muted); font-size: 11px;
+  }
+  .progress { display: flex; align-items: center; gap: 10px; }
+  .meter { display: block; width: 100px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 33%; background: linear-gradient(90deg, var(--brand), var(--brand-mid)); }
+  .pct { color: var(--fg); font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-  <main class="window">
-    <div class="wbar">mirk<span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
-    <div class="bar">
-      <span class="cover" aria-hidden="true"></span>
-      <span class="meta"><b>Cita con Rama</b><span>Arthur C. Clarke · 199 páginas</span></span>
-      <div class="zoom">
-        <button class="zoom-button" aria-haspopup="listbox" aria-expanded="false">
-          Fit Page <span class="caret" aria-hidden="true">▾</span>
-        </button>
-      </div>
-      <button class="close-icon" aria-label="Cerrar el lector" title="Cerrar el lector (Esc)">✕</button>
+<main class="window">
+  <!-- UNA barra: la de la ventana y la de la obra son la misma. La obra ocupa el lugar de la marca y el botón
+       de volver queda donde estaba «mirk». El producto no pide una palabra propia mientras dura la lectura:
+       la variante que conservaba «mirk», pequeña y gris, costaba unos 80 px de ancho de título, que en 430
+       son exactamente los que el título necesita. -->
+  <header class="bar">
+    <button class="icon-button" aria-label="Volver a la biblioteca" title="Volver a la biblioteca">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6l-6 6 6 6"/></svg>
+    </button>
+    <div class="cover" aria-hidden="true"><span>JL</span></div>
+    <div class="meta">
+      <p class="title">Ficciones</p>
+      <p class="byline">Jorge Luis Borges</p>
     </div>
-    <div class="body">
+    <button class="jump" aria-label="Ir a la página" title="Ir a la página">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h11"/><path d="M12 7l5 5-5 5"/><path d="M19 5v14"/></svg>
+      <span class="jump-text">Ir a la página</span>
+    </button>
+    <button class="zoom" aria-haspopup="listbox" aria-expanded="false" aria-label="Zoom: Automático" title="Zoom: Automático">
+      <span class="zoom-label">Automático</span>
+      <span class="caret" aria-hidden="true">▾</span>
+    </button>
+    <button class="icon-button concentration" aria-label="Leer en pantalla completa" title="Leer en pantalla completa">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
+    </button>
+    <span class="divider" role="presentation"></span>
+    <div class="controls" role="group" aria-label="Controles de la ventana">
+      <button class="icon-button" aria-label="Minimizar" title="Minimizar"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 12h12"/></svg></button>
+      <button class="icon-button" aria-label="Maximizar" title="Maximizar"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="6" width="12" height="12" rx="1.6"/></svg></button>
+      <button class="icon-button" aria-label="Ocultar en la bandeja" title="Ocultar en la bandeja"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.2 12s3-5.2 7.8-5.2S19.8 12 19.8 12s-3 5.2-7.8 5.2S4.2 12 4.2 12z"/><circle cx="12" cy="12" r="2.1"/><path d="M5 19 19 5"/></svg></button>
+      <button class="icon-button close" aria-label="Cerrar Mirk" title="Cerrar Mirk"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <div class="frame">
       <aside class="gutter" aria-hidden="true">
-        <span class="page-num">44</span>
+        <span class="page-num">142</span>
         <span class="rail"><i></i></span>
-        <span class="total">199 <em>Páginas</em></span>
+        <span class="total">436</span>
       </aside>
       <div class="stage">
-        <article class="sheet">
-          <h2>Hombres, mujeres y monos</h2>
-          <p>A algunas mujeres, había decidido el comandante Norton tiempo atrás, no debía serles permitido viajar en las naves espaciales; la ingravidez hacía cosas a sus senos que resultaban demasiado perturbadoras. Bastante malo era cuando permanecían inmóviles; pero cuando comenzaban a moverse y se establecían vibraciones afines, el resultado era más de lo que podía exigirse que soportara un simple hombre con sangre en las venas.</p>
-          <p>En una ocasión mencionó esta teoría a la comandante médico Laura Ernst, sin revelarle quién le había inspirado esta clase de pensamientos. En realidad, tampoco hacía falta: ambos se conocían demasiado bien. En la Tierra, años antes, en un momento de soledad y depresión, habían hecho una vez el amor.</p>
-          <p>—Bill —empezó Laura Ernst—, he examinado a nuestros expedicionarios y éste es mi veredicto: Karl y Joe están en excelentes condiciones físicas y psíquicas; todas las indicaciones son normales teniendo en cuenta el trabajo realizado.</p>
+        <article class="paper">
+          <h1>Tlön, Uqbar, Orbis Tertius</h1>
+          <p>Debo a la conjunción de un espejo y de una enciclopedia el descubrimiento de Uqbar. El espejo inquietaba el fondo de un corredor en una quinta de la calle Gaona, en Ramos Mejía; la enciclopedia falazmente se llama The Anglo-American Cyclopaedia.</p>
+          <p>La descubrí en el número XLVI de los volúmenes de la edición de 1917, comprada en la calle Sarmiento. Ignoro el destino de los tres tomos siguientes; quizá el desorden de la biblioteca de mi padre no es ajeno a la desaparición.</p>
+          <p>Bioy Casares había cenado conmigo esa noche y nos demoró una vasta polémica sobre la ejecución de una novela en primera persona, cuyo narrador omitiera o desfigurara los hechos y atribuyera esta curiosa reticencia a la inconcebible droga que le administró el farmacéutico.</p>
+          <p>En el número XLVI de la Cyclopaedia se habla de Uqbar con una sola frase: «Los espejos y la cópula son abominables, porque multiplican el número de los hombres».</p>
+          <p>La frase era casi toda la información que el volumen contenía sobre Uqbar; el índice onomástico no la registraba y el nombre no aparecía en ninguna otra página de la obra.</p>
+          <p>La noche avanzó sobre la lectura. Recordé que uno de los heresiarcas de Uqbar había declarado que los espejos y la paternidad son abominables porque multiplican y confirman el universo.</p>
         </article>
       </div>
     </div>
-    <div class="foot">
-      <button class="jump"><span class="jump-icon" aria-hidden="true">⇥</span>Ir a la página…</button>
-      <div class="progress" role="img" aria-label="22 % del libro leído">
-        <span class="meter"><i></i></span>
-        <span class="pct">22 %</span>
-      </div>
+  </div>
+
+  <footer class="foot">
+    <div class="progress" role="img" aria-label="33 % del libro leído">
+      <span class="meter"><i></i></span>
+      <span class="pct">33 %</span>
     </div>
-  </main>
+  </footer>
+</main>
 </body>
 </html>

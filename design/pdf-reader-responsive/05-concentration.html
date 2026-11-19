@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lector · concentración · Ficciones, Jorge Luis Borges (1920)</title>
+<style>
+  :root {
+    --canvas: #0a0714; --surface: rgba(255,255,255,0.035); --surface-1: rgba(255,255,255,0.05);
+    --surface-2: rgba(255,255,255,0.075);
+    --glass: rgba(18,13,32,0.5); --glass-border: rgba(255,255,255,0.1);
+    --line: rgba(255,255,255,0.07); --line-strong: rgba(255,255,255,0.13); --line-focus: #a9b8f0;
+    --fg: #f2eef9; --fg-muted: #a79fbb; --fg-subtle: #7b7391;
+    --brand: #e6a3c9; --brand-mid: #c47aa8;
+    --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif; --font-display: Georgia, serif;
+    --fast: 120ms; --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; display: grid; place-items: center; background: #050308; font-family: var(--font-sans); color: var(--fg); }
+  button { font: inherit; cursor: pointer; }
+  /* El foco se ve sobre el papel: la salida alcanzada con el teclado tiene que decir cuál es. */
+  button:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+  /* La píldora se desvanece en la aplicación; quien pidió menos movimiento la ve aparecer y desaparecer. */
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+  .window {
+    position: relative; width: 1920px; height: 1080px; overflow: hidden;
+    background: radial-gradient(120% 80% at 20% 0%, #221534 0%, var(--canvas) 60%);
+    display: flex; flex-direction: column;
+  }
+
+  /* Concentración: no hay barra, ni pie, ni margen. El papel usa los 1080 px de la ventana y el ancho de una
+     página a esa altura (764 px, la proporción de una A4). No queda cromo; lo único que se puede dibujar es
+     la salida. */
+  .paper-wrap { flex: 1; min-height: 0; display: grid; place-items: center; }
+  .paper {
+    width: 764px; height: 100%; background: #f7f4ef; border-radius: 3px;
+    box-shadow: 0 30px 70px rgba(0,0,0,0.5); padding: 64px 72px; overflow: hidden;
+    color: #241f2c; font-family: var(--font-display); display: flex; flex-direction: column; gap: 20px;
+  }
+  .paper h1 { margin: 0; font-size: 34px; font-weight: 400; letter-spacing: 0.01em; }
+  .paper p { margin: 0; font-size: 15px; line-height: 1.95; color: #3a3344; }
+
+  /* La salida: lo único que queda a la vista, y sólo mientras el puntero se mueve. No es una barra. Va sólida
+     y no en vidrio: sobre el papel, el vidrio se aclara y el texto se pierde; el fondo del lienzo mantiene el
+     contraste de la palabra y de la tecla. */
+  .exit {
+    position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 6px 0 12px;
+    border-radius: 999px; border: 1px solid var(--line-strong);
+    background: var(--canvas);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45); font-size: 12px; color: var(--fg-muted);
+    transition: opacity 180ms var(--ease);
+  }
+  .exit kbd {
+    font: inherit; font-size: 10px; padding: 2px 6px; border-radius: 4px;
+    border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--fg);
+  }
+  .exit button {
+    display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+    border: none; border-radius: 50%; background: transparent; color: var(--fg-muted);
+    transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+  }
+  .exit button:hover { background: var(--surface-2); color: var(--fg); }
+</style>
+</head>
+<body>
+<main class="window" aria-label="Ficciones, de Jorge Luis Borges">
+  <!-- Concentración: el botón de la barra entra acá. Desaparece todo el cromo —la barra, el pie, el margen—
+       y el papel usa los 1080 px de la ventana. Se sale con Esc o con la píldora que aparece cuando el
+       puntero se mueve; en la aplicación se desvanece a los dos segundos de quietud, acá se muestra visible.
+       La página 142 y el 33 % no se dibujan: sin margen ni pie no queda dónde, y ese es justamente el modo. -->
+  <div class="paper-wrap">
+    <article class="paper">
+      <h1>Tlön, Uqbar, Orbis Tertius</h1>
+      <p>Debo a la conjunción de un espejo y de una enciclopedia el descubrimiento de Uqbar. El espejo inquietaba el fondo de un corredor en una quinta de la calle Gaona, en Ramos Mejía; la enciclopedia falazmente se llama The Anglo-American Cyclopaedia.</p>
+      <p>La descubrí en el número XLVI de los volúmenes de la edición de 1917, comprada en la calle Sarmiento. Ignoro el destino de los tres tomos siguientes; quizá el desorden de la biblioteca de mi padre no es ajeno a la desaparición.</p>
+      <p>Bioy Casares había cenado conmigo esa noche y nos demoró una vasta polémica sobre la ejecución de una novela en primera persona, cuyo narrador omitiera o desfigurara los hechos y atribuyera esta curiosa reticencia a la inconcebible droga que le administró el farmacéutico.</p>
+      <p>En el número XLVI de la Cyclopaedia se habla de Uqbar con una sola frase: «Los espejos y la cópula son abominables, porque multiplican el número de los hombres».</p>
+      <p>La frase era casi toda la información que el volumen contenía sobre Uqbar; el índice onomástico no la registraba y el nombre no aparecía en ninguna otra página de la obra.</p>
+      <p>La noche avanzó sobre la lectura. Recordé que uno de los heresiarcas de Uqbar había declarado que los espejos y la paternidad son abominables porque multiplican y confirman el universo.</p>
+      <p>Todo esto lo averigüé hará unos cinco años. El nombre de Uqbar no figuraba en el mapa del mundo ni en los catálogos de geografía; la obra no decía dónde quedaba, y esa omisión era la única pista.</p>
+      <p>Cerré el volumen y pensé en el espejo del corredor, en la quinta de Ramos Mejía, en la enciclopedia que durante años había mentido con la serenidad de los libros que nadie consulta.</p>
+      <p>Al día siguiente volví al tomo XLVI. La frase seguía allí, idéntica y sola, como una puerta que no lleva a ninguna parte y que sin embargo alguien se tomó el trabajo de cerrar.</p>
+    </article>
+  </div>
+
+  <div class="exit" role="status">
+    <span>Concentración</span>
+    <kbd>Esc</kbd>
+    <button aria-label="Salir de concentración" title="Salir de concentración">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
+    </button>
+  </div>
+</main>
+</body>
+</html>
