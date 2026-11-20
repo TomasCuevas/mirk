@@ -41,6 +41,11 @@ Slices B (reader chrome) and C (error codes + update popup) come after this tabl
 
 L1 — Owner: *"Si, procede"*, authorizing slice A after the design pass was closed. The index already exists in the application as a four-row list, so this slice is a redesign of working screens rather than new navigation: `screen: "settings"` is the index and `settings.section` already routes to the sub-screens.
 
+L3 — Slice A committed in two work units: `a1945ad` (boards, catalogue and this document) and
+`7088aab` (the implementation: index, three sub-screens, the retirement of Lectura, and the version
+injected into the frontend). Both verified with `bun run test` (684 tests, 34 files) and
+`bun run typecheck` (0 errors, 0 warnings) before committing.
+
 L2 — Slice A built. The index now renders three cards; Lectura was retired end to end (component, hash
 route, provider state, invoke, keys, tests) with a test pinning that the stale hash falls back to the
 index. Ventana draws its four layouts, deriving the bar count from the same function that decides the
