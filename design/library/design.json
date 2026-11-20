@@ -1,42 +1,35 @@
 {
-  "title": "Inicio / Biblioteca",
-  "brief": "La pantalla de inicio en los cuatro modos de ventana —2, 3, 4 por fila y pantalla completa— y los estados que hoy peor dibuja: biblioteca vacía, archivo que ya no está, carpeta escaneándose y fallo.",
+  "title": "Biblioteca",
+  "brief": "La biblioteca en los cuatro modos de ventana, más sus estados.",
   "feature": "odd/tasks/design-refresh.md",
   "artboards": [
     {
       "file": "01-library-2.html",
       "title": "Biblioteca · 2 por fila — 430 px",
-      "tradeoff": "La biblioteca deja de ser una grilla pareja: arriba, la obra en curso con su página, su porcentaje y el gesto de seguir; abajo, dos recientes en una fila y la biblioteca completa con un solo paginador en el encabezado. El costo: en 430 los recientes pierden el autor, el botón de continuar pierde su palabra (quedan el epígrafe y el gesto), el título deja de ser un segundo botón que abre lo mismo que la tapa, y el resto de la grilla exige desplazarse.",
+      "tradeoff": "Dos por fila: la obra en curso arriba con su página, dos recientes y la grilla con un solo paginador.",
       "width": 430,
       "height": 844
     },
     {
       "file": "02-library-3.html",
       "title": "Biblioteca · 3 por fila — 634 px",
-      "tradeoff": "La misma jerarquía en tres columnas: continuar y recientes comparten franja, la grilla gana ancho y el paginador sube al encabezado de la sección. El costo: recientes se reduce a tres filas sin autor y la segunda fila de tarjetas apenas asoma por el borde inferior: doce documentos por página no caben en 844 px.",
+      "tradeoff": "Tres por fila: continuar y recientes comparten franja y el paginador sube al encabezado.",
       "width": 634,
       "height": 844
     },
     {
       "file": "03-library-4.html",
       "title": "Biblioteca · 4 por fila — 838 px",
-      "tradeoff": "En cuatro columnas la franja crece y la primera fila de la grilla se ve completa, con cuatro tapas y sus porcentajes; la paginación queda en el encabezado y deja de repetirse abajo. El costo: la segunda fila se corta a la altura de las tapas y no hay forma de ver más de una fila sin desplazarse.",
+      "tradeoff": "Cuatro por fila: la franja crece, la primera fila de la grilla se ve completa y el paginador no se repite.",
       "width": 838,
       "height": 844
     },
     {
       "file": "04-library-full.html",
       "title": "Biblioteca · pantalla completa — 1920 px",
-      "tradeoff": "En pantalla completa la barra lateral lleva también la obra en curso y los recientes, y la grilla recupera el alto de esas dos franjas: entran los catorce documentos de la página en dos filas de siete. El costo: la navegación comparte columna con el contenido de lectura y ese bloque tiene que mudarse o esconderse si la ventana deja de ser pantalla completa.",
+      "tradeoff": "Pantalla completa: la barra lateral lleva continuar y recientes, y entran catorce documentos en dos filas de siete.",
       "width": 1920,
       "height": 1080
-    },
-    {
-      "file": "11-states.html",
-      "title": "Estados de la biblioteca — 838 px",
-      "tradeoff": "Cada estado tiene forma propia y una salida: la biblioteca vacía ofrece agregar una carpeta, el archivo ausente conserva la tarjeta y ofrece el visor y la carpeta, el escaneo dice su avance sin tapar lo que ya se puede abrir, y el fallo se separa en título, razón y reintento. El costo: el avance del escaneo y el reintento necesitan trabajo de la aplicación (un conteo en vivo y una acción que hoy no existe); el resto es sólo dibujo.",
-      "width": 838,
-      "height": 844
     }
   ]
 }

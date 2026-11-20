@@ -1,28 +1,35 @@
 {
   "title": "Ajustes",
-  "brief": "Reescritura de Ajustes después del rechazo de la primera versión (L4 de `odd/tasks/design-refresh.md`): la estructura, el copy y la forma de mostrar un ajuste estaban mal, así que hay tres estructuras y no tres pieles. En la dirección 1 las subpantallas desaparecen porque todo Ajustes son once filas: entrar y salir de una sección cuesta una navegación en cada sentido y deja el índice fuera de la vista justo cuando el ajuste está a la vista, así que cada sección pasa a ser una etiqueta pegajosa y cada ajuste una fila. En las tres el título de la sección es una palabra y la fila dice lo que el ajuste es ahora, en el español del catálogo, con el valor visible sin abrir nada. Lo que el catálogo no tiene —un conteo de documentos por carpeta, un estado de escaneo por carpeta, la palabra «Listo»— no se inventa: se dibuja lo que existe y el hueco se nombra en el tradeoff de su tablero.",
+  "brief": "El índice de Ajustes: tres tarjetas —icono, título y una línea— y cada una lleva a la subpantalla de su sección.",
   "feature": "odd/tasks/design-refresh.md",
   "artboards": [
     {
-      "file": "01-one-page.html",
-      "title": "Ajustes · una sola página — 430 px",
-      "tradeoff": "Las subpantallas no existen: una página, cuatro etiquetas pegajosas y una fila por ajuste, con lo que el ajuste es ahora a la derecha —«Carpetas vigiladas · 2», «Documentos por fila · 2 por fila»— y su control a la vista; agregar una carpeta, elegir disposición, cambiar idioma y leer la versión están en el mismo desplazamiento. Hoy las once filas entran enteras en 430 × 844, y ése es el requisito de la estructura, no una casualidad: se sostiene sólo mientras Ajustes siga siendo corto para siempre, porque una sección que sume una fila obliga a desplazarse por todo lo que está debajo y la etiqueta pegajosa pasa a ser lo único que dice dónde uno está. Dos límites de ancho: «Escribir la ruta a mano» no se dibujó —la fila del escaneo ya lleva su estado y dos botones, y una segunda entrada al mismo campo no cabe sin otra línea—, y no hay conteo de documentos por carpeta ni estado de escaneo por carpeta porque el catálogo sólo cuenta documentos al quitar una carpeta.",
+      "file": "01-settings-430.html",
+      "title": "Ajustes · 430 × 844",
       "width": 430,
-      "height": 844
+      "height": 844,
+      "tradeoff": "Una columna de tres tarjetas: el índice entero entra sin desplazarse y Ajustes es el destino activo del nav."
     },
     {
-      "file": "02-two-pane.html",
-      "title": "Ajustes · dos paneles — 1920 px",
-      "tradeoff": "El rail mantiene la lista de las cuatro secciones siempre visible, con la sección en curso marcada y la versión al pie; a la derecha, la sección elegida son filas en una medida de 34 rem —612 px de los 1677 de la ventana—, no una tabla estirada. Lo que cuesta en 430: el rail no cabe como rail, y las cuatro palabras puestas en un control segmentado (Biblioteca · Lectura · Ventana · Aplicación) se comen casi todo el renglón; la salida es abandonar la estructura por debajo de ~700 px y volver al índice de las otras dos direcciones, con lo que la sección elegida deja de estar siempre a la vista. En 1920 el otro costo es la navegación de dos niveles —aplicación arriba, ajustes colgando de ella por una guía— y el panel que deja media pantalla vacía cuando la sección tiene dos bloques.",
+      "file": "02-settings-634.html",
+      "title": "Ajustes · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "Una columna topada en 34 rem: la tarjeta se lee de un tirón y no se estira con la ventana."
+    },
+    {
+      "file": "03-settings-838.html",
+      "title": "Ajustes · 838 × 844",
+      "width": 838,
+      "height": 844,
+      "tradeoff": "La misma columna, topada en 44 rem y con 14 px de aire entre tarjetas."
+    },
+    {
+      "file": "04-settings-1920.html",
+      "title": "Ajustes · 1920 × 1080",
       "width": 1920,
-      "height": 1080
-    },
-    {
-      "file": "03-rows-and-sheets.html",
-      "title": "Ajustes · filas y hoja — 430 px",
-      "tradeoff": "El índice es la pantalla entera y no se va: cuatro filas con la palabra de la sección y lo que hoy vale, y lo que cambia algo se abre en una hoja encima, sin empujar nada, con la fila abierta marcada y el resto del índice legible por detrás del velo. El costo: una hoja sobre una ventana de 430 es un diálogo a pantalla completa en todo menos en el nombre —aquí mide 345 px, tapa la mitad de la ventana y deja el índice visible pero inerte—. Dos huecos del catálogo se ven en esta dirección: «Listo» no existe (la única confirmación del catálogo es la frase destructiva «Quitar la carpeta y sus documentos»), y las miniaturas de las cuatro disposiciones son dibujo, porque el catálogo sólo tiene «2 por fila», «3 por fila», «4 por fila» y «Pantalla completa».",
-      "width": 430,
-      "height": 844
+      "height": 1080,
+      "tradeoff": "Barra lateral y las tres tarjetas en una sola fila, dentro de la columna de 65,4 rem."
     }
   ]
 }

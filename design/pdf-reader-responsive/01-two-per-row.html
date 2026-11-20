@@ -52,22 +52,36 @@
   .cover span { font-family: var(--font-display); font-size: 10px; color: rgba(255,255,255,0.55); }
   /* El título y la firma son una pieza del alto de la tapa; acá la firma se cae y el título queda centrado. */
   .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; height: 30px; gap: 2px; }
-  .title { margin: 0; font-size: 13px; line-height: 1.1; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Un título largo ya no se corta en la primera palabra: tiene dos líneas y, si igual no entra, corta
+     con puntos suspensivos y el título completo queda en el tooltip. */
+  .title {
+    margin: 0; font-size: 12px; line-height: 1.12; font-weight: 500; letter-spacing: -0.01em;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
   .byline { margin: 0; font-size: 11px; line-height: 1.1; letter-spacing: 0.005em; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* Ir a la página es una acción de la obra, y vive con la obra. Acá queda su glifo: la acción, no el texto. */
+  /* La página donde estás es el botón: el chip dice 256 / 624 y al tocarlo se escribe otra. Deja de ser
+     una palabra que pide turno y pasa a ser el dato que el lector siempre quiere ver. Vive junto al zoom
+     porque los dos son controles de la vista y no de la obra. Cifras tabulares y una sola línea de base. */
   .jump {
-    flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
-    border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--fg-muted);
-    font-size: 11px; transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+    height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--surface-1); color: var(--fg);
+    font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums;
+    transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
   }
-  .jump:hover { background: var(--surface-1); color: var(--fg); }
-  .jump svg { opacity: 0.75; }
+  .jump:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .jump-now { font-weight: 600; }
+  .jump-sep, .jump-of { color: var(--fg-muted); }
   /* El zoom dice la regla en vigor. En 430 pierde su etiqueta y queda el caret: el mismo control, sin texto. */
+  /* El zoom y el chip de página son la misma clase de pieza y ahora también el mismo texto: 12 px,
+     interlineado 1, alto 26 y el mismo relleno lateral, así las dos palabras se sientan en la misma
+     línea de base y los dos bordes miden lo mismo. */
   .zoom {
-    flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px;
     border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-1); color: var(--fg);
-    font-size: 11px; transition: background var(--fast) var(--ease);
+    font-size: 12px; line-height: 1; transition: background var(--fast) var(--ease);
   }
+  .zoom .caret { font-size: 10px; line-height: 1; }
   .zoom:hover { background: var(--surface-2); }
   .zoom .caret { font-size: 8px; color: var(--fg-muted); }
   .divider { flex: none; width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
@@ -76,22 +90,20 @@
   .controls .close:hover { background: #e58a95; color: #fff; }
   /* Las tres reglas del ancho más chico: se cae el autor, el zoom pierde su etiqueta y el botón de página su
      palabra. Nada se apila en una segunda fila; ningún control pierde su acción. */
-  .byline, .jump-text, .zoom-label { display: none; }
+  /* En el pie sobra ancho: el zoom recupera su palabra y la lupa deja de hacer falta. */
+  .zoom-icon { display: none; }
+  .byline { display: none; }
 
   /* El margen y el papel son UNA columna centrada: el margen va pegado a la hoja y la columna entera se
      centra, en vez de dejar el número flotando contra el borde de la ventana. */
   .body { flex: 1; min-height: 0; display: flex; justify-content: center; }
-  .frame { display: grid; grid-template-columns: 30px auto; height: 100%; min-height: 0; }
-  .gutter { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
-  .page-num, .total { writing-mode: vertical-rl; font-size: 12px; letter-spacing: 0.14em; }
-  .page-num { font-family: var(--font-display); font-size: 15px; letter-spacing: 0.16em; color: var(--fg); }
+  /* Sin riel de páginas: el papel se centra en la ventana y no cede una columna a la izquierda. */
+  .frame { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
   .total { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
-  .rail { width: 4px; height: 180px; border-radius: 2px; background: rgba(255,255,255,0.09); overflow: hidden; position: relative; }
-  .rail i { position: absolute; inset: 0 0 auto 0; height: 33%; background: linear-gradient(180deg, var(--brand), var(--brand-mid)); }
 
   /* La hoja conserva la proporción de una página (210 × 297) y se ajusta a la ventana sin deformarse: acá
      manda el ancho, así que sobran 112 px de aire arriba y abajo. */
-  .stage { display: grid; place-items: center; min-height: 0; padding: 16px 20px 16px 0; }
+  .stage { display: grid; place-items: center; min-height: 0; padding: 16px 20px; }
   .paper {
     width: 360px; height: 509px; background: #f7f4ef; border-radius: 3px;
     box-shadow: 0 18px 40px rgba(0,0,0,0.45); padding: 34px 30px; overflow: hidden;
@@ -100,11 +112,14 @@
   .paper h1 { margin: 0; font-size: 20px; font-weight: 400; letter-spacing: 0.01em; }
   .paper p { margin: 0; font-size: 12px; line-height: 1.8; color: #3a3344; }
 
-  /* El pie es sólo la lectura: el metro y la cifra. El botón de página subió a la barra. */
+  /* El pie carga los controles de la vista —zoom y pantalla completa— y el avance de la lectura. La
+     barra de arriba se queda con la obra: volver, la tapa, el título y la página; así un título largo
+     tiene dónde crecer. */
   .foot {
-    flex: none; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 10px;
-    padding: 0 16px; border-top: 1px solid var(--line); color: var(--fg-muted); font-size: 11px;
+    flex: none; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 14px; border-top: 1px solid var(--line); color: var(--fg-muted); font-size: 11px;
   }
+  .foot-tools { display: flex; align-items: center; gap: 8px; }
   .progress { display: flex; align-items: center; gap: 10px; }
   .meter { display: block; width: 100px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.1); overflow: hidden; }
   .meter i { display: block; height: 100%; width: 33%; background: linear-gradient(90deg, var(--brand), var(--brand-mid)); }
@@ -121,19 +136,11 @@
     </button>
     <div class="cover" aria-hidden="true"><span>JL</span></div>
     <div class="meta">
-      <p class="title">Ficciones</p>
+      <p class="title" title="Ficciones">Ficciones</p>
       <p class="byline">Jorge Luis Borges</p>
     </div>
-    <button class="jump" aria-label="Ir a la página" title="Ir a la página">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h11"/><path d="M12 7l5 5-5 5"/><path d="M19 5v14"/></svg>
-      <span class="jump-text">Ir a la página</span>
-    </button>
-    <button class="zoom" aria-haspopup="listbox" aria-expanded="false" aria-label="Zoom: Automático" title="Zoom: Automático">
-      <span class="zoom-label">Automático</span>
-      <span class="caret" aria-hidden="true">▾</span>
-    </button>
-    <button class="icon-button concentration" aria-label="Leer en pantalla completa" title="Leer en pantalla completa">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
+    <button class="jump" aria-label="Ir a la página. Página 256 de 624" title="Ir a la página">
+      <span class="jump-now">256</span><span class="jump-sep">/</span><span class="jump-of">624</span>
     </button>
     <span class="divider" role="presentation"></span>
     <div class="controls" role="group" aria-label="Controles de la ventana">
@@ -146,11 +153,6 @@
 
   <div class="body">
     <div class="frame">
-      <aside class="gutter" aria-hidden="true">
-        <span class="page-num">142</span>
-        <span class="rail"><i></i></span>
-        <span class="total">436</span>
-      </aside>
       <div class="stage">
         <article class="paper">
           <h1>Tlön, Uqbar, Orbis Tertius</h1>
@@ -165,6 +167,16 @@
   </div>
 
   <footer class="foot">
+    <div class="foot-tools">
+      <button class="zoom" aria-haspopup="listbox" aria-expanded="false" aria-label="Zoom: Automático" title="Zoom: Automático">
+        <svg class="zoom-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="M14.6 14.6 20 20"/></svg>
+        <span class="zoom-label">Automático</span>
+        <span class="caret" aria-hidden="true">▾</span>
+      </button>
+      <button class="icon-button concentration" aria-label="Leer en pantalla completa" title="Leer en pantalla completa">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
+      </button>
+    </div>
     <div class="progress" role="img" aria-label="33 % del libro leído">
       <span class="meter"><i></i></span>
       <span class="pct">33 %</span>

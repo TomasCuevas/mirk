@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "c8mb19wf",
+      "file": "01-inicio-430.html",
+      "selector": "body > div > main > section:nth-of-type(1) > div:nth-of-type(1) > div > p",
+      "excerpt": "Documentos cuya posición registrada no está al final.",
+      "comment": "Quita la descripcion de cada carrusel, no hace falta. Solo deja el titulo del carrusel",
+      "createdAt": "2026-11-20T15:43:14.084Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T15:43:14.104Z",
+      "resolvedAt": "2026-11-20T15:45:16.737Z",
+      "resolution": "Quité la frase de definición de los tres carruseles y apliqué lo mismo a los cuatro anchos: queda sólo el título y «Lista completa». El encabezado ya no reserva una segunda fila, así que cada franja sube unos píxeles."
+    },
+    {
+      "id": "99ciez6x",
+      "file": "01-inicio-430.html",
+      "selector": "body > div > main > section:nth-of-type(1)",
+      "excerpt": "Documentos en curso Documentos cuya posición registrada no está al final. Lista completa R 624 páginas Rayuela Julio Cortázar 41 % CS 496 páginas Cien años de soledad Gabriel García Márquez 75 % AS 320 páginas El astillero Juan Carlos Onetti 47 % Z 256 páginas Zama Antonio Di Benedetto 79 %",
+      "comment": "Mejora el contenedor de cada seccion de la pantalla inicio. Para mejorar la separacion visual de cada carrusel. Tambien, mejora el boton \"Lista completa ->\"",
+      "createdAt": "2026-11-20T15:44:01.185Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T15:44:01.218Z",
+      "resolvedAt": "2026-11-20T15:50:00.688Z",
+      "resolution": "Cada carrusel es ahora un contenedor con borde, radio 14 y relleno propio, con la tira sangrando hasta su borde para que la tarjeta siguiente asome cortada por el panel; y «Lista completa» pasó de texto mudo a píldora de 26 px con la flecha moviéndose 2 px al pasar. En 1920 recorté relleno, márgenes y el alto de la tapa para que los tres paneles entren en los 1080."
+    },
+    {
+      "id": "xj4lleys",
+      "file": "01-inicio-430.html",
+      "selector": "body > div > main > section:nth-of-type(1) > div:nth-of-type(2) > ul",
+      "excerpt": "R 624 páginas Rayuela Julio Cortázar 41 % CS 496 páginas Cien años de soledad Gabriel García Márquez 75 % AS 320 páginas El astillero Juan Carlos Onetti 47 % Z 256 páginas Zama Antonio Di Benedetto 79 %",
+      "comment": "Tienes que agregar padding horizontal, para que no este pegado al contenedor general de la seccion. Ya que habra menos espacio, haz las card mas pequeñas, solo aqui, en inicio, no en biblioteca",
+      "createdAt": "2026-11-20T15:49:36.482Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T15:49:36.540Z",
+      "resolvedAt": "2026-11-20T15:52:30.291Z",
+      "resolution": "La tira ya no sangra hasta el borde del panel: el relleno horizontal del contenedor la separa por los dos costados. Como hay menos ancho, la tarjeta de Inicio bajó de medida (430: 144 → 124 px; 634: 156 → 136; 838: 160 → 140) y la píldora se queda a la derecha cuando el título la empuja de línea. Biblioteca no se tocó."
+    },
+    {
+      "id": "1ih5gg81",
+      "file": "04-inicio-1920.html",
+      "selector": "body > div > div:nth-of-type(2) > main > div > section:nth-of-type(1)",
+      "excerpt": "Documentos en curso Lista completa R 624 páginas Rayuela Julio Cortázar 41 % CS 496 páginas Cien años de soledad Gabriel García Márquez 75 % AS 320 páginas El astillero Juan Carlos Onetti 47 % ET 160 páginas El túnel Ernesto Sabato 55 % F 436 páginas Ficciones Jorge Luis Borges 62 % Z 256 páginas Za",
+      "comment": "Tienes que agregar mas separacion entre cada seccion. En este mockups las secciones de cada carrusel estan muy pegadas",
+      "createdAt": "2026-11-20T15:53:37.984Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T15:53:38.008Z",
+      "resolvedAt": "2026-11-20T15:55:14.282Z",
+      "resolution": "Separación entre carruseles de 0,28 rem a 1,15 rem (≈4,5 → 18 px), pagada con el alto de la tapa (6/7 → 1/1,06) y el pie de la tira, así los tres paneles siguen entrando en 1080. Al ensanchar los paneles la séptima tarjeta se salía: la medida ahora se calcula contra el ancho útil del panel y las siete entran exactas."
+    }
+  ]
+}

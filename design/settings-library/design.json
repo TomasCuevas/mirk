@@ -1,14 +1,35 @@
 {
-  "title": "Ajustes → Biblioteca",
-  "brief": "Las carpetas vigiladas, el escaneo y su alcance: qué lee Mirk y qué no.",
+  "title": "Biblioteca · ajustes",
+  "brief": "La subpantalla de Biblioteca: carpetas vigiladas, escaneo y una línea de alcance.",
   "feature": "odd/tasks/design-refresh.md",
   "artboards": [
     {
-      "file": "12-settings-library.html",
-      "title": "Ajustes → Biblioteca — 430 px",
-      "tradeoff": "Las carpetas vigiladas dejan de ser una ruta y un botón: cada una lleva su número de documentos, la clase de vigilancia que tiene y su quitar en la misma fila, y el escaneo muestra el estado que la aplicación sí reporta —«Escaneando…», con la carpeta que está leyendo y sin barra— junto al último resultado, más una lista que dice con palabras del catálogo qué lee Mirk y qué no. El costo: el almacén no expone los documentos por carpeta —hoy sólo los calcula el plan de quita—, la aplicación no conserva el resumen al empezar otro escaneo y todo escaneo registra la carpeta con subcarpetas, así que el número pide un dato nuevo, la línea del último escaneo un estado más y la fila «solo el primer nivel» un control para elegirlo; el escaneo en curso se dice con una palabra porque no hay conteo que dibujar.",
+      "file": "01-settings-library-430.html",
+      "title": "Biblioteca · 430 × 844",
       "width": 430,
-      "height": 844
+      "height": 844,
+      "tradeoff": "Una columna de dos bloques: carpetas, escaneo y una frase de alcance; el título de sección va en versalitas para no competir con las rutas."
+    },
+    {
+      "file": "02-settings-library-634.html",
+      "title": "Biblioteca · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "La misma columna topada en 34 rem: la ruta no se estira y el quitar queda a la vista."
+    },
+    {
+      "file": "03-settings-library-838.html",
+      "title": "Biblioteca · 838 × 844",
+      "width": 838,
+      "height": 844,
+      "tradeoff": "Dos bloques en paralelo —carpetas a la izquierda, escaneo a la derecha— y el alcance debajo: la pantalla entra sin desplazarse."
+    },
+    {
+      "file": "04-settings-library-1920.html",
+      "title": "Biblioteca · 1920 × 1080",
+      "width": 1920,
+      "height": 1080,
+      "tradeoff": "Barra lateral y los dos bloques en la columna de 65,4 rem; sin enlace de vuelta porque la barra ya dice dónde está Ajustes."
     }
   ]
 }

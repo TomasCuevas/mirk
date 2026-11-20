@@ -55,20 +55,29 @@
   .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; height: 30px; gap: 2px; }
   .title { margin: 0; font-size: 13px; line-height: 1.1; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .byline { margin: 0; font-size: 11px; line-height: 1.1; letter-spacing: 0.005em; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* Ir a la página es una acción de la obra, no del pie: vive al lado del zoom. */
+  /* La página donde estás es el botón: el chip dice 256 / 624 y al tocarlo se escribe otra. Deja de ser
+     una palabra que pide turno y pasa a ser el dato que el lector siempre quiere ver. Vive junto al zoom
+     porque los dos son controles de la vista y no de la obra. Cifras tabulares y una sola línea de base. */
   .jump {
-    flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
-    border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--fg-muted);
-    font-size: 11px; transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+    height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--surface-1); color: var(--fg);
+    font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums;
+    transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
   }
-  .jump:hover { background: var(--surface-1); color: var(--fg); }
-  .jump svg { opacity: 0.75; }
+  .jump:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .jump-now { font-weight: 600; }
+  .jump-sep, .jump-of { color: var(--fg-muted); }
   /* El zoom dice la regla en vigor; las reglas y la escalera están en su menú. */
+  /* El zoom y el chip de página son la misma clase de pieza y ahora también el mismo texto: 12 px,
+     interlineado 1, alto 26 y el mismo relleno lateral, así las dos palabras se sientan en la misma
+     línea de base y los dos bordes miden lo mismo. */
   .zoom {
-    flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px;
     border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-1); color: var(--fg);
-    font-size: 11px; transition: background var(--fast) var(--ease);
+    font-size: 12px; line-height: 1; transition: background var(--fast) var(--ease);
   }
+  .zoom .caret { font-size: 10px; line-height: 1; }
   .zoom:hover { background: var(--surface-2); }
   .zoom .caret { font-size: 8px; color: var(--fg-muted); }
   .divider { flex: none; width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
@@ -105,7 +114,7 @@
   }
   .progress { display: flex; align-items: center; gap: 10px; }
   .meter { display: block; width: 100px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.1); overflow: hidden; }
-  .meter i { display: block; height: 100%; width: 33%; background: linear-gradient(90deg, var(--brand), var(--brand-mid)); }
+  .meter i { display: block; height: 100%; width: 41%; background: linear-gradient(90deg, var(--brand), var(--brand-mid)); }
   .pct { color: var(--fg); font-variant-numeric: tabular-nums; }
 </style>
 </head>
@@ -124,9 +133,8 @@
       <p class="title">Ficciones</p>
       <p class="byline">Jorge Luis Borges</p>
     </div>
-    <button class="jump" aria-label="Ir a la página" title="Ir a la página">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h11"/><path d="M12 7l5 5-5 5"/><path d="M19 5v14"/></svg>
-      <span class="jump-text">Ir a la página</span>
+    <button class="jump" aria-label="Ir a la página. Página 256 de 624" title="Ir a la página">
+      <span class="jump-now">256</span><span class="jump-sep">/</span><span class="jump-of">624</span>
     </button>
     <button class="zoom" aria-haspopup="listbox" aria-expanded="false" aria-label="Zoom: Automático" title="Zoom: Automático">
       <span class="zoom-label">Automático</span>
@@ -147,9 +155,9 @@
   <div class="body">
     <div class="frame">
       <aside class="gutter" aria-hidden="true">
-        <span class="page-num">142</span>
+        <span class="page-num">256</span>
         <span class="rail"><i></i></span>
-        <span class="total">436</span>
+        <span class="total">624</span>
       </aside>
       <div class="stage">
         <article class="paper">
@@ -166,9 +174,9 @@
   </div>
 
   <footer class="foot">
-    <div class="progress" role="img" aria-label="33 % del libro leído">
+    <div class="progress" role="img" aria-label="41 % del libro leído">
       <span class="meter"><i></i></span>
-      <span class="pct">33 %</span>
+      <span class="pct">41 %</span>
     </div>
   </footer>
 </main>

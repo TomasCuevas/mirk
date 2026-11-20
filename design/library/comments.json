@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "16bo1uvi",
+      "file": "02-library-3.html",
+      "selector": "body > div > main > div:nth-of-type(3)",
+      "excerpt": "CONTINUAR LEYENDO R Rayuela Julio Cortázar 41 % pág. 256 de 624 · registrado por Mirk Te faltan 368 páginas Seguir leyendo RECIENTES F Ficciones hace 2 días 62 % EA El Aleph hace 3 días 100 % B Bestiario hace 5 días 23 %",
+      "comment": "Esta seccion esta muy pega con la seccion de arriba, puedes ver que \"continuar leyendo\" y \"recientes\" estan pegados a la parte superior",
+      "createdAt": "2026-11-20T14:28:02.565Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T14:28:02.584Z",
+      "resolvedAt": "2026-11-20T14:29:08.356Z",
+      "resolution": "La franja de Continuar/Recientes se separó 20 px del buscador y cada etiqueta 8 px de su contenido; también se abrió el ritmo de Toda la biblioteca para que no se vuelva a apretar abajo."
+    },
+    {
+      "id": "qgl6rv3s",
+      "file": "01-library-2.html",
+      "selector": "body > div > main > div:nth-of-type(3)",
+      "excerpt": "TODA LA BIBLIOTECA 26 documentos 1 2 3",
+      "comment": "No hace falta colocar el texto \"Toda la biblioteca\", quitalo en todos los mockups que haya. Tambien, la paginacion aqui esta muy estrecha, agrandala un poco más",
+      "createdAt": "2026-11-20T14:29:15.770Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T14:29:15.894Z",
+      "resolvedAt": "2026-11-20T14:30:39.367Z",
+      "resolution": "Saqué \"Toda la biblioteca\" de los cuatro boards de la biblioteca (queda sólo para lectores de pantalla, porque la grilla se anuncia con ese título) y agrandé el paginador: celdas de 24 a 30 px, texto a 13 px y más aire entre los números."
+    },
+    {
+      "id": "o13y1yc5",
+      "file": "01-library-2.html",
+      "selector": "body > div > main > div:nth-of-type(3) > div",
+      "excerpt": "26 documentos 1 2 3",
+      "comment": "26 documentos deberia estar a la izquierda del todo lo que permite el contenedor",
+      "createdAt": "2026-11-20T14:31:27.657Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T14:31:27.675Z",
+      "resolvedAt": "2026-11-20T14:32:15.934Z",
+      "resolution": "El conteo quedó contra el borde izquierdo del contenedor y el paginador contra el derecho, en los cuatro boards de la biblioteca."
+    },
+    {
+      "id": "atkig25p",
+      "file": "02-library-3.html",
+      "selector": "body > div > main > div:nth-of-type(4) > div",
+      "excerpt": "26 documentos 1 2 3",
+      "comment": "Mejora la posicion de esta seccion, ya que esta pegado a la seccion de abajo pero separado de arriba. Arregla aqui y en los demas mockups si hace falta",
+      "createdAt": "2026-11-20T14:32:41.770Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T14:32:41.798Z",
+      "resolvedAt": "2026-11-20T14:33:40.788Z",
+      "resolution": "La fila de conteo y páginas es el encabezado de la grilla: 14 px de aire arriba y 8 abajo, igual en los cuatro boards (antes eran 8/4, 20/6, 12/6 y 15/10)."
+    },
+    {
+      "id": "g3fyf5aa",
+      "file": "02-library-3.html",
+      "selector": "body > div > main > div:nth-of-type(3) > section:nth-of-type(1) > div > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(3)",
+      "excerpt": "pág. 256 de 624 · registrado por Mirk",
+      "comment": "No hace falta indicar con que se registro el progreso. Quitalo en todos los mockups que hacen falta",
+      "createdAt": "2026-11-20T14:34:43.214Z",
+      "status": "resolved",
+      "sentAt": "2026-11-20T14:34:43.241Z",
+      "resolvedAt": "2026-11-20T14:36:17.353Z",
+      "resolution": "Saqué la procedencia (\"registrado por Mirk/Evince\", \"fijado por usted\") de los cuatro boards; la posición en el libro queda (\"pág. 256 de 624\") y las tarjetas terminan en su barra de progreso."
+    }
+  ]
+}

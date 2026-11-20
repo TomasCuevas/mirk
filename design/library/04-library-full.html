@@ -24,6 +24,7 @@
     --display: 1.875rem;
     --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-full: 999px;
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1); --fast: 120ms;
+    --text-lg: 0.9375rem;
   }
   * { box-sizing: border-box; }
   body {
@@ -197,13 +198,26 @@
   .field:hover { background: var(--surface-2); border-color: var(--line-strong); }
   .field svg { flex: none; color: var(--fg-muted); }
 
-  .all-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.95rem; }
-  .all-meta { display: flex; align-items: center; gap: 0.65rem; }
+  /* El título de la sección vive para quien usa un lector de pantalla —la grilla se anuncia con él— y
+     no se dibuja: el conteo y la grilla ya dicen que esto es la biblioteca. */
+  /* La posición en el libro es lo único que esta línea dice: de dónde salió el dato no se dibuja. */
+  .prov {
+    margin: 0; font-size: var(--text-xs); color: var(--fg-muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  .all-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.9rem; }
+  /* El conteo va contra el borde izquierdo y las páginas contra el derecho: la fila tiene dos
+     extremos, no un bloque suelto en el medio. */
+  .all-meta { display: flex; align-items: center; gap: 0.65rem; width: 100%; justify-content: space-between; }
   .count { font-size: var(--text-xs); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
-  .pager { display: flex; align-items: center; gap: 1px; }
+  .pager { display: flex; align-items: center; gap: 2px; }
   .pager button {
-    min-width: 1.5rem; height: 1.5rem; padding: 0 0.3rem; border: 1px solid transparent; border-radius: var(--r-sm);
-    background: none; color: var(--fg-muted); font: inherit; font-size: var(--text-xs);
+    min-width: 1.85rem; height: 1.85rem; padding: 0 0.5rem; border: 1px solid transparent; border-radius: var(--r-sm);
+    background: none; color: var(--fg-muted); font: inherit; font-size: var(--text-sm);
     font-variant-numeric: tabular-nums; cursor: pointer;
   }
   .pager button:hover { background: var(--surface-2); color: var(--fg); }
@@ -211,7 +225,7 @@
   .pager .step { display: grid; place-items: center; color: var(--fg-muted); }
   .pager button:disabled { color: var(--fg-subtle); opacity: 0.45; cursor: default; }
 
-  .grid { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.6rem; }
+  .grid { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.6rem; }
   .card {
     display: flex; flex-direction: column; gap: 0.35rem; height: 100%;
     padding: 0.45rem; background: var(--surface); border: 1px solid var(--line);
@@ -263,7 +277,6 @@
   }
   .marker.page { width: auto; min-width: 3.4em; padding: 0.06em 0.45em; left: clamp(2.3em, var(--at), calc(100% - 2.3em)); }
   .marker.done { width: 4.2em; left: clamp(2.1em, var(--at), calc(100% - 2.1em)); border-color: transparent; background: var(--success); color: var(--fg-on-loud); font-weight: 600; }
-  .prov { margin: 0; font-size: var(--text-xs); color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
@@ -328,7 +341,7 @@
             <span class="track"><i style="width:41%; background:#ffa331"></i></span>
             <span class="marker" style="--at:41%">41 %</span>
           </div>
-          <p class="prov">pág. 256 de 624 · Mirk</p>
+          <p class="prov">pág. 256 de 624</p>
           <button class="loud" type="button">
             Seguir leyendo
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h14"/><path d="M13 7l5 5-5 5"/></svg>
@@ -391,7 +404,7 @@
       </div>
 
       <div class="all-head">
-        <h2 class="eyebrow" id="all-title">Toda la biblioteca</h2>
+        <h2 class="eyebrow sr-only" id="all-title">Toda la biblioteca</h2>
         <div class="all-meta">
           <span class="count">26 documentos</span>
           <nav class="pager" aria-label="Páginas">
@@ -423,7 +436,6 @@
               <span class="track"><i style="width:23%; background:#ff8340"></i></span>
               <span class="marker" style="--at:23%">23 %</span>
             </div>
-            <p class="prov">registrado por Evince</p>
           </article>
         </li>
         <li>
@@ -441,7 +453,6 @@
               <span class="track"><i style="width:75%; background:#63e098"></i></span>
               <span class="marker" style="--at:75%">75 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -459,7 +470,6 @@
               <span class="track"><i style="width:100%; background:#2fbf71"></i></span>
               <span class="marker done" style="--at:100%">100 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -477,7 +487,6 @@
               <span class="track"><i style="width:47%; background:#f7b73c"></i></span>
               <span class="marker" style="--at:47%">47 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -495,7 +504,6 @@
               <span class="track"><i style="width:55%; background:#cfc147"></i></span>
               <span class="marker" style="--at:55%">55 %</span>
             </div>
-            <p class="prov">fijado por usted</p>
           </article>
         </li>
         <li>
@@ -513,7 +521,6 @@
               <span class="track"><i style="width:62%; background:#a2d370"></i></span>
               <span class="marker" style="--at:62%">62 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -531,7 +538,6 @@
               <span class="track"><i style="width:6%; background:#ff644e"></i></span>
               <span class="marker" style="--at:6%">6 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -549,7 +555,6 @@
               <span class="track"><i style="width:12%; background:#ff7746"></i></span>
               <span class="marker" style="--at:12%">12 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -584,7 +589,6 @@
               <span class="track"><i style="width:0"></i></span>
               <span class="marker page" style="--at:0%">pág. 63</span>
             </div>
-            <p class="prov">registrado por Evince</p>
           </article>
         </li>
         <li>
@@ -602,7 +606,6 @@
               <span class="track"><i style="width:100%; background:#2fbf71"></i></span>
               <span class="marker done" style="--at:100%">100 %</span>
             </div>
-            <p class="prov">registrado por Evince</p>
           </article>
         </li>
         <li>
@@ -620,7 +623,6 @@
               <span class="track"><i style="width:41%; background:#ffa331"></i></span>
               <span class="marker" style="--at:41%">41 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -638,7 +640,6 @@
               <span class="track"><i style="width:33%; background:#ff9a37"></i></span>
               <span class="marker" style="--at:33%">33 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
         <li>
@@ -656,7 +657,6 @@
               <span class="track"><i style="width:79%; background:#5bdb92"></i></span>
               <span class="marker" style="--at:79%">79 %</span>
             </div>
-            <p class="prov">registrado por Mirk</p>
           </article>
         </li>
       </ul>

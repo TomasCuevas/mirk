@@ -1,14 +1,35 @@
 {
-  "title": "Ajustes → Aplicación",
-  "brief": "El idioma con palabras reales de cada interfaz, la versión instalada y el estado de la actualización.",
+  "title": "Aplicación · ajustes",
+  "brief": "La subpantalla de Aplicación: idioma, versión instalada y estado de la actualización.",
   "feature": "odd/tasks/design-refresh.md",
   "artboards": [
     {
-      "file": "10-settings-app.html",
-      "title": "Ajustes → Aplicación — 430 px",
-      "tradeoff": "El idioma se elige viendo palabras reales de la interfaz en cada lengua, y la versión instalada se dice siempre junto al estado, no sólo cuando hay una nueva. El costo: el control de idioma crece a dos líneas por opción y la versión queda duplicada en el índice de Ajustes.",
+      "file": "01-settings-app-430.html",
+      "title": "Aplicación · 430 × 844",
       "width": 430,
-      "height": 844
+      "height": 844,
+      "tradeoff": "Tres filas en una sola tarjeta: etiqueta a la izquierda, lo que vale a la derecha."
+    },
+    {
+      "file": "02-settings-app-634.html",
+      "title": "Aplicación · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "La misma tarjeta topada en 34 rem, para que la fila no se estire."
+    },
+    {
+      "file": "03-settings-app-838.html",
+      "title": "Aplicación · 838 × 844",
+      "width": 838,
+      "height": 844,
+      "tradeoff": "Igual que 634 con más aire alrededor; la fila conserva la misma medida."
+    },
+    {
+      "file": "04-settings-app-1920.html",
+      "title": "Aplicación · 1920 × 1080",
+      "width": 1920,
+      "height": 1080,
+      "tradeoff": "Barra lateral y la tarjeta limitada a 46 rem dentro de la columna: tres filas no justifican 1000 px de ancho."
     }
   ]
 }

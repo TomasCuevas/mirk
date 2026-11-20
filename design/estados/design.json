@@ -1,0 +1,14 @@
+{
+  "title": "Estados, avisos y confirmaciones",
+  "brief": "El banco de las piezas que no son pantallas: confirmación destructiva, errores, vacío, avisos, escaneo en curso y actualización disponible o fallida. Una vez, no por ancho.",
+  "feature": "odd/tasks/design-refresh.md",
+  "artboards": [
+    {
+      "file": "01-estados.html",
+      "title": "Estados · banco",
+      "width": 1180,
+      "height": 980,
+      "tradeoff": "Nueve piezas en un solo banco: confirmación, errores, vacío, avisos, escaneo en curso, los dos estados de la actualización y el aviso que aparece al abrir, cada una con el texto real del catálogo."
+    }
+  ]
+}

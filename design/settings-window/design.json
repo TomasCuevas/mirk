@@ -1,21 +1,35 @@
 {
-  "title": "Ajustes → Ventana",
-  "brief": "Donde se eligen los cuatro modos: cada opción dibujada con la proporción de ventana que produce, la actual marcada.",
+  "title": "Ventana · ajustes",
+  "brief": "La subpantalla de Ventana: cuántos documentos por fila, cada opción dibujada con la ventana que produce.",
   "feature": "odd/tasks/design-refresh.md",
   "artboards": [
     {
-      "file": "08-settings-window.html",
-      "title": "Ajustes → Ventana — 430 px",
-      "tradeoff": "Cada disposición se dibuja con la proporción de la ventana que produce y dice su ancho en píxeles; la elegida se marca con el relleno, el punto y «En uso», y una lista aparte dice qué cambia al elegir. El costo: cuatro miniaturas y una fila más por opción hacen la pantalla más alta que cuatro líneas de texto, y la miniatura hay que redibujarla si cambia la biblioteca.",
+      "file": "01-settings-window-430.html",
+      "title": "Ventana · 430 × 844",
       "width": 430,
-      "height": 844
+      "height": 844,
+      "tradeoff": "Dos por dos: cada opción con la ventana que produce dibujada arriba, para elegir mirando."
     },
     {
-      "file": "09-settings-window-full.html",
-      "title": "Ajustes → Ventana — 1920 px",
-      "tradeoff": "En pantalla completa la elección es una comparación de cuatro ventanas dibujadas con su proporción real —2, 3, 4 y pantalla completa con su barra lateral— y cada una declara su tamaño; la elegida lleva el tinte y «En uso». El costo: cuatro miniaturas que envejecen con la biblioteca y una fila de tarjetas que necesita el ancho de 1920 para no apretarse.",
+      "file": "02-settings-window-634.html",
+      "title": "Ventana · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "La misma rejilla topada en 34 rem, con las cuatro opciones en dos filas."
+    },
+    {
+      "file": "03-settings-window-838.html",
+      "title": "Ventana · 838 × 844",
+      "width": 838,
+      "height": 844,
+      "tradeoff": "Las cuatro opciones en una sola fila: la comparación se hace de un vistazo."
+    },
+    {
+      "file": "04-settings-window-1920.html",
+      "title": "Ventana · 1920 × 1080",
       "width": 1920,
-      "height": 1080
+      "height": 1080,
+      "tradeoff": "Barra lateral y las cuatro opciones en fila dentro de la columna de 65,4 rem, con la ventana dibujada más alta."
     }
   ]
 }

@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estados, avisos y confirmaciones</title>
+<style>
+  :root {
+    --canvas: #0a0714; --surface: rgba(255,255,255,0.035); --surface-1: rgba(255,255,255,0.05);
+    --surface-2: rgba(255,255,255,0.075); --surface-3: rgba(255,255,255,0.11);
+    --glass-strong: rgba(24,18,40,0.68);
+    --glass-border: rgba(255,255,255,0.1);
+    --line: rgba(255,255,255,0.07); --line-strong: rgba(255,255,255,0.13); --line-focus: #a9b8f0;
+    --fg: #f2eef9; --fg-muted: #a79fbb; --fg-subtle: #7b7391;
+    --brand: #e6a3c9; --danger: #e58a95; --success: #8fd6b4; --warning: #e0b78d; --info: #a9b8f0;
+    --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-display: Georgia, "Times New Roman", serif;
+    --text-xs: 0.6875rem; --text-sm: 0.8125rem; --text-base: 0.875rem;
+    --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-full: 999px;
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1); --fast: 120ms;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px; background: #050308; color: var(--fg);
+    font-family: var(--font-sans); font-size: var(--text-base); line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+
+  h1 {
+    margin: 0 0 4px; font-family: var(--font-display); font-weight: 400; font-size: 1.625rem;
+    line-height: 1.1; letter-spacing: -0.012em;
+  }
+  .lede { margin: 0 0 22px; font-size: var(--text-xs); color: var(--fg-subtle); }
+
+  .bench { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px 18px; }
+  .case { display: flex; flex-direction: column; gap: 7px; }
+  .case-label {
+    font-size: 0.625rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.13em;
+    color: var(--fg-subtle);
+  }
+  /* El marco: un recorte de la pantalla real donde el estado aparece, sin barra ni navegación.
+     Mide 250 px de alto para que el estado se juzgue por su forma, no por su contexto. */
+  .frame {
+    position: relative; min-height: 246px; padding: 16px; overflow: hidden;
+    border: 1px solid var(--line); border-radius: var(--r-lg);
+    background: radial-gradient(120% 90% at 20% 0%, #221534 0%, var(--canvas) 62%);
+  }
+
+  /* Piezas comunes: el título de sección y la fila, las mismas del índice y de las subpantallas. */
+  .panel {
+    border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+    overflow: hidden;
+  }
+  .panel-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 9px 11px 7px;
+  }
+  .panel-head h2 {
+    margin: 0; font-size: 0.625rem; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.12em; color: var(--fg-muted);
+  }
+  .total { font-size: var(--text-xs); color: var(--fg-subtle); }
+
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 9px 11px; border-top: 1px solid var(--line); }
+  .path { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { font-size: var(--text-xs); color: var(--fg-subtle); }
+  .meta.bad { color: var(--danger); }
+
+  .btn {
+    min-height: 28px; padding: 0 11px; border-radius: var(--r-sm); font: inherit;
+    font-size: var(--text-xs); cursor: pointer;
+  }
+  .btn-ghost { border: 1px solid var(--line); background: none; color: var(--fg-muted); }
+  .btn-soft { border: 1px solid var(--line); background: var(--surface-1); color: var(--fg); }
+  .btn-loud { border: 1px solid var(--fg); background: var(--fg); color: #0b0714; font-weight: 600; }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+  .btn-danger { border: 1px solid rgba(229,138,149,0.5); background: rgba(229,138,149,0.14); color: #f6c3c8; font-weight: 600; }
+
+  /* 1. Confirmación: velo oscuro, la tarjeta al medio, la acción destructiva a la derecha. */
+  .veil { position: absolute; inset: 0; background: rgba(5,3,8,0.66); backdrop-filter: blur(1.5px); }
+  .dialog {
+    position: relative; margin: 34px auto 0; width: 88%; padding: 14px;
+    border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+    background: var(--glass-strong); box-shadow: 0 18px 44px rgba(0,0,0,0.5);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  }
+  .dialog h3 { margin: 0 0 5px; font-size: var(--text-base); font-weight: 600; }
+  .dialog p { margin: 0 0 13px; font-size: var(--text-xs); line-height: 1.5; color: var(--fg-muted); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 7px; }
+
+  /* 2 y 3. Error: el borde y el icono toman el color, el texto dice qué pasó y qué hacer. */
+  .alert {
+    display: flex; align-items: flex-start; gap: 9px; padding: 10px 11px;
+    border: 1px solid rgba(229,138,149,0.34); border-radius: var(--r-md);
+    background: rgba(229,138,149,0.08);
+  }
+  .alert svg { flex: none; margin-top: 1px; color: var(--danger); }
+  .alert b { display: block; font-size: var(--text-sm); font-weight: 600; color: #f6c3c8; }
+  .alert span { display: block; font-size: var(--text-xs); color: var(--fg-muted); }
+  .alert-actions { display: flex; gap: 7px; margin-top: 8px; }
+
+  .row-error { border-color: rgba(229,138,149,0.3); }
+  .row-error .path { color: #f6c3c8; }
+
+  /* 4. Vacío: un icono, una frase y la salida. Nada más. */
+  .empty { display: grid; place-items: center; gap: 8px; min-height: 214px; text-align: center; }
+  .empty svg { color: var(--fg-subtle); }
+  .empty p { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+
+  /* 5. Avisos: tres tonos, un mismo riel. */
+  .toasts { display: grid; gap: 8px; }
+  .toast {
+    display: flex; align-items: center; gap: 8px; padding: 9px 10px;
+    border: 1px solid var(--line); border-left: 2px solid var(--tone, var(--line-strong));
+    border-radius: var(--r-md); background: var(--glass-strong);
+    font-size: var(--text-xs); color: var(--fg);
+  }
+  .toast svg { flex: none; color: var(--tone, var(--fg-muted)); }
+  .toast.ok { --tone: var(--success); }
+  .toast.info { --tone: var(--info); }
+  .toast.bad { --tone: var(--danger); }
+
+  /* 6. Progreso: sin conteo mientras corre, con la salida siempre disponible. */
+  .bar { height: 3px; margin: 2px 0 0; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; }
+  .bar i { display: block; width: 42%; height: 100%; border-radius: inherit; background: var(--info); animation: slide 1.6s var(--ease) infinite; }
+  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .bar i { animation: none; width: 60%; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+  <h1>Estados, avisos y confirmaciones</h1>
+  <p class="lede">Una vez, no por ancho: son piezas del sistema, no pantallas. Se dibujan sobre el fondo real y con el texto que la aplicación ya usa.</p>
+
+  <div class="bench">
+    <!-- 1 -->
+    <div class="case">
+      <span class="case-label">Confirmación destructiva</span>
+      <div class="frame">
+        <div class="veil" aria-hidden="true"></div>
+        <div class="dialog" role="alertdialog" aria-labelledby="d1" aria-describedby="d1b">
+          <h3 id="d1">¿Dejar de vigilar Libros?</h3>
+          <p id="d1b">18 documentos salen de Mirk. Los archivos no se tocan: siguen en su carpeta.</p>
+          <div class="dialog-actions">
+            <button class="btn btn-ghost" type="button">Cancelar</button>
+            <button class="btn btn-danger" type="button">Quitar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2 -->
+    <div class="case">
+      <span class="case-label">Error de escaneo</span>
+      <div class="frame">
+        <div class="panel">
+          <div class="panel-head"><h2>Escanear una carpeta</h2></div>
+          <div style="padding: 0 11px 11px;">
+            <div class="alert" role="alert">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.4v4.6"/><path d="M10 13.6v.1"/></svg>
+              <div>
+                <b>No se pudo leer /home/tomas/Revistas</b>
+                <span>No tiene permiso para leer esa carpeta.</span>
+              </div>
+            </div>
+            <div class="alert-actions">
+              <button class="btn btn-soft" type="button">Reintentar</button>
+              <button class="btn btn-ghost" type="button">Elegir otra</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3 -->
+    <div class="case">
+      <span class="case-label">Carpeta que ya no está</span>
+      <div class="frame">
+        <div class="panel">
+          <div class="panel-head"><h2>Carpetas vigiladas</h2><span class="total">1 de 2 sin leer</span></div>
+          <div class="row">
+            <span class="path">/home/tomas/Libros</span>
+            <span class="total">18 documentos</span>
+            <span class="meta">incluye subcarpetas</span>
+            <button class="btn btn-ghost" type="button">Quitar</button>
+          </div>
+          <div class="row row-error">
+            <span class="path">/home/tomas/Documentos/Papers</span>
+            <span class="total">—</span>
+            <span class="meta bad">La carpeta ya no está en esa ruta.</span>
+            <button class="btn btn-ghost" type="button">Olvidar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4 -->
+    <div class="case">
+      <span class="case-label">Vacío</span>
+      <div class="frame">
+        <div class="empty">
+          <svg width="26" height="26" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 5.6A1.6 1.6 0 0 1 4.2 4h2.9l1.6 2.1h6.7a1.6 1.6 0 0 1 1.6 1.6v6.7a1.6 1.6 0 0 1-1.6 1.6H4.2a1.6 1.6 0 0 1-1.6-1.6z"/></svg>
+          <p>Todavía no hay documentos.</p>
+          <button class="btn btn-loud" type="button">Agregar una carpeta</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5 -->
+    <div class="case">
+      <span class="case-label">Avisos</span>
+      <div class="frame">
+        <div class="toasts">
+          <div class="toast ok" role="status">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>
+            Escaneo terminado: 8 documentos nuevos.
+          </div>
+          <div class="toast info" role="status">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.4"/><path d="M10 6.6v.1"/></svg>
+            Evince registró una posición nueva.
+          </div>
+          <div class="toast bad" role="alert">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.4v4.6"/><path d="M10 13.6v.1"/></svg>
+            No se pudo abrir el PDF.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6 -->
+    <div class="case">
+      <span class="case-label">Escaneo en curso</span>
+      <div class="frame">
+        <div class="panel">
+          <div class="panel-head"><h2>Escaneando</h2><span class="total">/home/tomas/Revistas</span></div>
+          <div style="padding: 0 11px 11px;">
+            <div class="bar" role="progressbar" aria-label="Escaneo en curso" aria-valuetext="En curso"><i></i></div>
+            <p class="meta" style="margin: 9px 0 10px;">Mirk informa al terminar: mientras corre no hay conteo.</p>
+            <div class="alert-actions"><button class="btn btn-ghost" type="button">Cancelar escaneo</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7 -->
+    <div class="case">
+      <span class="case-label">Actualización disponible</span>
+      <div class="frame">
+        <div class="panel">
+          <div class="panel-head"><h2>Actualizaciones</h2><span class="total">0.2.1 instalada</span></div>
+          <div style="padding: 0 11px 11px;">
+            <div style="padding: 3px 0 0;">
+              <p class="path" style="margin: 0 0 10px;">Hay una versión nueva: 0.2.2.</p>
+              <!-- La descarga ya empezó: la acción que la inició queda inerte hasta que termine. -->
+              <button class="btn btn-loud" type="button" disabled style="width: 100%;">Actualizar y reiniciar</button>
+              <div style="margin-top: 12px;">
+                <div class="bar" role="progressbar" aria-label="Descarga de la actualización" aria-valuenow="38" aria-valuemin="0" aria-valuemax="100"><i style="width: 38%; animation: none;"></i></div>
+                <p class="meta" style="margin: 7px 0 0;">Descargando la actualización… 38%</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 8 -->
+    <div class="case">
+      <span class="case-label">Actualización fallida</span>
+      <div class="frame">
+        <div class="panel">
+          <div class="panel-head"><h2>Actualizaciones</h2><span class="total">0.2.1 instalada</span></div>
+          <div style="padding: 0 11px 11px;">
+            <div class="alert" role="alert">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.4v4.6"/><path d="M10 13.6v.1"/></svg>
+              <div>
+                <b>No se pudo comprobar si hay una versión nueva</b>
+                <span>No hay conexión. Mirk vuelve a intentarlo solo la próxima vez que abra la aplicación.</span>
+              </div>
+            </div>
+            <div class="alert-actions">
+              <button class="btn btn-soft" type="button">Buscar actualizaciones</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 9 -->
+    <div class="case">
+      <span class="case-label">Aviso al abrir</span>
+      <div class="frame">
+        <div style="display: grid; gap: 8px;" aria-hidden="true">
+          <span style="height: 34px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);"></span>
+          <span style="height: 34px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);"></span>
+        </div>
+        <div class="veil" aria-hidden="true"></div>
+        <div style="position: relative; display: grid; place-items: center; min-height: 186px;">
+        <div class="dialog" role="alertdialog" aria-labelledby="d9" aria-describedby="d9b" style="margin: 0;">
+          <h3 id="d9">Hay una versión nueva: 0.2.2.</h3>
+          <p id="d9b">Mirk está en 0.2.1. No se descarga nada hasta que se acepta.</p>
+          <div class="dialog-actions">
+            <button class="btn btn-ghost" type="button">Ahora no</button>
+            <button class="btn btn-loud" type="button">Actualizar y reiniciar</button>
+          </div>
+        </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
