@@ -67,14 +67,13 @@ export type View =
  * Biblioteca, Lectura, Aplicación — and it is the order the index renders in. Ventana was appended last
  * when the window's size became a stored choice, so the three rows the reader chose keep their order.
  */
-export type SettingsSection = "library" | "reading" | "app" | "window";
+export type SettingsSection = "library" | "window" | "app";
 
 /** Every settings section, in the index's order. */
 export const settingsSections: readonly SettingsSection[] = [
   "library",
-  "reading",
-  "app",
   "window",
+  "app",
 ];
 
 /** Whether a string names a settings section. Anything else is not a sub-screen. */

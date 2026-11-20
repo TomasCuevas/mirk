@@ -28,18 +28,18 @@ function indexProps(locale: "en" | "es" = "en", updateAvailable = false) {
  * and none of the five blocks left behind on this page.
  *
  * The sub-screens' own tests live beside them (`SettingsLibraryScreen.test.ts`,
- * `SettingsReadingScreen.test.ts`, `SettingsAppScreen.test.ts`), which is where every assertion that used
+ * `SettingsWindowScreen.test.ts`, `SettingsAppScreen.test.ts`), which is where every assertion that used
  * to be in this file went: they moved with the contents rather than being rewritten.
  */
 describe("Ajustes as an index", () => {
-  it("shows four rows, each with its name and one sentence about what lives inside", () => {
+  it("shows one card per section, each with its name and one sentence about what lives inside", () => {
     const { body } = render(SettingsScreen, { props: indexProps() });
 
     for (const section of settingsSections) {
       expect(body).toContain(settingsSectionTitle(section, english));
       expect(body).toContain(settingsSectionSummary(section, english));
     }
-    // Exactly four choices, one per section: the index renders `settingsSections` and nothing else.
+    // One choice per section: the index renders `settingsSections` and nothing else.
     expect((body.match(/<button/g) ?? []).length).toBe(settingsSections.length);
   });
 
@@ -57,11 +57,22 @@ describe("Ajustes as an index", () => {
   });
 
   // R3: the navbar and the screen agree on the word, and the index says what it is an index OF.
-  it("names the screen and explains the grouping in one line", () => {
+  // S1 of `odd/tasks/ui-0.3.0.md`: the index is a title and three cards. The intro paragraph went with
+  // the round that removed the wall — a screen that needs a sentence explaining itself has too much on it.
+  it("names the screen and nothing else above the cards", () => {
     const { body } = render(SettingsScreen, { props: indexProps() });
 
     expect(body).toContain(english("settings.heading"));
-    expect(body).toContain(english("settings.intro"));
+    expect(body).not.toContain(english("settings.intro"));
+  });
+
+  // S2: Lectura is retired. If it came back as a card, the reader would be offered a screen that
+  // decides nothing.
+  it("does not offer the retired Lectura section", () => {
+    const { body } = render(SettingsScreen, { props: indexProps() });
+
+    expect(body).not.toContain(english("settings.reading.title"));
+    expect(body).not.toContain(spanish("settings.reading.title"));
   });
 
   it("says it in Spanish too, because both catalogues carry the index's words", () => {
@@ -71,7 +82,7 @@ describe("Ajustes as an index", () => {
       expect(body).toContain(settingsSectionTitle(section, spanish));
       expect(body).toContain(settingsSectionSummary(section, spanish));
     }
-    expect(body).toContain(spanish("settings.intro"));
+    expect(body).toContain(spanish("settings.heading"));
   });
 });
 
@@ -84,7 +95,9 @@ describe("the index's icons", () => {
   it("gives every section exactly one decorative drawing", () => {
     const { body } = render(SettingsScreen, { props: indexProps() });
 
-    expect((body.match(/<svg/g) ?? []).length).toBe(settingsSections.length);
+    // Two drawings per card — the section's icon and the card's chevron — and every one of them hidden
+    // from assistive technology: the card's name is the accessible content.
+    expect((body.match(/<svg/g) ?? []).length).toBe(settingsSections.length * 2);
     for (const icon of body.match(/<svg[^>]*>/g) ?? []) {
       expect(icon).toContain('aria-hidden="true"');
     }

@@ -2,8 +2,8 @@ import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import SettingsLibraryScreen from "./SettingsLibraryScreen.svelte";
 import { translate } from "../lib/i18n";
+import type { ScanReport } from "../lib/library";
 import {
-  settingsSectionPurpose,
   settingsSectionTitle,
   type FolderRefusal,
   type FolderRemoval,
@@ -17,6 +17,8 @@ interface Overrides {
   inTauri?: boolean;
   spanish?: boolean;
   folders?: WatchedFolder[] | null;
+  scanning?: boolean;
+  scanReport?: ScanReport | null;
   removal?: FolderRemoval | null;
   refusal?: FolderRefusal | null;
 }
@@ -33,8 +35,8 @@ function screenProps(overrides: Overrides = {}) {
     folders: overrides.folders ?? [],
     foldersError: null,
     t: translate(isSpanish ? "es" : "en"),
-    scanning: false,
-    scanReport: null,
+    scanning: overrides.scanning ?? false,
+    scanReport: overrides.scanReport ?? null,
     scanError: null,
     onScan: async () => {},
     onOpenFolder: () => {},
@@ -50,23 +52,22 @@ function screenProps(overrides: Overrides = {}) {
 }
 
 /**
- * R43/S1–S4 (L71). The sub-screen explains itself, and only holds its own blocks.
- *
- * The index answers "what is in there" for someone choosing; this screen answers "what is this for" for
- * someone who has already chosen, and offers the way back to the index it belongs to. Both sentences are
- * pinned here because they are the whole point of the round: the user's words were that Ajustes is
- * *"nada intuitiva"*, and a sub-screen that opens with five unlabelled blocks would repeat it.
+ * S4 of `odd/tasks/ui-0.3.0.md`. The sub-screen names itself and offers the way back; the purpose
+ * sentence an earlier round added is gone, because the approved board does not carry one — a screen that
+ * needs a sentence explaining itself has too much on it.
  */
-describe("the Biblioteca sub-screen explains itself", () => {
-  it("names itself after its section, says what it is for, and says where the way back goes", () => {
+describe("the Biblioteca sub-screen names itself", () => {
+  it("names itself after its section and says where the way back goes", () => {
     const { body } = render(SettingsLibraryScreen, { props: screenProps() });
 
     expect(body).toContain(settingsSectionTitle("library", english));
-    expect(body).toContain(settingsSectionPurpose("library", english));
     // R43/S2: the back control is named after the screen it returns to, not "Back".
     expect(body).toContain(english("settings.back"));
+    expect(body).toContain(english("settings.backLabel"));
     // ...and it is a control, not a label.
     expect(body).toMatch(/<button[^>]*class="back/);
+    // S4: the purpose paragraph is not part of the approved screen.
+    expect(body).not.toContain(english("settings.library.purpose"));
   });
 
   // S3: the contents moved, they did not follow. A sub-screen that still carried the language selector
@@ -79,7 +80,7 @@ describe("the Biblioteca sub-screen explains itself", () => {
     const { body } = render(SettingsLibraryScreen, { props: screenProps() });
 
     expect(body).toContain(english("settings.folders.heading"));
-    expect(body).toContain(english("scan.heading"));
+    expect(body).toContain(english("settings.folders.scanHeading"));
     expect(body).not.toContain(english("suggestion.heading"));
     // The cards are gone, which is what "the queue left" looks like from the markup: no cover space with
     // its two decisions, and no path control that would open a suggested document's folder.
@@ -93,8 +94,95 @@ describe("the Biblioteca sub-screen explains itself", () => {
     const { body } = render(SettingsLibraryScreen, { props: screenProps({ spanish: true }) });
 
     expect(body).toContain(settingsSectionTitle("library", spanish));
-    expect(body).toContain(settingsSectionPurpose("library", spanish));
     expect(body).toContain(spanish("settings.back"));
+    expect(body).not.toContain(spanish("settings.library.purpose"));
+    expect(body).toContain(spanish("settings.library.reach"));
+  });
+});
+
+/**
+ * S4. The folders are one card: a name, how many there are, and one row per folder with the path that
+ * opens it, the scope it was added with, and the way to stop watching it.
+ *
+ * The board also draws a document count per row and a total. The screen does not have those numbers —
+ * `WatchedFolder` carries no count and no prop supplies one — so they are deliberately absent rather
+ * than shown as a zero or a dash, which would be a false statement about the library.
+ */
+describe("the folders card", () => {
+  const recursive = watched();
+  const flat = { ...watched("/lib/notes"), id: 2, recursive: false };
+
+  it("gives each folder its path, its scope and its removal in one row", () => {
+    const { body } = render(SettingsLibraryScreen, {
+      props: screenProps({ folders: [recursive, flat] }),
+    });
+
+    expect(body).toContain(english("settings.folders.heading"));
+    expect(body).toMatch(/class="folder\b/);
+    expect(body).toMatch(/class="path\b/);
+    expect(body).toContain(english("settings.folders.open", { path: "/lib/pdfs" }));
+    expect(body).toContain(english("settings.folders.recursive"));
+    expect(body).toContain(english("settings.folders.notRecursive"));
+    expect(body).toContain(english("settings.folders.removeFolder", { path: "/lib/pdfs" }));
+  });
+
+  it("counts the folders, and does not invent the document counts it does not have", () => {
+    const { body } = render(SettingsLibraryScreen, {
+      props: screenProps({ folders: [recursive, flat] }),
+    });
+
+    expect(body).toMatch(/class="badge\b[^>]*>2<\/span>/);
+    // The total key needs a document number; rendering it with a made-up zero would be a lie.
+    expect(body).not.toMatch(/\d+\s+folders\s+·/);
+    expect(body).not.toMatch(/\d+\s+documents\b/);
+  });
+});
+
+/**
+ * S4. The scan is its own card, with the name the board gives it, a status line that carries the dot
+ * and the current subject, the two actions, and the last scan's own sentence.
+ */
+describe("the scan card", () => {
+  it("heads the card with the board's name and draws the status line with its dot", () => {
+    const { body } = render(SettingsLibraryScreen, { props: screenProps() });
+
+    expect(body).toContain(english("settings.folders.scanHeading"));
+    expect(body).toMatch(/class="[^"]*\bstatus\b/);
+    expect(body).toMatch(/class="dot\b/);
+  });
+
+  it("keeps the running state and the last scan beside the actions", () => {
+    const report: ScanReport = {
+      root: "/lib/pdfs",
+      discovered: ["/lib/pdfs/a.pdf", "/lib/pdfs/b.pdf"],
+      counted: [
+        { path: "/lib/pdfs/a.pdf", pages: 10, title: null, author: null },
+        { path: "/lib/pdfs/b.pdf", pages: 20, title: null, author: null },
+      ],
+      skipped: [],
+      failures: [{ path: "/lib/pdfs/c.pdf", reason: "encrypted" }],
+    };
+
+    const running = render(SettingsLibraryScreen, {
+      props: screenProps({ scanning: true }),
+    });
+    expect(running.body).toContain(english("scan.running"));
+
+    const last = render(SettingsLibraryScreen, {
+      props: screenProps({ scanReport: report }),
+    });
+    expect(last.body).toContain(
+      english("scan.summary", { counted: 2, discovered: 2, root: "/lib/pdfs" }),
+    );
+    expect(last.body).toContain(
+      english("scan.failure", { path: "/lib/pdfs/c.pdf", reason: "encrypted" }),
+    );
+  });
+
+  it("states the reach in exactly one line", () => {
+    const { body } = render(SettingsLibraryScreen, { props: screenProps() });
+
+    expect(body.split(english("settings.library.reach"))).toHaveLength(2);
   });
 });
 

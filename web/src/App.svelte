@@ -10,7 +10,6 @@
     type LibraryEntry,
     type OpenedDocument,
     type OpenedFolder,
-    type Provider,
     type ScanReport,
   } from "./lib/library";
   import {
@@ -67,7 +66,6 @@
   import SettingsScreen from "./components/SettingsScreen.svelte";
   import SettingsAppScreen from "./components/SettingsAppScreen.svelte";
   import SettingsLibraryScreen from "./components/SettingsLibraryScreen.svelte";
-  import SettingsReadingScreen from "./components/SettingsReadingScreen.svelte";
   import SettingsWindowScreen from "./components/SettingsWindowScreen.svelte";
   import SuggestionsScreen from "./components/SuggestionsScreen.svelte";
   import WindowBar from "./components/WindowBar.svelte";
@@ -105,11 +103,6 @@
   let entries = $state<LibraryEntry[]>([]);
   let libraryLoading = $state(true);
   let libraryError = $state<string | null>(null);
-
-  // `null` until the registry answers, so the screen cannot claim there are no providers before it
-  // knows: "still checking" and "there are none" are different facts.
-  let providers = $state<Provider[] | null>(null);
-  let providerError = $state<string | null>(null);
 
   // `null` until the store answers, for the same reason as the providers.
   let folders = $state<WatchedFolder[] | null>(null);
@@ -296,15 +289,6 @@
       // inability to read the library — and it clears on the next success, at most one interval away, so a
       // transient failure heals itself instead of leaving a listing that looks current and is not.
       libraryError = String(error);
-    }
-  }
-
-  async function loadProviders(): Promise<void> {
-    providerError = null;
-    try {
-      providers = await invoke<Provider[]>("progress_providers");
-    } catch (error) {
-      providerError = String(error);
     }
   }
 
@@ -754,7 +738,6 @@
       void loadStoredWindowLayout();
       void loadStoredWindowPreset();
       void loadLibrary();
-      void loadProviders();
       void loadFolders();
       // S7: the update check runs once, when the window opens, and it is started here rather than by a
       // screen because the mark it can raise belongs to the Ajustes index. Nothing is downloaded until
@@ -934,8 +917,6 @@
         {inTauri}
         onBack={() => selectScreen("settings")}
       />
-    {:else if view.kind === "settings" && view.section === "reading"}
-      <SettingsReadingScreen {providers} {providerError} {t} onBack={() => selectScreen("settings")} />
     {:else if view.kind === "settings" && view.section === "window"}
       <SettingsWindowScreen
         layout={windowLayout}
@@ -947,6 +928,7 @@
       <SettingsAppScreen
         {locale}
         {t}
+        version={__APP_VERSION__}
         onLocale={chooseLocale}
         onBack={() => selectScreen("settings")}
         {update}

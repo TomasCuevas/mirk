@@ -5,7 +5,6 @@
     describeCoveredFolder,
     describeRemoval,
     describeWatchedFolders,
-    settingsSectionPurpose,
     settingsSectionTitle,
     type FolderRefusal,
     type FolderRemoval,
@@ -88,17 +87,23 @@
 </script>
 
 <!--
-  R43/S3 (L71). The Biblioteca sub-screen: watched folders and the scan.
+  S4 of `odd/tasks/ui-0.3.0.md`. The Biblioteca sub-screen as the approved board draws it: the way back,
+  the title, a card of watched folders, a card to scan, and one line of reach. The purpose paragraph an
+  earlier round added is gone — a screen that needs a sentence explaining itself has too much on it.
 
-  These two blocks belong together because they answer one question — what mirk reads — and they were
-  two of the five flat blocks that made Ajustes unreadable. Nothing about them changed in the move:
-  every action, its confirmation and its failure sentence came here with its tests.
+  These two cards belong together because they answer one question — what mirk reads — and they were two
+  of the five flat blocks that made Ajustes unreadable. Nothing about them changed in the move: every
+  action, its confirmation and its failure sentence came here with its tests.
+
+  The board also draws a document count on every row and a total in the folders header. The data does not
+  exist in this screen's props (`WatchedFolder` carries no count and nothing supplies one), so the counts
+  are deliberately absent rather than drawn as a zero or a dash, which would be a false statement about
+  the library. They are owed to a follow-up task that carries the counts through the store and the shell.
 
   S9 of `odd/tasks/suggestions-screen.md` took the third block away: the queue of suggestions has a screen
   of its own (`#/suggestions`), reached from Biblioteca's own access, and it is the only place the queue is
   read or decided. Two places showing the same queue are two places that drift apart, so this screen keeps
-  the folders and the scan and states neither the queue nor anything about it — not even its empty-state
-  sentences, which still exist because the suggestions screen still says them.
+  the folders and the scan and states neither the queue nor anything about it.
 -->
 <section class="screen">
   <!-- R43/S2: a way back that does not depend on the bottom navigation, named after the screen it
@@ -111,7 +116,7 @@
     aria-label={t("settings.backLabel")}
     onclick={onBack}
   >
-    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
         stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12.5 8h-9" />
         <path d="M7.5 4 3.5 8l4 4" />
@@ -120,120 +125,126 @@
   </button>
 
   <h1>{settingsSectionTitle("library", t)}</h1>
-  <!-- R43/S4: one line saying what this screen is for, which the index's sentence does not: the index
-       says what is inside, this says what it is good for. -->
-  <p class="purpose">{settingsSectionPurpose("library", t)}</p>
 
-  <div class="panel">
-    <!-- R15: each panel states how much is inside it, at the top right, so the screen can be read
-         without opening anything: two folders watched, three documents waiting. -->
-    <div class="panel-head">
-      <h2>{t("settings.folders.heading")}</h2>
-      {#if folders !== null && folders.length > 0}
-        <span class="badge">{folders.length}</span>
-      {/if}
-    </div>
-    {#if foldersError !== null}
-      <p class="state error">{t("settings.folders.error", { message: foldersError })}</p>
-    {:else if folderMessage !== null}
-      <p class="state">{folderMessage}</p>
-    {:else}
-      <ul>
-        {#each folders ?? [] as watched (watched.id)}
-          <li>
-            <!-- R24: the path itself is the control, so clicking a folder's own address opens it in the
-                 file manager — which is what a person means when they click a folder. R21: it is set at a
-                 secondary size, because it is the least important thing on this row and it used to read
-                 as the most important. -->
-            <button
-              type="button"
-              class="watched-path"
-              title={t("settings.folders.open", { path: watched.path })}
-              onclick={() => onOpenFolder(watched.path)}
-            >{watched.path}</button>
-            <span class="detail">
-              {watched.recursive
-                ? t("settings.folders.recursive")
-                : t("settings.folders.notRecursive")},
-              {watched.enabled
-                ? t("settings.folders.enabled")
-                : t("settings.folders.disabled")}
-            </span>
-            <!-- R27: this used to need no confirmation, because removing a watch cost the watching and
-                 nothing else. It now takes the folder's documents out of the library with it, so it is a
-                 destructive action and it asks first: the click opens the plan, and the modal states how
-                 many documents leave before anything happens. -->
-            <button
-              type="button"
-              class="remove"
-              aria-label={t("settings.folders.removeFolder", { path: watched.path })}
-              onclick={() => onAskRemoval(watched.id)}
-            >{t("settings.folders.remove")}</button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
-
-  <div class="panel">
-    <div class="panel-head">
-      <h2>{t("scan.heading")}</h2>
-    </div>
-    <form onsubmit={submit}>
-      <!--
-        R25: the section is composed rather than stacked. The folder being acted on is the subject, so it
-        reads as a field-like readout and not as a sentence; the two things a person can DO with it sit
-        together in one row; and the manual route is a quiet link, because it is another way to fill the
-        same field rather than a box of its own. What was here before was six blocks of equal weight —
-        two identical buttons, the path, its line, the browser's disclosure triangle and the alert —
-        which is what made the section read as a list of unrelated things.
-      -->
-      <p class="field" aria-live="polite">
-        {#if folder === ""}
-          <span class="empty">{t("scan.noFolder")}</span>
-        {:else}
-          {folder}
+  <div class="panels">
+    <section class="panel" aria-labelledby="folders-title">
+      <!-- R15: the card states how many folders it holds, so the screen can be read without opening
+           anything. With the document counts deferred, this is the only number the card can state
+           truthfully. -->
+      <div class="panel-head">
+        <h2 id="folders-title">{t("settings.folders.heading")}</h2>
+        {#if folders !== null && folders.length > 0}
+          <span class="badge">{folders.length}</span>
         {/if}
-      </p>
-
-      <div class="actions">
-        {#if inTauri}
-          <button type="button" class="secondary" onclick={pickFolder}>{t("scan.choose")}</button>
-        {/if}
-        <!-- The scan is the action this panel exists for, so it is the prominent one — and it stays
-             disabled until there is a path, which is the shape of every form a person already knows. -->
-        <button type="submit" disabled={scanning || folder.trim() === ""}>{t("scan.action")}</button>
       </div>
-
-      <details class="manual">
-        <summary>{t("scan.manual")}</summary>
-        <input
-          bind:value={folder}
-          placeholder={t("scan.placeholder")}
-          aria-label={t("scan.folderLabel")}
-        />
-      </details>
-    </form>
-
-    {#if scanning}
-      <p class="state">{t("scan.running")}</p>
-    {/if}
-
-    {#if scanError !== null}
-      <p class="state error">{t("scan.error", { message: scanError })}</p>
-    {/if}
-
-    {#if scanReport !== null}
-      <p class="state">{describeScanSummary(scanReport, t)}</p>
-      {#if scanReport.failures.length > 0}
-        <ul class="failures">
-          {#each scanReport.failures as failure}
-            <li>{t("scan.failure", { path: failure.path, reason: failure.reason })}</li>
+      {#if foldersError !== null}
+        <p class="state error">{t("settings.folders.error", { message: foldersError })}</p>
+      {:else if folderMessage !== null}
+        <p class="state">{folderMessage}</p>
+      {:else}
+        <ul class="folders">
+          {#each folders ?? [] as watched (watched.id)}
+            <li class="folder">
+              <!-- R24: the path itself is the control, so clicking a folder's own address opens it in
+                   the file manager — which is what a person means when they click a folder. -->
+              <button
+                type="button"
+                class="path"
+                title={t("settings.folders.open", { path: watched.path })}
+                onclick={() => onOpenFolder(watched.path)}
+              >{watched.path}</button>
+              <!-- S4 draws the scope; the enabled/disabled state is not decoration and must not be lost:
+                   a paused watch is why a folder stops bringing documents in, so it rides on the same
+                   line instead of disappearing with the rest of the old row. -->
+              <span class="scope">
+                {watched.recursive
+                  ? t("settings.folders.recursive")
+                  : t("settings.folders.notRecursive")} ·
+                {watched.enabled
+                  ? t("settings.folders.enabled")
+                  : t("settings.folders.disabled")}
+              </span>
+              <!-- R27: removing a watch takes the folder's documents out of the library with it, so it
+                   is a destructive action and it asks first: the click opens the plan, and the modal
+                   states how many documents leave before anything happens. -->
+              <button
+                type="button"
+                class="remove"
+                aria-label={t("settings.folders.removeFolder", { path: watched.path })}
+                onclick={() => onAskRemoval(watched.id)}
+              >{t("settings.folders.remove")}</button>
+            </li>
           {/each}
         </ul>
       {/if}
-    {/if}
+    </section>
+
+    <section class="panel" aria-labelledby="scan-title">
+      <div class="panel-head">
+        <h2 id="scan-title">{t("settings.folders.scanHeading")}</h2>
+      </div>
+      <div class="scan">
+        <form onsubmit={submit}>
+          <!--
+            R25: the section is composed rather than stacked. The folder being acted on is the subject,
+            so the status line states it beside the dot; the two things a person can DO with it sit
+            together in one row; and the manual route is a quiet link, because it is another way to fill
+            the same subject rather than a box of its own.
+          -->
+          <p class="field status" role="status">
+            <span class="dot" aria-hidden="true"></span>
+            {#if scanning}
+              <span>{t("scan.running")}</span>
+              {#if folder.trim() !== ""}
+                <span class="where">{folder}</span>
+              {/if}
+            {:else if folder === ""}
+              <span class="empty">{t("scan.noFolder")}</span>
+            {:else}
+              <span class="where">{folder}</span>
+            {/if}
+          </p>
+
+          <div class="actions">
+            {#if inTauri}
+              <button type="button" class="secondary" onclick={pickFolder}>{t("scan.choose")}</button>
+            {/if}
+            <!-- The scan is the action this card exists for, so it is the prominent one — and it stays
+                 disabled until there is a path, which is the shape of every form a person already knows. -->
+            <button type="submit" disabled={scanning || folder.trim() === ""}>{t("scan.action")}</button>
+          </div>
+
+          <details class="manual">
+            <summary>{t("scan.manual")}</summary>
+            <input
+              bind:value={folder}
+              placeholder={t("scan.placeholder")}
+              aria-label={t("scan.folderLabel")}
+            />
+          </details>
+        </form>
+
+        {#if scanError !== null}
+          <p class="state error">{t("scan.error", { message: scanError })}</p>
+        {/if}
+
+        {#if scanReport !== null}
+          <p class="last">{describeScanSummary(scanReport, t)}</p>
+          {#if scanReport.failures.length > 0}
+            <ul class="failures">
+              {#each scanReport.failures as failure}
+                <li>{t("scan.failure", { path: failure.path, reason: failure.reason })}</li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+      </div>
+    </section>
   </div>
+
+  <!-- S4: ONE line of reach at the bottom, because the three facts it states are one fact: what Mirk
+       does with a folder and what it does not. -->
+  <p class="reach">{t("settings.library.reach")}</p>
 </section>
 
 <!--
@@ -285,31 +296,70 @@
     margin: 0;
   }
 
+  /* The way back is a control, not a caption: 28 px of height, its own border and fill, and a chevron
+     in the mark's colour so the direction reads before the word does. */
   .back {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
     align-self: flex-start;
-    padding: 0.35rem 0.6rem;
+    gap: 0.3rem;
+    min-height: 1.75rem;
+    padding: 0 0.7rem 0 0.5rem;
     border: 1px solid var(--line);
-    border-radius: var(--r-sm);
+    border-radius: var(--r-full);
     background: var(--surface-1);
-    color: var(--fg-muted);
+    color: var(--fg);
     font: inherit;
     font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
     cursor: pointer;
-    transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+    transition:
+      background var(--fast) var(--ease),
+      border-color var(--fast) var(--ease);
+  }
+
+  .back svg {
+    color: var(--brand);
+    transition: transform var(--fast) var(--ease);
   }
 
   .back:hover {
     background: var(--surface-2);
-    color: var(--fg);
+    border-color: var(--line-strong);
   }
 
-  .purpose {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
+  .back:hover svg {
+    transform: translateX(-2px);
+  }
+
+  /* S4: one column below 52 rem, two above it. The measure is capped at both sizes, so a row of text
+     never stretches to the width of a very wide window. */
+  .panels {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+    max-width: 34rem;
+  }
+
+  .reach {
+    margin: 0.125rem 0 0;
+    max-width: 34rem;
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    color: var(--fg-subtle);
+  }
+
+  @media (min-width: 52rem) {
+    .panels {
+      grid-template-columns: 1.15fr 1fr;
+      gap: 0.875rem;
+      align-items: start;
+      max-width: 46rem;
+    }
+
+    .reach {
+      max-width: 46rem;
+    }
   }
 
   /* The block's name, as an eyebrow: small caps is what tells a reader this line names the block below
@@ -323,40 +373,35 @@
     color: var(--fg-muted);
   }
 
-  /* One thin rule under every panel's name, and the count on the other side of it: the three panels
-     now share a header shape instead of three headings floating at three distances. */
+  .panel {
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  /* The name and the count on the other side of the same line: the two cards share a header shape
+     instead of two headings floating at two distances. */
   .panel-head {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
     gap: var(--space-2);
-    padding-bottom: 0.55rem;
-    border-bottom: 1px solid var(--line);
+    padding: 0.6875rem 0.8125rem 0.5625rem;
   }
 
   .badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 1.35rem;
-    height: 1.35rem;
-    padding: 0 0.4rem;
+    min-width: 1.1rem;
+    height: 1.1rem;
+    padding: 0 0.35rem;
     border-radius: var(--r-full);
     background: var(--surface-2);
-    color: var(--fg-muted);
+    color: var(--fg-subtle);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
-  }
-
-  .panel {
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.018));
-    border: 1px solid var(--glass-border);
-    border-radius: var(--r-lg);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    padding: 0.8rem 0.9rem;
   }
 
   .state {
@@ -364,76 +409,98 @@
     color: var(--fg-muted);
   }
 
+  .panel > .state {
+    padding: 0 0.8125rem 0.8125rem;
+  }
+
   .state.error {
     color: var(--danger);
   }
 
-  ul {
+  /* The scan's own failures and last-scan line follow the form, so they need the same breathing
+     room the form's own gaps give its rows. */
+  .scan .state {
+    margin: 0.5rem 0 0;
+  }
+
+  /* Una carpeta, una fila: la ruta se toca para abrirla, y abajo lo que vale y el quitar. */
+  .folders {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
   }
 
-  li {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    padding: 0.45rem 0.5rem;
-    border-radius: var(--r-md);
-    transition: background var(--fast) var(--ease);
+  .folder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.625rem;
+    row-gap: 2px;
+    align-items: baseline;
+    padding: 0.625rem 0.8125rem;
+    border-top: 1px solid var(--line);
   }
 
-  li:hover {
-    background: var(--surface-1);
-  }
-
-  /* R21 and R24: the watched folder's address is a control (it opens the folder) and reads as the least
-     important thing on the row rather than the loudest: the underline says "clickable", the muted
-     colour says "read the row, then this". */
-  .watched-path {
-    background: none;
-    border: 0;
+  /* R21 and R24: the watched folder's address is a control (it opens the folder) and reads at the row's
+     own size; the ellipsis keeps a long absolute path from pushing the row around. */
+  .folder .path {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
     padding: 0;
-    color: var(--fg-muted);
+    border: 0;
+    background: none;
+    color: var(--fg);
     font: inherit;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     text-align: left;
-    text-decoration: underline;
-    text-underline-offset: 0.15em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     cursor: pointer;
-    overflow-wrap: anywhere;
     transition: color var(--fast) var(--ease);
   }
 
-  .watched-path:hover {
-    color: var(--fg);
+  .folder .path:hover {
+    color: var(--brand);
   }
 
-  /* R27: the way to stop watching a folder, which now takes the folder's documents with it. It is still
-     a small secondary control because the confirmation, not the button, is where the consequence is
+  .scope {
+    grid-column: 1;
+    font-size: var(--text-xs);
+    color: var(--fg-subtle);
+  }
+
+  /* R27: the way to stop watching a folder, which takes the folder's documents with it. It is still a
+     small secondary control because the confirmation, not the button, is where the consequence is
      stated — which is the point of asking. */
   .remove {
-    background: none;
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    padding: 2px 9px;
     border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    padding: 0.15rem 0.45rem;
-    color: var(--danger);
+    border-radius: var(--r-full);
+    background: none;
+    color: var(--fg-muted);
     font: inherit;
     font-size: var(--text-xs);
+    line-height: 1.5;
     cursor: pointer;
-    align-self: flex-start;
-    transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+    transition:
+      color var(--fast) var(--ease),
+      border-color var(--fast) var(--ease);
   }
 
   .remove:hover {
-    background: var(--surface-2);
-    border-color: var(--line-strong);
+    color: var(--danger);
+    border-color: rgba(229, 138, 149, 0.45);
   }
 
-  /* R25: the folder the panel acts on, as a readout. It is styled like a field because that is what it
+  .scan {
+    padding: 2px 0.8125rem 0.8125rem;
+  }
+
+  /* R25: the folder the card acts on, as a readout. It is styled like a field because that is what it
      is — the value the actions below apply to — and it wraps anywhere, because an absolute path is long
      and pushing the layout around is worse than breaking a line. */
   .field {
@@ -450,6 +517,35 @@
     width: 100%;
   }
 
+  /* The status line: the dot states that this row is the scan's own state, and the subject sits beside
+     it rather than in a sentence of its own. */
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: var(--text-sm);
+    color: var(--fg);
+  }
+
+  .dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--info);
+    box-shadow: 0 0 0 3px rgba(169, 184, 240, 0.18);
+  }
+
+  .status .where {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+  }
+
   .field .empty {
     color: var(--fg-subtle);
   }
@@ -459,7 +555,7 @@
     color: var(--fg-muted);
   }
 
-  .path {
+  .detail.path {
     overflow-wrap: anywhere;
   }
 
@@ -495,9 +591,13 @@
     gap: 0.5rem;
   }
 
-  /* The manual route: a quiet link, because it is another way to fill the field above and not a block of
-     its own. The browser's own disclosure triangle is removed rather than shown — it was one of the
-     things that made this section read as a pile. */
+  .scan .actions button {
+    flex: 1;
+    min-height: 2rem;
+  }
+
+  /* The manual route: a quiet link, because it is another way to fill the subject above and not a block
+     of its own. The browser's own disclosure triangle is removed rather than shown. */
   .manual summary {
     list-style: none;
     cursor: pointer;
@@ -522,13 +622,21 @@
     width: 100%;
   }
 
+  /* The last scan says its own sentence, quietly, because it is the outcome of an earlier action and
+     not the card's current state. */
+  .last {
+    margin: 0.5rem 0 0;
+    font-size: var(--text-xs);
+    color: var(--fg-subtle);
+  }
+
   /* The one loud control in the application: a white fill with the canvas colour as its text, which is
      the reference's own primary. Everything that is not the primary is `secondary` — a raised surface
      with a hairline — so the screen has one place to look first. */
   button {
     padding: 0.45rem 0.8rem;
     border: 1px solid var(--fg);
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: var(--fg);
     color: var(--fg-on-loud);
     font: inherit;
@@ -556,12 +664,16 @@
   }
 
   button:disabled {
-    opacity: 0.6;
-    cursor: default;
+    opacity: 0.42;
+    cursor: not-allowed;
   }
 
   .failures {
-    margin-top: 0.75rem;
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
     gap: 0.35rem;
     font-size: var(--text-xs);
     color: var(--danger);
@@ -569,5 +681,17 @@
 
   .failures li {
     overflow-wrap: anywhere;
+  }
+
+  /* `styles/tokens.css` already collapses every transition for a reader who asked for less motion;
+     this rule keeps the component honest on its own as well. */
+  @media (prefers-reduced-motion: reduce) {
+    .back,
+    .back svg,
+    .folder .path,
+    .remove,
+    .manual summary {
+      transition: none;
+    }
   }
 </style>

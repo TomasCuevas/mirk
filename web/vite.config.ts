@@ -1,5 +1,13 @@
+import { readFileSync } from "node:fs";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vitest/config";
+
+// The installed version has one source: the root `package.json`, which `scripts/version-sync.sh`
+// keeps equal to `Cargo.toml` and `tauri.conf.json`. Reading it here is what lets Aplicación say
+// which version is running instead of inventing one.
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+  version: string;
+};
 
 // Run from the repository root (`bun run build`), because `root` is resolved relative to the
 // working directory. The output has to land where `crates/mirk-desktop/tauri.conf.json` says the
@@ -8,7 +16,10 @@ export default defineConfig({
   // Stamped at every build and every dev start, so the running application can say which frontend it is.
   // Three failed fixes were chased on a machine running an older bundle; this line makes that question
   // answerable instead of arguable.
-  define: { __BUILD_STAMP__: JSON.stringify(new Date().toISOString()) },
+  define: {
+    __BUILD_STAMP__: JSON.stringify(new Date().toISOString()),
+    __APP_VERSION__: JSON.stringify(version),
+  },
   root: "web",
   plugins: [svelte()],
   build: {

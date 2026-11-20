@@ -36,3 +36,6 @@ interface ImportMeta {
 /** The frontend's build stamp, injected by Vite (`define` in `web/vite.config.ts`). */
 declare const __BUILD_STAMP__: string;
 
+/** The installed version, injected by Vite from the root `package.json`. */
+declare const __APP_VERSION__: string;
+

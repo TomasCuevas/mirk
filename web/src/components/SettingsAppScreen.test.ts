@@ -2,18 +2,23 @@ import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import SettingsAppScreen from "./SettingsAppScreen.svelte";
 import { translate } from "../lib/i18n";
-import { settingsSectionPurpose, settingsSectionTitle } from "../lib/screens";
+import { settingsSectionTitle } from "../lib/screens";
 import type { UpdateState } from "../lib/update";
 
 const english = translate("en");
 const spanish = translate("es");
 
-function screenProps(locale: "en" | "es" = "en", update: UpdateState = { kind: "idle" }) {
+function screenProps(
+  locale: "en" | "es" = "en",
+  update: UpdateState = { kind: "idle" },
+  version: string | null = "0.3.0",
+) {
   return {
     locale,
     t: translate(locale),
     onLocale: () => {},
     onBack: () => {},
+    version,
     update,
     onCheck: () => {},
     onInstall: () => {},
@@ -21,22 +26,60 @@ function screenProps(locale: "en" | "es" = "en", update: UpdateState = { kind: "
 }
 
 /**
- * R43/S3–S4 (L71). The Aplicación sub-screen: the interface language.
+ * Every button of a rendering whose only content is its label, exactly as written.
  *
- * This was the first of five flat blocks on the old page — the top of the screen, with nothing above it
- * saying what Ajustes held. It is one setting and one explanation, and both are pinned here: the
- * selector, the language it is currently set to, and the sentence saying that the choice is not private
- * to this window (R1: the desktop process builds the tray's words from the same stored value).
+ * The back control is deliberately not in the list: it carries an icon as well as its words, so it is
+ * asserted by its own class instead of being parsed as an action.
+ */
+function labelButtons(body: string): string[] {
+  return [...body.matchAll(/<button[^>]*>[^<]+<\/button>/g)].map((match) => match[0]);
+}
+
+/** The one button that carries `label`, when the screen drew it. */
+function buttonWith(body: string, label: string): string | undefined {
+  return labelButtons(body).find((tag) => tag.includes(`>${label}<`));
+}
+
+/**
+ * S6 of `odd/tasks/ui-0.3.0.md`. The Aplicación sub-screen: ONE card, three rows.
+ *
+ * The rows are language, installed version and updates, each stating the setting on the left and what
+ * it is worth on the right, in that order. What is pinned here is that the card holds those three rows
+ * and nothing else — no heading per row, no second card, no paragraph — and that the language row is
+ * still a segmented control with the current half pressed.
  */
 describe("the Aplicación sub-screen", () => {
-  it("names itself after its section, says what it is for, and offers the way back", () => {
+  it("names itself after its section and offers the way back", () => {
     const { body } = render(SettingsAppScreen, { props: screenProps() });
 
     expect(body).toContain(settingsSectionTitle("app", english));
-    expect(body).toContain(settingsSectionPurpose("app", english));
     // R43/S2: the back control is named after the screen it returns to, not "Back".
     expect(body).toContain(english("settings.back"));
     expect(body).toMatch(/<button[^>]*class="back/);
+  });
+
+  it("draws the three settings as rows, in the order they read", () => {
+    const { body } = render(SettingsAppScreen, { props: screenProps() });
+
+    // S6: one card with three rows, not three panels with three headings.
+    expect(body.match(/class="row\b/g)).toHaveLength(3);
+    expect(body).not.toContain("<h2");
+    // Nothing else on the card: no paragraph of explanation, no release notes.
+    expect(body).not.toContain("<p>");
+    expect(body).not.toContain("<p ");
+
+    const at = (text: string) => body.indexOf(text);
+    const language = at(english("settings.language.heading"));
+    const version = at(english("settings.app.versionLabel"));
+    const updates = at(english("settings.update.heading"));
+
+    // Each row exists, and the setting on the left comes before what it is worth on the right.
+    expect(language).toBeGreaterThan(-1);
+    expect(language).toBeLessThan(at("English"));
+    expect(version).toBeGreaterThan(language);
+    expect(version).toBeLessThan(at("0.3.0"));
+    expect(updates).toBeGreaterThan(at("0.3.0"));
+    expect(updates).toBeLessThan(at(english("settings.update.idle")));
   });
 
   it("offers both languages, and marks the one the interface is in", () => {
@@ -51,16 +94,7 @@ describe("the Aplicación sub-screen", () => {
     expect(body).not.toMatch(/<button[^>]*aria-pressed="true"[^>]*>English<\/button>/);
   });
 
-  // R1: the tray's menu is built by the desktop process from the same stored value, so the screen says
-  // the choice is not private to this window. It is the one sentence the old block never had.
-  it("says the choice reaches the tray and the next launch", () => {
-    const { body } = render(SettingsAppScreen, { props: screenProps() });
-
-    expect(body).toContain(english("settings.language.hint"));
-  });
-
-  // S3: nothing from the other two sections came along. A sub-screen is one kind of setting.
-  it("holds the language and nothing from the other sections", () => {
+  it("holds this section's three settings and nothing from the other sections", () => {
     const { body } = render(SettingsAppScreen, { props: screenProps() });
 
     expect(body).toContain(english("settings.language.heading"));
@@ -74,22 +108,24 @@ describe("the Aplicación sub-screen", () => {
     const { body } = render(SettingsAppScreen, { props: screenProps("es") });
 
     expect(body).toContain(settingsSectionTitle("app", spanish));
-    expect(body).toContain(settingsSectionPurpose("app", spanish));
     expect(body).toContain(spanish("settings.back"));
     expect(body).toContain(spanish("settings.language.heading"));
-    // The catalogue's hint is the Spanish one, not the English string left behind.
-    expect(body).not.toContain(english("settings.language.hint"));
+    expect(body).toContain(spanish("settings.app.versionLabel"));
+    expect(body).toContain(spanish("settings.update.heading"));
+    // The catalogue's words are the Spanish ones, not the English strings left behind.
+    expect(body).not.toContain(english("settings.language.heading"));
   });
 });
 
 /**
- * S7 of `odd/tasks/ci-and-release.md`. The update panel the reader chose instead of a modal: a line of
- * state, the release's own notes, and ONE control whose label says what it will do.
+ * S7 of `odd/tasks/ci-and-release.md`. The update row: the state the check came back with, and the ONE
+ * action that matches it — in the same row, because the state and what may be done about it are one
+ * subject.
  *
- * What is pinned here is that the control follows the state rather than standing there as a button that
- * may or may not work — the same state can offer "check" or "install" or nothing at all.
+ * What is pinned here is that the action follows the state rather than standing there as a button that
+ * may or may not work, and that an action already running is inert instead of pressable.
  */
-describe("the Aplicación screen's update panel", () => {
+describe("the Aplicación screen's update row", () => {
   const offer = { version: "0.2.0", notes: "Covers are faster.\nAnd the pager is hidden." };
 
   it("says nothing has been checked yet, and offers to check", () => {
@@ -97,43 +133,43 @@ describe("the Aplicación screen's update panel", () => {
 
     expect(body).toContain(english("settings.update.heading"));
     expect(body).toContain(english("settings.update.idle"));
-    expect(body).toContain(english("settings.update.hint"));
     expect(body).toContain(english("settings.update.check"));
     // Nothing to install yet, so an install control would be a promise with no version behind it.
     expect(body).not.toContain(english("settings.update.install"));
   });
 
-  it("names the newer version, shows the release's own notes, and offers to install it", () => {
+  it("names the newer version and offers to install it, and only that", () => {
     const { body } = render(SettingsAppScreen, {
       props: screenProps("en", { kind: "available", offer }),
     });
 
     expect(body).toContain(english("settings.update.available", { version: "0.2.0" }));
-    expect(body).toContain("Covers are faster.");
     expect(body).toContain(english("settings.update.install"));
     expect(body).not.toContain(english("settings.update.check"));
+    // The card is three rows and nothing else, so the release's own notes are not drawn here.
+    expect(body).not.toContain("Covers are faster.");
   });
 
-  // A release with no description must not leave an empty paragraph behind.
-  it("shows no notes block when the release has no notes", () => {
-    const { body } = render(SettingsAppScreen, {
-      props: screenProps("en", { kind: "available", offer: { version: "0.2.0", notes: null } }),
-    });
-
-    expect(body).toContain(english("settings.update.available", { version: "0.2.0" }));
-    expect(body).not.toContain('class="notes"');
-  });
-
-  it("reports the download instead of offering the install a second time", () => {
-    const { body } = render(SettingsAppScreen, {
+  // The named rule of S6: a button that starts a download must not stay enabled while the download runs.
+  it("keeps the action that matches the state, inert while the work runs", () => {
+    const downloading = render(SettingsAppScreen, {
       props: screenProps("en", { kind: "installing", offer, percent: 42 }),
-    });
+    }).body;
 
-    expect(body).toContain(english("settings.update.installing", { percent: 42 }));
-    // While it runs there is no control at all: a second press would be an install of something already
-    // being installed.
-    expect(body).not.toContain(english("settings.update.install"));
-    expect(body).not.toContain(english("settings.update.check"));
+    expect(downloading).toContain(english("settings.update.installing", { percent: 42 }));
+    const install = buttonWith(downloading, english("settings.update.install"));
+    expect(install).toBeDefined();
+    expect(install).toContain("disabled");
+
+    // The same rule covers the other action in flight: a check already asked cannot be asked twice.
+    const asking = render(SettingsAppScreen, {
+      props: screenProps("en", { kind: "checking" }),
+    }).body;
+
+    expect(asking).toContain(english("settings.update.checking"));
+    const check = buttonWith(asking, english("settings.update.check"));
+    expect(check).toBeDefined();
+    expect(check).toContain("disabled");
   });
 
   it("reports a download whose total is unknown without inventing a percentage", () => {
@@ -145,7 +181,7 @@ describe("the Aplicación screen's update panel", () => {
     expect(body).not.toContain("%");
   });
 
-  // The distinction the whole panel exists for: "could not ask" is not "up to date".
+  // The distinction the whole row exists for: "could not ask" is not "up to date".
   it("says a failed check failed, with its reason, and offers to try again", () => {
     const { body } = render(SettingsAppScreen, {
       props: screenProps("en", { kind: "failed", reason: "the endpoint answered 404" }),
