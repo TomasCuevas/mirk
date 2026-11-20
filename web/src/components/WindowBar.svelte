@@ -1,11 +1,6 @@
 <script lang="ts">
   import type { Translate } from "../lib/i18n";
-  import {
-    windowControls,
-    type ReaderBar,
-    type ReaderFit,
-    type WindowControl,
-  } from "../lib/window";
+  import { windowControls, type ReaderBar, type WindowControl } from "../lib/window";
 
   let {
     t,
@@ -34,14 +29,27 @@
     onToggle?: () => void;
   } = $props();
 
-  /** The three fit rules the zoom menu offers, in the order the reader meets them. */
-  const fits: readonly ReaderFit[] = ["page", "width", "auto"];
-
-  /** Whether the zoom menu is open. It is the menu's own presentation, not the reader's state. */
-  let zooming = $state(false);
   /** Whether the page field is open, and what the reader typed in it — one-based, as pages are counted. */
   let asking = $state(false);
   let typed = $state<string | number>("");
+
+  /**
+   * The chip's words: where the reader is, and how long the book is when that is known.
+   *
+   * It is the data rather than a sentence — `256 / 624` — because it is on screen on every page and the
+   * word it used to carry cost the title the width it needs (S10). The accessible name still says what the
+   * control does, with the numbers in it.
+   */
+  const chip = $derived({
+    page: reader?.page ?? 1,
+    total: reader?.total ?? null,
+    label:
+      reader === null
+        ? ""
+        : reader.total === null
+          ? `${t("reader.jump")}: ${reader.page}`
+          : `${t("reader.jump")}: ${reader.page} / ${reader.total}`,
+  });
 
   /**
    * Hands the page to the reader and closes the field.
@@ -92,16 +100,16 @@
   layout Ajustes → Ventana does, which keeps the button, the double click and the selected option in
   agreement, and the bar stays visible in full screen so closing and hiding remain reachable there.
 
-  R5 of `odd/tasks/reader.md` makes it the reader's bar too (S7–S9): while a document is open, the work
-  — its cover, title and author — takes the wordmark's place, and the controls that act on the document
-  (the way back, the page field, the zoom and concentration) sit beside the window controls. ONE strip,
-  not two: the paper gains the height the reader's own second strip used to take. The measurements are
-  the board's (`design/pdf-reader-responsive/01-two-per-row.html`): a 44 px strip, a 24 × 30 cover, a 30 px
-  title/author block matching it, 26 px pills and the 28 px icon buttons the bar already draws.
+  S10 of `odd/tasks/ui-0.3.0.md` makes it the reader's bar too: while a document is open, the work — the
+  way back, its cover, its title and author, and the page chip — takes the wordmark's place, with the
+  window's own controls after it. ONE strip, and the view's controls are NOT here: zoom and full screen
+  live in the reader's footer, where they have the width a long title needs. The measurements are the
+  board's (`design/pdf-reader-responsive/01..04`): a 44 px strip, 28 px controls, a 26 px chip, a 24 × 30
+  cover, a 30 px title/author block matching it, a 13 px title and an 11 px byline.
 -->
 <!-- The bar is a drag handle, not a control; its own buttons carry the interactive semantics. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<header onmousedown={handleMouseDown}>
+<header class:reading={reader !== null} onmousedown={handleMouseDown}>
   {#if reader === null}
     <span class="brand">{t("app.name")}</span>
   {:else}
@@ -148,7 +156,10 @@
       {/if}
     </div>
 
-    <!-- S9: the page field lives here now. It collects the number; the reader converts and clamps it. -->
+    <!-- S10: the page chip. It is the data — where the reader is and how long the book is — in tabular
+         figures, and one press opens the field that changes it. It is the LAST of the work's pieces,
+         immediately before the window's own controls: the board puts it right before the zoom, and the
+         zoom moved to the footer, so "after the title" is where the board's order leaves it. -->
     {#if asking}
       <form
         class="ask"
@@ -174,106 +185,16 @@
       <button
         type="button"
         class="jump"
-        aria-label={t("reader.jump")}
+        aria-label={chip.label}
         title={t("reader.jump")}
         onclick={() => (asking = true)}
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="13"
-          height="13"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="M5 12h11" />
-          <path d="M12 7l5 5-5 5" />
-          <path d="M19 5v14" />
-        </svg>
-        <span class="jump-text">{t("reader.jump")}</span>
+        <span class="jump-now">{chip.page}</span>
+        {#if chip.total !== null}
+          <span class="jump-sep">/</span><span class="jump-of">{chip.total}</span>
+        {/if}
       </button>
     {/if}
-
-    <!-- The zoom is one control that names the rule in force, with the rules and the ladder under it. -->
-    <div class="zoom">
-      <button
-        type="button"
-        class="zoom-button"
-        aria-haspopup="listbox"
-        aria-expanded={zooming}
-        aria-label={`${t("reader.zoom")}: ${work.zoom.label}`}
-        onclick={() => (zooming = !zooming)}
-      >
-        <span class="zoom-label">{work.zoom.label}</span>
-        <span class="caret" aria-hidden="true">▾</span>
-      </button>
-      {#if zooming}
-        <div class="zoom-menu" role="listbox" aria-label={t("reader.zoom")}>
-          {#each fits as fit (fit)}
-            <button
-              type="button"
-              class="opt"
-              role="option"
-              aria-selected={work.zoom.pinned === null && work.zoom.fit === fit}
-              onclick={() => {
-                zooming = false;
-                work.zoom.onFit(fit);
-              }}
-            >
-              <span>{t(`reader.fit.${fit}`)}</span><span class="dot"></span>
-            </button>
-          {/each}
-          <div class="sep" role="presentation"></div>
-          {#each work.zoom.ladder as value (value)}
-            <button
-              type="button"
-              class="opt"
-              role="option"
-              aria-selected={work.zoom.pinned === value}
-              onclick={() => {
-                zooming = false;
-                work.zoom.onPercent(value);
-              }}
-            >
-              <span>{value}%</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
-
-    <!-- S8: the way into concentration. Four corners opening: the screen losing its frame. -->
-    <button
-      type="button"
-      class="concentrate"
-      aria-label={t("reader.concentrate")}
-      title={t("reader.concentrate")}
-      aria-pressed={work.concentrating}
-      disabled={!inTauri}
-      onclick={work.onConcentrate}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        width="16"
-        height="16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <path d="M9 4H4v5" />
-        <path d="M15 4h5v5" />
-        <path d="M15 20h5v-5" />
-        <path d="M9 20H4v-5" />
-      </svg>
-    </button>
 
     <!-- One rule of separation between the reader's controls and the window's own. -->
     <span class="divider" role="presentation"></span>
@@ -355,9 +276,9 @@
     padding: 0 0.35rem 0 1rem;
     color: var(--fg);
     user-select: none;
-    /* The zoom menu opens below the bar, and a positioned header is what keeps it above the window's
-       own body instead of being painted under the next panel. Two is the shell's own layer (its body is
-       one), and it stays under a modal so opening the book's editor still covers the bar. */
+    /* The page field opens inside the bar, and a positioned header keeps anything under it from painting
+       over the bar. Two is the shell's own layer (its body is one), and it stays under a modal so opening
+       the book's editor still covers the bar. */
     position: relative;
     z-index: 2;
   }
@@ -422,11 +343,10 @@
     transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
   }
 
-  /* The square controls: the four window buttons, the way back, and the way into concentration.
-     28 px at the design's root, in rem so the full-screen root grows them with the bar. */
+  /* The square controls: the four window buttons and the way back. 28 px at the design's root, in rem so
+     the full-screen root grows them with the bar; the reader's bar pins them to the board's 28 px. */
   .controls button,
-  .back,
-  .concentrate {
+  .back {
     width: 1.75rem;
     height: 1.75rem;
     border-radius: var(--r-sm);
@@ -454,6 +374,32 @@
     cursor: default;
   }
 
+  /* The reader's bar: ONE 44 px strip carrying the work, with the board's measurements
+     (`design/pdf-reader-responsive/01..04`). The numbers are the board's own pixels rather than rem, because
+     the board keeps the bar at 44 in every mode — full screen grows the interface (L15) but not this strip,
+     which is the window's frame and not part of the document. The library's bar keeps its rem sizing. */
+  header.reading {
+    height: 44px;
+    gap: 10px;
+    padding: 0 6px 0 8px;
+  }
+
+  header.reading button svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  header.reading .controls {
+    gap: 1px;
+  }
+
+  header.reading .controls button,
+  header.reading .back {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+  }
+
   /* The work's cover, at the height of the title/author block beside it. */
   .cover,
   .mark {
@@ -461,6 +407,12 @@
     width: 1.5rem;
     height: 1.875rem;
     border-radius: 3px;
+  }
+
+  header.reading .cover,
+  header.reading .mark {
+    width: 24px;
+    height: 30px;
   }
 
   .cover {
@@ -487,6 +439,10 @@
     gap: 2px;
   }
 
+  header.reading .meta {
+    height: 30px;
+  }
+
   .title,
   .byline {
     margin: 0;
@@ -503,6 +459,10 @@
     color: var(--fg);
   }
 
+  header.reading .title {
+    font-size: 13px;
+  }
+
   .byline {
     font-size: 0.6875rem;
     line-height: 1.1;
@@ -510,27 +470,43 @@
     color: var(--fg-muted);
   }
 
-  /* The page control is a pill, not a menu: one press opens the field beside it. */
+  header.reading .byline {
+    font-size: 11px;
+  }
+
+  /* S10: the page chip. It is the data the reader always wants — `256 / 624` — not a word asking for a
+     turn, so it is drawn in tabular figures on one baseline, the same piece as the zoom control in the
+     footer (12 px, 26 px tall, the same side padding), and it opens the field when pressed. */
   .jump {
     flex: none;
-    gap: 0.375rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
     height: 1.625rem;
-    padding: 0 0.625rem;
+    padding: 0 0.5625rem;
     border: 1px solid var(--line);
-    border-radius: var(--r-full, 999px);
-    color: var(--fg-muted);
-    font-size: 0.6875rem;
+    border-radius: 6px;
+    background: var(--surface-1);
+    color: var(--fg);
+    font-size: 0.75rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
   }
 
   .jump:hover:not(:disabled) {
-    background: var(--surface-1);
+    background: var(--surface-2);
+    border-color: var(--line-strong);
     color: var(--fg);
   }
 
-  .jump svg {
-    width: 0.8125rem;
-    height: 0.8125rem;
-    opacity: 0.75;
+  .jump-now {
+    font-weight: 600;
+  }
+
+  .jump-sep,
+  .jump-of {
+    color: var(--fg-muted);
   }
 
   .ask {
@@ -554,147 +530,27 @@
     background: var(--surface-1);
     color: var(--fg);
     font: inherit;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
   }
 
-  .zoom {
-    position: relative;
-    flex: none;
-  }
-
-  .zoom-button {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    height: 1.625rem;
-    padding: 0 0.5rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm, 6px);
-    background: var(--surface-1);
-    color: var(--fg);
-    font-size: 0.6875rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .zoom-button .caret {
-    font-size: 0.5625rem;
-    color: var(--fg-muted);
-  }
-
-  .zoom-menu {
-    position: absolute;
-    top: 1.875rem;
-    right: 0;
-    z-index: 5;
-    min-width: 11rem;
-    padding: 0.375rem;
-    background: #14101d;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md, 8px);
-    box-shadow: var(--shadow-modal);
-  }
-
-  .opt {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    width: 100%;
-    height: 1.625rem;
-    padding: 0 0.5rem;
-    border: 0;
-    border-radius: var(--r-sm, 6px);
-    background: none;
-    color: var(--fg-muted);
-    font-size: 0.6875rem;
-    text-align: left;
-  }
-
-  .opt:hover {
-    background: var(--surface-2);
-    color: var(--fg);
-  }
-
-  .opt[aria-selected="true"] {
-    color: var(--fg);
-  }
-
-  .opt .dot {
-    width: 0.75rem;
-    height: 0.75rem;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.16);
-  }
-
-  .opt[aria-selected="true"] .dot {
-    background: var(--success);
-    box-shadow: 0 0 0 2px rgba(143, 214, 180, 0.22);
-  }
-
-  /* L11 of `odd/tasks/reader.md`'s board (`design/pdf-reader-responsive/01-two-per-row.html`): the narrowest window is
-     430 px, and the bar is ONE row there too — nothing may be pushed off it, least of all the window's own
-     controls. What gives way, in this order: the author, the air between the controls, the zoom's label,
-     the pill's word and the rule before the window controls. Every control stays reachable; what goes is
-     its text, not its action. */
+  /* S10: the narrowest window is 430 px and the bar is ONE row there too — nothing may be pushed off it,
+     least of all the window's own controls. What gives way is the author, which is the one piece that is
+     not an action, and the title gains a second line before it is cut (the board's own rule at 430). Every
+     control stays. */
   @media (max-width: 520px) {
-    header {
-      gap: 0.375rem;
-      padding: 0 0.25rem 0 0.375rem;
-    }
-
-    .back,
-    .concentrate,
-    .controls button {
-      width: 1.625rem;
-      height: 1.625rem;
-    }
-
-    button svg {
-      width: 0.9375rem;
-      height: 0.9375rem;
-    }
-
-    .cover,
-    .mark {
-      width: 1.125rem;
-      height: 1.5rem;
-    }
-
-    .meta {
-      height: 1.5rem;
-    }
-
-    .title {
-      font-size: 0.75rem;
-    }
-
-    /* The author is the first thing the narrow bar gives up, and it is the one thing that is not an
-       action: everything below loses a word, not a control. */
-    .byline,
-    .jump-text,
-    .zoom-label,
-    .ask-label,
-    .divider {
+    header.reading .byline,
+    header.reading .ask-label {
       display: none;
     }
 
-    .jump,
-    .zoom-button {
-      padding: 0 0.375rem;
+    header.reading .title {
+      display: -webkit-box;
+      line-clamp: 2;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      white-space: normal;
     }
-
-    /* The 26 px gap the controls keep in a window, and none in the narrow bar, which has no room for air
-       it does not spend on the title. */
-    .controls {
-      gap: 0;
-    }
-  }
-
-  .sep {
-    height: 1px;
-    margin: 0.375rem 0.5rem;
-    background: var(--line);
   }
 
   /* The one rule that separates the reader's controls from the window's. */
@@ -704,5 +560,10 @@
     height: 1.125rem;
     margin: 0 0.125rem;
     background: var(--line-strong);
+  }
+
+  header.reading .divider {
+    height: 18px;
+    margin: 0 2px;
   }
 </style>

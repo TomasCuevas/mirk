@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { catalogues } from "./i18n";
 import {
   DEFAULT_WINDOW_LAYOUT,
+  autoFitRule,
   gridCardMinimum,
   gridColumns,
   interfaceFontSize,
@@ -246,6 +247,33 @@ describe("the remembered window preset", () => {
     }) as PresetInvoke;
 
     await expect(loadWindowPreset(invoke)).rejects.toThrow("the database could not be opened");
+  });
+});
+
+/**
+ * S11: `auto` is not a fourth rule of its own — it is the rule the window's mode implies.
+ *
+ * The narrow presets are the ones where a 210 × 297 sheet is taller than the reading area at the column's
+ * width, so the whole page is what the reader gets; four per row and full screen have the width, so the
+ * column is filled and the vertical scroll is the reader's. The mapping lives here, beside the layouts,
+ * so a new preset cannot be offered without saying what its automatic fit is.
+ */
+describe("the fit an automatic zoom resolves to", () => {
+  it("keeps the whole page in the narrow presets", () => {
+    expect(autoFitRule("columns-2")).toBe("page");
+    expect(autoFitRule("columns-3")).toBe("page");
+  });
+
+  it("fills the column in four per row and in full screen", () => {
+    expect(autoFitRule("columns-4")).toBe("width");
+    expect(autoFitRule("auto")).toBe("width");
+  });
+
+  // A layout this build adds must answer the question; the two rules are the whole vocabulary.
+  it("answers one of the two fitted rules for every layout there is", () => {
+    for (const layout of windowLayouts) {
+      expect(["page", "width"]).toContain(autoFitRule(layout));
+    }
   });
 });
 

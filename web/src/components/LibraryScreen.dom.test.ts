@@ -538,3 +538,100 @@ describe("a single page draws no pager", () => {
     unmount(component);
   });
 });
+
+/**
+ * S9: the two sections above the grid are ways IN to a document, not decoration.
+ *
+ * A server-side render proves the block is drawn; it cannot prove the button does anything. This is the
+ * one link nobody else could fail — the continue action has to open the work where it was left, and the
+ * recent tiles have to open theirs — so it is checked through the real click a reader makes.
+ */
+describe("opening a document from Biblioteca's opening sections", () => {
+  const now = 1_700_000_000;
+
+  function read(id: number, title: string, page: number, total: number, readAt: number): LibraryEntry {
+    return entry({
+      id,
+      path: `/library/${id}.pdf`,
+      title,
+      pages: total,
+      progress: {
+        page,
+        total,
+        source: "native",
+        confidence: "exact",
+        recordedAt: null,
+        readAt,
+      },
+    });
+  }
+
+  const current = read(1, "Rayuela", 255, 624, now - 60);
+  const recent = read(2, "Ficciones", 61, 100, now - 900);
+
+  let component: ReturnType<typeof mount> | null = null;
+
+  afterEach(() => {
+    if (component !== null) {
+      unmount(component);
+      component = null;
+    }
+    window.document.body.innerHTML = "";
+  });
+
+  function render(onOpenDocument: (entry: LibraryEntry) => void): void {
+    component = mount(LibraryScreen, {
+      target: window.document.body,
+      props: {
+        entries: [current, recent],
+        inFlight: false,
+        error: null,
+        locale: "en",
+        layout: "columns-2",
+        t: english,
+        onOpenFolder: () => {},
+        onOpenDocument,
+        onResetScroll: () => {},
+        suggestionsCount: null,
+        onOpenSuggestions: () => {},
+      },
+    });
+    flushSync();
+  }
+
+  function click(button: Element | null | undefined): void {
+    if (button === null || button === undefined) {
+      throw new Error("the screen draws the control this test needs");
+    }
+    (button as HTMLButtonElement).click();
+    flushSync();
+  }
+
+  it("continues the work in progress, naming it in the action", () => {
+    const opened: LibraryEntry[] = [];
+    render((entry) => opened.push(entry));
+
+    const resume = window.document.querySelector<HTMLButtonElement>(
+      `button[aria-label="${english("library.continueResume")} ${current.title}"]`,
+    );
+    click(resume);
+
+    // The handler is the same one every card uses: the parent owns resuming, and it resumes at the
+    // stored position because that is what the document's own row says.
+    expect(opened.map((entry) => entry.id)).toEqual([current.id]);
+  });
+
+  it("opens a recent work from its own tile", () => {
+    const opened: LibraryEntry[] = [];
+    render((entry) => opened.push(entry));
+
+    // Scoped to the row itself: the document's own grid card carries the same accessible name, so an
+    // unscoped query would find the card and prove nothing about this tile.
+    const tile = window.document.querySelector<HTMLButtonElement>(
+      `section.recent button[aria-label="${english("card.openDocument", { title: recent.title })}"]`,
+    );
+    click(tile);
+
+    expect(opened.map((entry) => entry.id)).toEqual([recent.id]);
+  });
+});

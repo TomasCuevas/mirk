@@ -16,6 +16,8 @@
  * [`ShellAction`] the tray menu performs.
  */
 
+import type { FitRule } from "./reader-pages";
+
 /** The four things the top bar can ask the shell to do (S4). */
 export type WindowAction = "minimize" | "maximize" | "hide" | "close";
 
@@ -226,43 +228,37 @@ export function layoutLabelKey(layout: WindowLayout): string {
 }
 
 /**
- * The fit rules the reader's zoom control offers (S9 of `odd/tasks/reader.md`).
+ * The fit rules the reader's zoom control offers (S9 of `odd/tasks/reader.md`, S11 of `ui-0.3.0.md`).
  *
- * They are the page view's three rules, named here because the bar draws the control that chooses them:
- * the whole page, the column's width, or the rule that adapts to the window's own mode.
+ * They are the page view's three rules, named here because the control that chooses them lives in the
+ * reader's footer: the whole page, the column's width, or the rule that adapts to the window's own mode.
+ * The two fitted rules — and the arithmetic behind them — belong to `reader-pages`; `auto` is a question
+ * about the WINDOW, and its answer is [`autoFitRule`].
  */
-export type ReaderFit = "page" | "width" | "auto";
+export type ReaderFit = FitRule | "auto";
 
 /**
- * The zoom control the window bar draws while a reader is open.
+ * What `auto` resolves to in a layout (S11).
  *
- * The label, the rule in force and the pin travel with the actions that change them, so the bar renders
- * one state and cannot drift from the page view's actual scale.
+ * Two per row and three per row are the narrow modes: at their width a 210 × 297 sheet is taller than the
+ * reading area filled to the column, so the whole page is what the reader is given. Four per row and full
+ * screen have the width to spare, so the sheet fills the column and the reader scrolls it. The mapping is
+ * derived from the layout rather than measured from the viewport, because the reader chose a mode, not a
+ * breakpoint — and it lives beside the layouts, so a new preset cannot be offered without answering it.
  */
-export interface ReaderZoom {
-  /** What the control says: the fit rule in force, or the percentage the reader named. */
-  label: string;
-  /** The fit rule in force. */
-  fit: ReaderFit;
-  /** The percentage the reader named, or `null` while a fit rule is in force. */
-  pinned: number | null;
-  /** The percentages the menu offers. */
-  ladder: readonly number[];
-  /** Applies a fit rule. */
-  onFit: (fit: ReaderFit) => void;
-  /** Applies a named percentage. */
-  onPercent: (percent: number) => void;
+export function autoFitRule(layout: WindowLayout): FitRule {
+  return layout === "columns-2" || layout === "columns-3" ? "page" : "width";
 }
 
 /**
- * What the window bar shows while a reader has the window (S7–S9).
+ * What the window bar shows while a reader has the window (S10).
  *
  * The bar is the window's ONE strip: the work's cover, title and author take the wordmark's place there,
- * and the controls that act on the document sit beside them, so the paper gains the height a second
- * strip used to take. It is reported UP by `ReaderScreen` rather than held here or in the shell, because
- * the state behind every one of these controls is the reader's own — the zoom belongs to the page view,
- * and the page the reader typed is interpreted against the document they have open. The bar draws them;
- * the reader owns them.
+ * beside the page chip — and that is all the reader adds to it. The view's own controls (zoom, full
+ * screen) moved to the reader's footer, because a long title needs the width and the footer had it to
+ * spare; what travels here is the work and where the reader is, nothing about how it is drawn. It is
+ * reported UP by `ReaderScreen` rather than held here or in the shell, because the state behind the chip
+ * is the reader's own: the page the reader typed is interpreted against the document they have open.
  */
 export interface ReaderBar {
   /** Leaves the reader: the same outcome the reader's own close control had. */
@@ -273,17 +269,24 @@ export interface ReaderBar {
   title: string;
   /** The authors, joined for the bar; empty when nobody is named. */
   byline: string;
-  zoom: ReaderZoom;
+  /** The page on screen, one-based, exactly as the reader counts pages. */
+  page: number;
+  /** The document's length, or `null` when the listing does not know it. */
+  total: number | null;
   /**
    * Sends the page the reader typed to the reader, which owns the conversion: one-based in the field,
    * zero-based in the store, clamped to the document. A number arrives as a number, because
    * `<input type="number">` hands one back.
    */
   onJump: (typed: string | number) => void;
-  /** Whether concentration is in force, which the bar shows as a pressed control. */
+  /**
+   * Whether concentration is in force, which is what tells the SHELL to stop drawing the bar.
+   *
+   * The bar is the shell's, and concentration is the reader's: no chrome at all, which begins with the
+   * strip that carries the work and the window's controls. The reader cannot remove it itself, so it
+   * reports the state and the shell obeys.
+   */
   concentrating: boolean;
-  /** Enters concentration: no chrome at all, and the window in real fullscreen (S8). */
-  onConcentrate: () => void;
 }
 
 /**

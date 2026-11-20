@@ -200,17 +200,10 @@ describe("the work in the window's bar", () => {
       title: "Ficciones",
       byline: "Jorge Luis Borges",
       cover: "asset://localhost/ficciones.png",
-      zoom: {
-        label: english("reader.fit.auto"),
-        fit: "auto",
-        pinned: null,
-        ladder: [50, 100, 150],
-        onFit: vi.fn(),
-        onPercent: vi.fn(),
-      },
+      page: 256,
+      total: 624,
       onJump: vi.fn(),
       concentrating: false,
-      onConcentrate: vi.fn(),
       ...overrides,
     };
   }
@@ -223,7 +216,7 @@ describe("the work in the window's bar", () => {
     return element as HTMLElement;
   }
 
-  it("draws the cover, the title and the author instead of the wordmark", () => {
+  it("draws the cover, the title, the author and the page chip instead of the wordmark", () => {
     mountBar({ reader: readerBar() });
 
     expect(header().querySelector(".brand")).toBeNull();
@@ -232,8 +225,32 @@ describe("the work in the window's bar", () => {
     );
     expect(header().querySelector(".title")?.textContent).toBe("Ficciones");
     expect(header().querySelector(".byline")?.textContent).toBe("Jorge Luis Borges");
-    // S9: the page control lives here now, not in the footer.
-    expect(header().querySelector(".jump")?.textContent?.trim()).toBe(english("reader.jump"));
+    // S10: the page control is the data — `256 / 624` — and it opens the field rather than asking for a
+    // turn. Tabular figures are the chip's own class, and the numbers arrive already separated.
+    const chip = header().querySelector(".jump");
+    expect(chip?.querySelector(".jump-now")?.textContent).toBe("256");
+    expect(chip?.querySelector(".jump-sep")?.textContent).toBe("/");
+    expect(chip?.querySelector(".jump-of")?.textContent).toBe("624");
+    expect(chip?.getAttribute("aria-label")).toContain("256 / 624");
+  });
+
+  // A document whose page count the library does not know still has a page to show: the chip says where the
+  // reader is and claims nothing about how long the book is.
+  it("shows the page alone when the document's length is unknown", () => {
+    mountBar({ reader: readerBar({ total: null }) });
+
+    expect(header().querySelector(".jump-now")?.textContent).toBe("256");
+    expect(header().querySelector(".jump-of")).toBeNull();
+  });
+
+  // S10: zoom and full screen are the footer's. The bar keeps the work, the page and the window's own
+  // controls, so a second set of view controls here would be exactly the second strip the board removed.
+  it("draws no view control of its own", () => {
+    mountBar({ reader: readerBar() });
+
+    expect(header().querySelector(".zoom")).toBeNull();
+    expect(header().querySelector(".zoom-button")).toBeNull();
+    expect(header().querySelector(".concentrate")).toBeNull();
   });
 
   it("keeps the wordmark for every screen that is not a reader", () => {
@@ -305,66 +322,35 @@ describe("the work in the window's bar", () => {
   });
 
   it("reports the zoom rule the menu names, and the percentage the reader picks", () => {
-    const reader = readerBar({
-      zoom: {
-        label: english("reader.fit.auto"),
-        fit: "auto",
-        pinned: null,
-        ladder: [50, 100, 150],
-        onFit: vi.fn(),
-        onPercent: vi.fn(),
-      },
-    });
-    mountBar({ reader });
+    // S10 moved the zoom to the reader's footer, where the view's controls live. What the bar holds is the
+    // work; this test is the PRESERVE half of the move — the four window controls are still here, still
+    // grouped, and still the only controls the bar adds.
+    mountBar({ reader: readerBar() });
 
-    expect(header().querySelector(".zoom-button")?.textContent).toContain(english("reader.fit.auto"));
-
-    header().querySelector<HTMLButtonElement>(".zoom-button")?.click();
-    flushSync();
-    const options = Array.from(header().querySelectorAll<HTMLButtonElement>(".zoom-menu .opt"));
-    options
-      .find((option) => option.textContent?.includes(english("reader.fit.width")))
-      ?.click();
-    flushSync();
-
-    expect(reader.zoom.onFit).toHaveBeenCalledWith("width");
-    // Choosing one closes the menu; it is a choice, not a state to confirm.
-    expect(header().querySelector(".zoom-menu")).toBeNull();
-
-    header().querySelector<HTMLButtonElement>(".zoom-button")?.click();
-    flushSync();
-    Array.from(header().querySelectorAll<HTMLButtonElement>(".zoom-menu .opt"))
-      .find((option) => option.textContent?.trim() === "150%")
-      ?.click();
-
-    expect(reader.zoom.onPercent).toHaveBeenCalledWith(150);
+    const controls = header().querySelector('[role="group"]');
+    expect(controls?.getAttribute("aria-label")).toBe(english("window.controls"));
+    expect(controls?.querySelectorAll("button")).toHaveLength(4);
   });
 
-  it("enters concentration from its control, and says so while it is in force", () => {
-    const reader = readerBar();
-    mountBar({ reader });
+  it("keeps the work, the page and the window controls in ONE strip", () => {
+    // S10: back, cover, title/author, page chip, then the window's own controls — no second row, and no
+    // view control between them.
+    mountBar({ reader: readerBar() });
 
-    const concentrate = header().querySelector<HTMLButtonElement>(".concentrate");
-    expect(concentrate?.getAttribute("aria-label")).toBe(english("reader.concentrate"));
-    concentrate?.click();
-
-    expect(reader.onConcentrate).toHaveBeenCalledTimes(1);
-    expect(concentrate?.getAttribute("aria-pressed")).toBe("false");
-
-    // Concentration draws no bar at all, so the state is shown here by mounting one with it in force —
-    // the same markup the shell would restore the moment the reader left.
-    mountBar({ reader: readerBar({ concentrating: true }) });
-    const inside = window.document.querySelectorAll("header")[1];
-    expect(inside?.querySelector(".concentrate")?.getAttribute("aria-pressed")).toBe("true");
+    const order = Array.from(header().querySelectorAll("button")).map(
+      (button) => button.className.split(" ")[0],
+    );
+    expect(order[0]).toBe("back");
+    expect(order[1]).toBe("jump");
+    expect(order).toHaveLength(6);
   });
 
-  it("offers concentration disabled outside the desktop shell, like the window controls", () => {
-    mountBar({ inTauri: false, reader: readerBar() });
+  it("keeps the four window controls reachable while a reader has the window", () => {
+    const mounted = mountBar({ reader: readerBar() });
+    const group = header().querySelector('[role="group"]');
 
-    expect(
-      header().querySelector<HTMLButtonElement>(".concentrate")?.disabled,
-    ).toBe(true);
-    expect(header().querySelector<HTMLButtonElement>(".back")?.disabled).toBe(false);
-    expect(header().querySelector<HTMLButtonElement>(".jump")?.disabled).toBe(false);
+    group?.querySelectorAll("button")[0]?.click();
+
+    expect(mounted.actions).toEqual(["minimize"]);
   });
 });

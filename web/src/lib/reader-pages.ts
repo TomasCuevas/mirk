@@ -390,6 +390,65 @@ export function zoomScale(scale: number, direction: "in" | "out"): number {
 }
 
 /**
+ * A fit rule the reader can be in, once `auto` has been resolved against the window's mode.
+ *
+ * `auto` is not one of these: it is the question "which of these two does this window's mode imply?",
+ * answered by `autoFitRule` in `window.ts` beside the layouts it names, so the answer cannot drift from
+ * the window the desktop process sized.
+ */
+export type FitRule = "page" | "width";
+
+/**
+ * The zoom a fit rule asks for, or `null` when there is nothing to decide it from (S11).
+ *
+ * The two rules answer two different questions, and each one is computed from what it is actually about:
+ *
+ * - **`page`** keeps the whole sheet visible. The width is the WIDEST page's and the height the TALLEST
+ *   page's, because a rule that let a differently shaped page be cropped would not be "the whole page";
+ *   and the stack's own vertical padding is subtracted from the area, because a page exactly as tall as
+ *   the viewport still scrolls by that padding — which is why the old fit, computed against the bare
+ *   viewport height, "did not fit" the page it named.
+ * - **`width`** makes the sheet exactly as wide as the reading column, and says nothing about the height:
+ *   a page taller than the area is the vertical scroll the rule exists for.
+ *
+ * `width` and `height` are the READING AREA's, not the paper's: the caller measures the column the pages
+ * are drawn in, which is why this function cannot see a scale the fit itself would be driving.
+ *
+ * `null` means "not yet": nothing has been measured, or the area has no size. Guessing a scale there
+ * draws the document at the wrong size and then corrects it under the reader.
+ */
+export function fitScale(input: {
+  readonly rule: FitRule;
+  readonly sizes: readonly (PageSize | null)[];
+  readonly width: number;
+  readonly height: number;
+  readonly padding?: number;
+}): number | null {
+  const padding = input.padding ?? 0;
+  if (!Number.isFinite(input.width) || input.width <= 0) return null;
+  if (!Number.isFinite(input.height) || input.height <= 0) return null;
+  if (!Number.isFinite(padding) || padding < 0) return null;
+
+  let widest = 0;
+  let tallest = 0;
+  for (const size of input.sizes) {
+    if (size === null) continue;
+    widest = Math.max(widest, size.width);
+    tallest = Math.max(tallest, size.height);
+  }
+  if (widest <= 0 || tallest <= 0) return null;
+
+  const byWidth = input.width / widest;
+  if (input.rule === "width") return clampScale(byWidth);
+
+  // The stack's padding is above the first page and below the last one, so a page that is fully visible
+  // has the area minus both bands to live in. An area shorter than its own padding fits no page at all.
+  const usable = input.height - padding * 2;
+  if (usable <= 0) return null;
+  return clampScale(Math.min(byWidth, usable / tallest));
+}
+
+/**
  * The buffer one page's canvas may have, in device pixels.
  *
  * Three bounds meet here: the screen's ratio, {@link MAX_DEVICE_PIXEL_RATIO}, and the page's pixel

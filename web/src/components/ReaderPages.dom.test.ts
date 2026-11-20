@@ -2,11 +2,13 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import ReaderPages from "./ReaderPages.svelte";
 import {
+  PAGE_STACK_PADDING,
   ReaderPagesError,
   type ReaderDocument,
   type ReaderPage,
   type ReaderRenderOptions,
 } from "../lib/reader-pages";
+import type { WindowLayout } from "../lib/window";
 
 /**
  * The continuous page view, in a simulated browser.
@@ -218,6 +220,18 @@ function zoom(direction: "in" | "out"): void {
   flushSync();
 }
 
+/** Applies a fit rule through the handle the footer's zoom control calls. */
+function fit(rule: "page" | "width" | "auto"): void {
+  (component as unknown as { fitTo: (r: "page" | "width" | "auto") => void }).fitTo(rule);
+  flushSync();
+}
+
+/** Names an absolute zoom through the handle the percentage ladder calls. */
+function zoomTo(percent: number): void {
+  (component as unknown as { setScale: (value: number) => void }).setScale(percent / 100);
+  flushSync();
+}
+
 function mountReader(
   document: ReaderDocument,
   props: {
@@ -226,6 +240,8 @@ function mountReader(
     onPageChange?: (page: number) => void;
     jumpToPage?: number | null;
     initialPage?: number;
+    /** The window's mode, which `auto` resolves against (S11). */
+    windowLayout?: WindowLayout;
   } = {},
 ): HTMLElement {
   zooms = [];
@@ -241,6 +257,7 @@ function mountReader(
       onPageChange: props.onPageChange,
       jumpToPage: props.jumpToPage ?? null,
       initialPage: props.initialPage ?? 0,
+      windowLayout: props.windowLayout ?? "auto",
       onScaleChange: (value: number) => zooms.push(value),
       },
   });
@@ -278,6 +295,33 @@ function scrollTo(target: HTMLElement, scrollTop: number, viewportHeight = 400):
   const scroller = target.querySelector<HTMLElement>(".scroller");
   if (scroller === null) throw new Error("the reader has no scroller");
   Object.defineProperty(scroller, "clientHeight", { configurable: true, value: viewportHeight });
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    writable: true,
+    value: scrollTop,
+  });
+  scroller.dispatchEvent(new Event("scroll"));
+  flushSync();
+  return scroller;
+}
+
+/**
+ * Gives the scroller the size it has on screen, then reports a scroll.
+ *
+ * happy-dom lays nothing out, and the reading area's size is the whole input of the fit rules: the width
+ * the column has and the height between the bar and the footer. Both are defined on the element itself,
+ * which is also what lets the assertions read back the scale and the offset the component chose.
+ */
+function measureColumn(
+  target: HTMLElement,
+  width: number,
+  height: number,
+  scrollTop = 0,
+): HTMLElement {
+  const scroller = target.querySelector<HTMLElement>(".scroller");
+  if (scroller === null) throw new Error("the reader has no scroller");
+  Object.defineProperty(scroller, "clientWidth", { configurable: true, value: width });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: height });
   Object.defineProperty(scroller, "scrollTop", {
     configurable: true,
     writable: true,
@@ -577,6 +621,95 @@ describe("the continuous page view", () => {
     // The stack's 20 px padding is part of the layout, so page 2 runs 444–844 at 100% and 624 is 45% down
     // it. At 125% page 2 starts at 544 and is 500 CSS pixels tall: 544 + 0.45 × 500 = 769.
     expect(scroller.scrollTop).toBe(769);
+  });
+
+  it("fills the reading column under Fit Width, and shows the whole page under Fit Page", async () => {
+    // S11: the two fitted rules answer two different questions. `width` makes the sheet exactly as wide as
+    // the column and lets it be taller than the area; `page` brings both dimensions inside it, padding
+    // included, so a fitted page has nothing left to scroll.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document);
+    await settle();
+
+    // Full screen's automatic rule is the width: a 300-point page in a 240 px column.
+    measureColumn(target, 240, 300);
+    await settle();
+
+    expect(zooms.at(-1)).toBeCloseTo(240 / 300, 10);
+    expect(Number.parseFloat(slotOf(target, 1)?.style.width ?? "0")).toBeCloseTo(240, 6);
+
+    fit("page");
+    await settle();
+
+    // (300 − 2 × the stack's padding) / 400, which is the height's answer, and 300 × it wide.
+    const whole = (300 - 2 * PAGE_STACK_PADDING) / 400;
+    expect(zooms.at(-1)).toBeCloseTo(whole, 10);
+    expect(Number.parseFloat(slotOf(target, 1)?.style.width ?? "0")).toBeCloseTo(
+      300 * whole,
+      6,
+    );
+  });
+
+  it("keeps the reading position when the fit rule changes", async () => {
+    // The rule is a way of looking at the page, not a jump: a percentage pins the scale here, so the only
+    // thing that moves the reader is the rule change — and nothing may move them.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document, { windowLayout: "columns-2" });
+    await settle();
+
+    zoomTo(100);
+    const scroller = scrollTo(target, 624, 400);
+    await settle();
+    expect(zooms.at(-1)).toBe(1);
+
+    // The column's width arrives with the window's measurement, and the reader picks Fit Page: 240/300 is
+    // 0.8. Page 2 was at 45 % of itself at 624; at 0.8 it starts at 364 and is 320 tall, so 364 + 0.45 ×
+    // 320 = 508.
+    measureColumn(target, 240, 400, 624);
+    await settle();
+    fit("page");
+    await settle();
+
+    expect(zooms.at(-1)).toBeCloseTo(0.8, 10);
+    expect(scroller.scrollTop).toBeCloseTo(508, 6);
+  });
+
+  it("re-evaluates the automatic fit when the reading area changes", async () => {
+    // The bug the owner felt as "el automático está roto": a scale computed once and kept after the window
+    // resized. The rule is the same at both sizes — it is the answer that has to follow the area.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document, { windowLayout: "columns-4" });
+    await settle();
+
+    measureColumn(target, 240, 300);
+    await settle();
+    expect(zooms.at(-1)).toBeCloseTo(240 / 300, 10);
+
+    measureColumn(target, 300, 300);
+    await settle();
+    expect(zooms.at(-1)).toBeCloseTo(300 / 300, 10);
+  });
+
+  it("keeps the whole page under the automatic fit of a narrow window", async () => {
+    // S11: two and three per row are the narrow modes, so their automatic rule is the whole page — not the
+    // column's width with the sheet taller than the area.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document, { windowLayout: "columns-2" });
+    await settle();
+
+    measureColumn(target, 240, 300);
+    await settle();
+
+    const whole = (300 - 2 * PAGE_STACK_PADDING) / 400;
+    expect(zooms.at(-1)).toBeCloseTo(whole, 10);
+    expect(Number.parseFloat(slotOf(target, 1)?.style.width ?? "0")).toBeCloseTo(
+      300 * whole,
+      6,
+    );
   });
 
   it("reports a page that could not be drawn and tries it again on request", async () => {

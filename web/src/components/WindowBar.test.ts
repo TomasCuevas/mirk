@@ -2,6 +2,7 @@ import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import WindowBar from "./WindowBar.svelte";
 import { translate } from "../lib/i18n";
+import type { ReaderBar } from "../lib/window";
 
 const english = translate("en");
 const spanish = translate("es");
@@ -63,5 +64,49 @@ describe("the top bar's controls", () => {
     expect(body).toContain(spanish("window.restore"));
     expect(body).toContain(spanish("window.minimize"));
     expect(body).not.toContain(english("window.restore"));
+  });
+});
+
+/**
+ * S10 of `odd/tasks/ui-0.3.0.md`: while a document is open the same strip carries the work.
+ *
+ * Back, the cover, the title and author, the page chip — and then the window's own controls. The view's
+ * controls (zoom, full screen) are the reader footer's, so a bar that also drew them would be the second
+ * strip the board removed.
+ */
+describe("the reader's bar", () => {
+  const reader: ReaderBar = {
+    onBack: () => {},
+    cover: null,
+    title: "Ficciones",
+    byline: "Jorge Luis Borges",
+    page: 256,
+    total: 624,
+    onJump: () => {},
+    concentrating: false,
+  };
+
+  it("draws the work, the page chip and the four window controls, and nothing else", () => {
+    const { body } = render(WindowBar, { props: { ...barProps(false), reader } });
+
+    // Back, the chip, and the four window controls.
+    expect((body.match(/<button/g) ?? []).length).toBe(6);
+    expect(body).toContain("Ficciones");
+    expect(body).toContain("Jorge Luis Borges");
+    expect(body).toContain("256");
+    expect(body).toContain("624");
+    expect(body).toContain(english("reader.jump"));
+    // S10: the view controls are the footer's, not the bar's.
+    expect(body).not.toContain(english("reader.zoom"));
+    expect(body).not.toContain(english("reader.concentrate"));
+  });
+
+  it("says the work in Spanish too", () => {
+    const { body } = render(WindowBar, {
+      props: { ...barProps(false, "es"), reader },
+    });
+
+    expect(body).toContain(spanish("reader.jump"));
+    expect(body).toContain(spanish("reader.back"));
   });
 });

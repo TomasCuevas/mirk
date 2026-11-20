@@ -959,9 +959,12 @@ describe("the reader in the window's bar", () => {
     );
     expect(header().querySelector(".title")?.textContent).toBe("Ficciones");
     expect(header().querySelector(".byline")?.textContent).toBe("Jorge Luis Borges");
-    expect(header().querySelector(".jump")?.textContent?.trim()).toBe(english("reader.jump"));
+    // S10: the page control is the data — where the reader is and how long the book is — not a word. The
+    // listing knows 436 pages and the store remembers no position, so the reader opens on page one.
+    expect(header().querySelector(".jump-now")?.textContent).toBe("1");
+    expect(header().querySelector(".jump-of")?.textContent).toBe("436");
 
-    // S9: the page control left the footer, which keeps only the meter and the percentage.
+    // S10: the page control is in the bar, so the footer keeps the view's controls and the meter.
     expect(window.document.querySelector(".foot .jump")).toBeNull();
     expect(window.document.querySelector(".foot .percent")).not.toBeNull();
   });
@@ -987,9 +990,9 @@ describe("the reader in the window's bar", () => {
     component = shell.mount();
     await settle();
     await openReader();
-    expect(header().querySelector(".concentrate")).not.toBeNull();
+    expect(window.document.querySelector(".foot .concentrate")).not.toBeNull();
 
-    header().querySelector<HTMLButtonElement>(".concentrate")?.click();
+    window.document.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
     await settle();
 
     // S8: no bar, no footer, no gutter — only the paper and the way out.
@@ -1006,9 +1009,11 @@ describe("the reader in the window's bar", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await settle();
 
-    expect(header().querySelector(".concentrate")).not.toBeNull();
+    expect(window.document.querySelector(".foot .concentrate")).not.toBeNull();
     expect(window.document.querySelector(".foot")).not.toBeNull();
-    expect(window.document.querySelector(".gutter")).not.toBeNull();
+    // S10: this fixture's layout is three per row, and the board draws no vertical gutter there — the rule
+    // itself is pinned in `ReaderScreen.dom.test.ts`, where the mode is chosen by the test.
+    expect(window.document.querySelector(".gutter")).toBeNull();
     expect(window.document.querySelector(".concentration")).toBeNull();
     expect(readerFullscreen.set).toHaveBeenLastCalledWith(false);
   });

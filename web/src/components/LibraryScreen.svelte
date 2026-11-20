@@ -3,8 +3,12 @@
   import {
     ALL_AUTHORS,
     authorFilter,
+    continueReading,
+    describeAuthors,
     describeLibraryMessage,
     describeNoMatches,
+    describeProgressView,
+    displayTitle,
     filterAuthors,
     filterByAuthor,
     filterEntries,
@@ -12,6 +16,7 @@
     libraryView,
     pageWindow,
     paginate,
+    recentWorks,
     sortEntries,
     sortKeys,
     type LibraryEntry,
@@ -101,6 +106,15 @@
   // page never ends halfway through a row.
   const paged = $derived(paginate(visible, page, libraryPageSize(layout)));
 
+  // S9 of `odd/tasks/ui-0.3.0.md`: the two sections the approved board draws above the whole library —
+  // the work in progress with one way to continue, and a short row of what was opened. Both are
+  // SELECTIONS made by `library.ts` and not by this screen: which work is "in progress", which ones are
+  // "recent" and in what order are rules, and a rule decided by sorting inline is a rule nobody can test.
+  // `null` and an empty row are the two answers that draw nothing at all — no empty box, no empty row —
+  // and `recentWorks` leaves the work above out of the row below it, so no document appears twice.
+  const continuing = $derived(continueReading(entries, t));
+  const recent = $derived(recentWorks(entries, continuing === null ? null : continuing.entry));
+
   // One way to turn a page, so the scroll reset cannot be forgotten on one of the two controls — the
   // pager is rendered twice (above and below the grid) and both go through here.
   function turnTo(next: number): void {
@@ -182,6 +196,98 @@
         </select>
       </label>
     </div>
+
+    <!-- S9 of `odd/tasks/ui-0.3.0.md`: the two sections the approved board draws above the whole
+         library — the work in progress with ONE way to continue, then a short row of what was opened.
+         They are an opening, not a second listing: the grid below keeps its filters and its pager, and
+         each section is omitted entirely when its selection is empty, because an empty box would claim
+         there is something here about nothing. -->
+    {#if continuing !== null || recent.length > 0}
+      <!-- L11: two columns is the narrow window, where stacking is the only honest layout; from three
+           per row the window has the room the wider board draws, and the two sections share one band. -->
+      <div class="band" class:wide={layout !== "columns-2"}>
+        {#if continuing !== null}
+          {@const work = continuing}
+          {@const author = describeAuthors(work.entry.authors, t)}
+          <section class="continue" aria-labelledby="library-continue">
+            <h2 class="eyebrow" id="library-continue">{t("library.continue")}</h2>
+            <div class="hero">
+              <div class="hero-main">
+                <!-- The cover's space, reserved the way the grid reserves it: a stand-in with the same
+                     9/11 ratio, hidden from assistive technology because it carries no text and the
+                     title beside it already names the work. -->
+                <div class="hero-cover" aria-hidden="true"></div>
+                <div class="hero-meta">
+                  <p class="hero-title">{displayTitle(work.entry)}</p>
+                  {#if author !== null}
+                    <p class="hero-author">{t("library.author", { author })}</p>
+                  {/if}
+                  {#if work.bar !== null}
+                    <!-- The percentage is the bar's own statement and it is visible text: a `role="img"`
+                         label would have to invent a sentence the catalogue does not have. -->
+                    <div class="hero-progress">
+                      <span class="track" aria-hidden="true">
+                        <span
+                          class="fill"
+                          style="width: {work.bar.fraction * 100}%; background: {work.bar.color}"
+                        ></span>
+                      </span>
+                      <span class="percent">{work.bar.percent}</span>
+                    </div>
+                  {/if}
+                  <!-- The position in the book, and only that: where the number came from is stated on
+                       the card below, and the board keeps this line to the page. -->
+                  <p class="position">{work.position}</p>
+                </div>
+              </div>
+              <!-- The one control with a voice on this screen, and it names the document it resumes: on
+                   a screen full of titles, "Keep reading" alone says nothing about which one. -->
+              <button
+                type="button"
+                class="resume"
+                aria-label="{t("library.continueResume")} {displayTitle(work.entry)}"
+                onclick={() => onOpenDocument(work.entry)}
+              >{t("library.continueResume")}</button>
+            </div>
+          </section>
+        {/if}
+
+        {#if recent.length > 0}
+          <section class="recent" aria-labelledby="library-recent">
+            <h2 class="eyebrow" id="library-recent">{t("library.recent")}</h2>
+            <ul class="recent-list">
+              {#each recent as item (item.id)}
+                {@const view = describeProgressView(item, t)}
+                <li>
+                  <!-- The same accessible name the grid's cards use for opening a document, so the two
+                       ways into one work say the same thing to a screen reader. -->
+                  <button
+                    type="button"
+                    class="recent-row"
+                    aria-label={t("card.openDocument", { title: displayTitle(item) })}
+                    onclick={() => onOpenDocument(item)}
+                  >
+                    <span class="thumb" aria-hidden="true"></span>
+                    <span class="recent-meta">
+                      <span class="recent-title">{displayTitle(item)}</span>
+                    </span>
+                    <span class="recent-state">
+                      <span class="recent-percent">{view.marker}</span>
+                      <span class="micro" aria-hidden="true">
+                        <span
+                          class="micro-fill"
+                          style="width: {view.fraction * 100}%; background: {view.color}"
+                        ></span>
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+      </div>
+    {/if}
 
     {#if visible.length === 0}
       {#if noMatches !== null}
@@ -292,6 +398,243 @@
 
   .state.error {
     color: var(--danger);
+  }
+
+  /* S9: the two opening sections. They are compact on purpose — two blocks, then the library — and the
+     band is what keeps them from being two full-width walls stacked on a narrow window. */
+  .band {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  /* L11: from three per row the window has the room the wider board draws, so the work in progress and
+     the recent row share one band instead of stacking two more blocks above the grid. */
+  .band.wide {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .continue,
+  .recent {
+    min-width: 0;
+  }
+
+  /* The block's name, as an eyebrow: small caps is what tells a reader this line names the section
+     below it rather than starting a paragraph. */
+  .eyebrow {
+    margin: 0;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-wide);
+    color: var(--fg);
+  }
+
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-lg);
+    background: var(--surface-1);
+  }
+
+  .hero-main {
+    display: flex;
+    flex: 1;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  /* The cover's space, reserved the way the grid reserves it: the same 9/11 ratio, so a real cover could
+     take this rectangle without moving the text beside it. No text of its own — a fixed-size corner
+     cannot hold the catalogue's “no cover yet” sentence, and a stand-in that pretends to be a cover is
+     exactly what the grid's placeholder refuses to be. */
+  .hero-cover {
+    flex: none;
+    width: 54px;
+    aspect-ratio: 9 / 11;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-sm);
+    background-color: var(--surface-2);
+  }
+
+  .hero-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* A long title is clipped rather than allowed to push the page line out of the block, which is what
+     keeps the hero one compact rectangle whatever the title's length. */
+  .hero-title {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: var(--weight-semibold);
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hero-author,
+  .position {
+    margin: 1px 0 0;
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hero-progress {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: 0.4rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The bar is the card's own piece at the hero's scale: a neutral track with the reading's colour in
+     it (R38), and the number in text beside it so the hue is never the only channel. */
+  .track {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    height: 4px;
+    border-radius: var(--r-full);
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+
+  .fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+  }
+
+  .percent {
+    flex: none;
+    font-size: var(--text-xs);
+    color: var(--fg);
+  }
+
+  .position {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The one loud control on this screen — white fill, dark text, the reference's own idiom — because
+     continuing is the action a library exists to offer. */
+  .resume {
+    flex: none;
+    align-self: center;
+    min-height: 2.2rem;
+    padding: 0 0.8rem;
+    border: 0;
+    border-radius: var(--r-full);
+    background: var(--fg);
+    color: var(--fg-on-loud);
+    font: inherit;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--fast) var(--ease);
+  }
+
+  .resume:hover {
+    background: rgba(255, 255, 255, 0.88);
+  }
+
+  /* Recientes: compact rows in one panel, with the hairline between them belonging to the list rather
+     than to each tile. */
+  .recent-list {
+    list-style: none;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .recent-list li + li {
+    border-top: 1px solid var(--line);
+  }
+
+  .recent-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    padding: 0.35rem 0.5rem;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--fast) var(--ease);
+  }
+
+  .recent-row:hover {
+    background: var(--surface-1);
+  }
+
+  .thumb {
+    flex: none;
+    width: 22px;
+    aspect-ratio: 9 / 11;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-xs);
+    background-color: var(--surface-2);
+  }
+
+  .recent-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .recent-title {
+    display: block;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .recent-state {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+  }
+
+  .recent-percent {
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .micro {
+    width: 34px;
+    height: 3px;
+    border-radius: var(--r-full);
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+
+  .micro-fill {
+    display: block;
+    height: 100%;
   }
 
   /* The controls sit on the canvas rather than in a panel of their own, and they arrange themselves in

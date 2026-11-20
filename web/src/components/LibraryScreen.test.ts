@@ -232,3 +232,156 @@ describe("Biblioteca follows the window layout", () => {
     }
   });
 });
+
+/**
+ * S9 of `odd/tasks/ui-0.3.0.md`: the two sections the approved board draws above the grid.
+ *
+ * The owner's words were *"Falto agregarle la seccion continuar viendo y las obras recientes"*, and the
+ * board (`design/library/01-library-2.html`) puts them above the whole library — the work in progress
+ * with one way to continue, then a short row of what was opened, then the grid with its filters and its
+ * pager untouched. The selections themselves are pinned in `library.test.ts`; what is pinned here is
+ * that the screen draws what they decide, in that order, in the catalogue's words.
+ */
+describe("Biblioteca's opening sections (S9)", () => {
+  const now = 1_700_000_000;
+
+  /** A document with a recorded reading: the field these sections are selected from. */
+  function read(
+    id: number,
+    title: string,
+    page: number,
+    total: number | null,
+    readAt: number | null,
+    overrides: Partial<LibraryEntry> = {},
+  ): LibraryEntry {
+    return entry({
+      id,
+      path: `/library/${id}.pdf`,
+      title,
+      progress: {
+        page,
+        total,
+        source: "native",
+        confidence: "exact",
+        recordedAt: null,
+        readAt,
+      },
+      ...overrides,
+    });
+  }
+
+  const current = read(1, "Rayuela", 255, 624, now - 60, { authors: ["Julio Cortázar"] });
+  const older = read(2, "Ficciones", 61, 100, now - 900, { authors: ["Jorge Luis Borges"] });
+  const finished = read(3, "El Aleph", 79, 80, now - 10);
+
+  /** Where the section's heading starts, or -1 when the screen does not draw it. */
+  function headingAt(body: string, heading: string): number {
+    return body.indexOf(`>${heading}</h2>`);
+  }
+
+  it("draws the work in progress above the grid: title, author, page and percentage", () => {
+    const { body } = render(LibraryScreen, {
+      props: libraryProps({ entries: [current, older, finished] }),
+    });
+
+    expect(headingAt(body, english("library.continue"))).toBeGreaterThan(-1);
+    expect(body).toContain("Rayuela");
+    expect(body).toContain(english("library.author", { author: "Julio Cortázar" }));
+    // 256 of 624 read: the position sentence and the percentage are both catalogued and both stated.
+    expect(body).toContain(english("library.pagePosition", { page: 256, pages: 624 }));
+    expect(body).toContain(english("card.progressPercent", { percent: 41 }));
+    // Its ONE way to continue, in the board's words for the action.
+    expect(body).toContain(english("library.continueResume"));
+  });
+
+  it("labels each section as a region, and names the document in its continue action", () => {
+    const { body } = render(LibraryScreen, { props: libraryProps({ entries: [current, older] }) });
+
+    // Each section points at its own heading, which is what makes it a region a reader can jump to.
+    expect(body).toMatch(
+      new RegExp(`<section[^>]*aria-labelledby="[^"]+"[\\s\\S]*?<h2[^>]*id="([^"]+)"`),
+    );
+    // The action says which document it resumes: on a screen full of titles, "Keep reading" alone
+    // names nothing.
+    const resume = /<button[^>]*aria-label="([^"]*Keep reading[^"]*)"/.exec(body);
+    expect(resume?.[1]).toContain("Rayuela");
+  });
+
+  it("puts the two sections above the grid and leaves the grid's own controls alone", () => {
+    const { body } = render(LibraryScreen, {
+      props: libraryProps({ entries: [current, older, finished] }),
+    });
+
+    const continueAt = headingAt(body, english("library.continue"));
+    const recentAt = headingAt(body, english("library.recent"));
+    const gridAt = body.indexOf("<article");
+
+    expect(continueAt).toBeGreaterThan(-1);
+    expect(recentAt).toBeGreaterThan(continueAt);
+    expect(gridAt).toBeGreaterThan(recentAt);
+    // The filters still belong to the whole library and sit above the sections, as the board draws
+    // them.
+    expect(body.indexOf(english("library.sortLabel"))).toBeLessThan(continueAt);
+  });
+
+  it("draws no continue block when nothing is in progress, and no empty box either", () => {
+    // Nothing read yet: this file's `entry` helper carries a recorded position by default, so the
+    // absence of a reading has to be stated. There is no work to continue.
+    const none = render(LibraryScreen, {
+      props: libraryProps({ entries: [entry({ id: 9, progress: null })] }),
+    });
+    expect(headingAt(none.body, english("library.continue"))).toBe(-1);
+
+    // And one document read to the end is not a work in progress either, so the block stays away while
+    // the recent row still names it.
+    const done = render(LibraryScreen, { props: libraryProps({ entries: [finished] }) });
+    expect(headingAt(done.body, english("library.continue"))).toBe(-1);
+    expect(headingAt(done.body, english("library.recent"))).toBeGreaterThan(-1);
+  });
+
+  it("draws no recent row when nothing has been opened, and no empty row either", () => {
+    const { body } = render(LibraryScreen, {
+      props: libraryProps({
+        entries: [entry({ id: 9, title: "Nunca abierto", progress: null })],
+      }),
+    });
+
+    expect(headingAt(body, english("library.recent"))).toBe(-1);
+    expect(headingAt(body, english("library.continue"))).toBe(-1);
+    // Neither section has anything to say, so the band is not drawn around two absences.
+    expect(body).not.toMatch(/class="band[ "]/);
+    // The library itself is still drawn: the sections are an opening, not a replacement.
+    expect(body).toContain("Nunca abierto");
+  });
+
+  it("draws the recent works as compact actions that name their document", () => {
+    const { body } = render(LibraryScreen, {
+      props: libraryProps({ entries: [current, older, finished] }),
+    });
+
+    // Scoped to the row: the grid below draws the same works, so an unscoped assertion would pass on
+    // the cards and say nothing about this section.
+    const row = /<section class="recent[\s\S]*?<\/section>/.exec(body)?.[0] ?? "";
+
+    // Most recent first, and the work in progress is not repeated in the row below itself.
+    expect(row.indexOf("El Aleph")).toBeGreaterThan(-1);
+    expect(row.indexOf("El Aleph")).toBeLessThan(row.indexOf("Ficciones"));
+    expect(row).not.toContain("Rayuela");
+    // The accessible name is the one a card's open action uses, and the number is the card's own.
+    expect(row).toContain(english("card.openDocument", { title: "El Aleph" }));
+    expect(body).toContain(english("card.progressPercent", { percent: 100 }));
+  });
+
+  it("puts the sections side by side once the window has the room", () => {
+    const drawn = (layout: WindowLayout): string =>
+      render(LibraryScreen, { props: libraryProps({ entries: [current, older], layout }) }).body;
+
+    // L11: two columns is the narrow window, where a stack is the only honest layout; from three per
+    // row there is room for the band the wider board draws.
+    expect(drawn("columns-2")).toMatch(/class="band[^" ]*[ "]/);
+    expect(drawn("columns-2")).not.toMatch(/class="band[^"]*wide/);
+    for (const layout of ["columns-3", "columns-4", "auto"] as const) {
+      expect(drawn(layout), layout).toMatch(/class="band[^"]*wide/);
+    }
+  });
+});

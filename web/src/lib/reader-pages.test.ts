@@ -13,6 +13,7 @@ import {
   anchorAt,
   canvasBuffer,
   clampScale,
+  fitScale,
   offsetForAnchor,
   pageLayout,
   pageWindow,
@@ -550,6 +551,84 @@ describe("zooming", () => {
     expect(clampScale(1.5)).toBe(1.5);
     expect(() => clampScale(0)).toThrow(ReaderPagesError);
     expect(() => clampScale(Number.NaN)).toThrow(ReaderPagesError);
+  });
+});
+
+describe("the fit rules", () => {
+  /** A reading column narrower than it is tall, which is where the three rules stop agreeing. */
+  const column = { width: 240, height: 300 };
+
+  /** The stack's own padding, which a fitted page has to leave room for or it still scrolls. */
+  const padding = 20;
+
+  it("shows the whole page under `page`, both dimensions, with nothing to scroll", () => {
+    // The height is what binds here: 240/300 would be 0.8, but at 0.8 a 400-point page is 320 px tall in
+    // a 300 px area. The fit is the height's answer — and it subtracts the stack's padding, because a page
+    // that is exactly as tall as the area still scrolls by that padding.
+    const scale = fitScale({ rule: "page", sizes: SIZES, ...column, padding });
+    expect(scale).toBeCloseTo((column.height - 2 * padding) / 400, 10);
+
+    if (scale === null) throw new Error("the whole page fits a 240x300 column");
+    const layout = pageLayout(SIZES, { scale, gap: GAP, padding });
+    const first = layout.boxes[0];
+    // Both dimensions inside the reading area, padding included: no scroll, no cropped edge.
+    expect(first.width).toBeLessThanOrEqual(column.width);
+    expect(first.height + 2 * padding).toBeCloseTo(column.height, 10);
+  });
+
+  it("lets the width bind under `page` when the column is the narrower side", () => {
+    const scale = fitScale({ rule: "page", sizes: SIZES, width: 200, height: 400, padding });
+
+    // 200/300 is 0.666…, below the height's 0.9: the whole page fits, and the width is what decided it.
+    expect(scale).toBeCloseTo(200 / 300, 10);
+  });
+
+  it("makes the page exactly as wide as the column under `width`, and lets it scroll", () => {
+    const scale = fitScale({ rule: "width", sizes: SIZES, ...column, padding });
+    expect(scale).toBeCloseTo(column.width / 300, 10);
+
+    if (scale === null) throw new Error("a 300-point page fills a 240 px column");
+    const layout = pageLayout(SIZES, { scale, gap: GAP, padding });
+    expect(layout.width).toBeCloseTo(column.width, 10);
+    // Taller than the area on purpose: the vertical scroll is the rule's other half.
+    expect(layout.boxes[0].height).toBeGreaterThan(column.height);
+  });
+
+  // A mixed-size document is where "the widest page" and "the first page" part company: the landscape page
+  // decides the width (or it would be cropped) and the portrait one decides the height under `page`.
+  it("measures the widest page for the width and the tallest for the whole page", () => {
+    const mixed: readonly (PageSize | null)[] = [
+      { width: 300, height: 400 },
+      { width: 600, height: 200 },
+    ];
+
+    expect(fitScale({ rule: "width", sizes: mixed, width: 600, height: 300, padding })).toBeCloseTo(
+      1,
+      10,
+    );
+    expect(fitScale({ rule: "page", sizes: mixed, width: 600, height: 300, padding })).toBeCloseTo(
+      (300 - 2 * padding) / 400,
+      10,
+    );
+  });
+
+  // The bounds are the ladder's, and a fit that wanted to go past them is clamped rather than refused:
+  // the reader asked for a rule, and the nearest zoom inside the range is the answer.
+  it("stays inside the zoom bounds", () => {
+    expect(fitScale({ rule: "width", sizes: SIZES, width: 100, height: 300 })).toBe(MIN_SCALE);
+    const tiny: readonly PageSize[] = [{ width: 10, height: 10 }];
+    expect(fitScale({ rule: "width", sizes: tiny, width: 400, height: 400 })).toBe(MAX_SCALE);
+  });
+
+  // Nothing measured yet, nothing to decide from: a guessed scale is a page drawn at the wrong size and
+  // then corrected under the reader. `null` is the honest answer and the caller waits.
+  it("decides nothing it cannot know", () => {
+    expect(fitScale({ rule: "page", sizes: [], ...column })).toBeNull();
+    expect(fitScale({ rule: "width", sizes: [null, null], ...column })).toBeNull();
+    expect(fitScale({ rule: "page", sizes: SIZES, width: 0, height: 300 })).toBeNull();
+    expect(fitScale({ rule: "page", sizes: SIZES, width: 240, height: 0 })).toBeNull();
+    // A reading area shorter than its own padding can fit no page at all.
+    expect(fitScale({ rule: "page", sizes: SIZES, width: 240, height: 30, padding })).toBeNull();
   });
 });
 

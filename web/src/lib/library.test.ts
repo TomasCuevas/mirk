@@ -8,6 +8,7 @@ import {
   authorFilter,
   CATEGORY_REFRESH_MS,
   categoryEntries,
+  continueReading,
   coverEditor,
   coverPageFromInput,
   coverPageInput,
@@ -38,6 +39,8 @@ import {
   paginate,
   progressColor,
   progressFraction,
+  recentWorks,
+  RECENT_LIMIT,
   removeAuthorChip,
   sameCoverPage,
   sortEntries,
@@ -1854,5 +1857,183 @@ describe("comparing cover pages", () => {
     expect(sameCoverPage("0", "3")).toBe(false);
     expect(sameCoverPage("abc", "3")).toBe(false);
     expect(sameCoverPage("abc", "abc")).toBe(true);
+  });
+});
+
+/**
+ * S9 of `odd/tasks/ui-0.3.0.md`: Biblioteca opens with the work in progress and a row of recently
+ * opened works. Both are SELECTIONS, so they live here — a screen that decided them by sorting inline
+ * would be a rule nobody can test, and the two boards (`design/library/01`, `03`) draw the same two
+ * sections at two widths.
+ *
+ * The two times are pulled apart on purpose in every test below, exactly as the carousels' order does:
+ * recency is when a source OBSERVED the reading (`readAt`), never when the application wrote the row
+ * (`recordedAt`). A sweep writes a whole library at once, so the row's own time says when we looked.
+ */
+describe("the work Biblioteca continues (S9)", () => {
+  const now = 1_700_000_000;
+
+  /** A document with a recorded position. The write time is the decoy: opposed to `readAt` every time. */
+  const reading = (
+    id: number,
+    page: number,
+    total: number | null,
+    readAt: number | null = now,
+    title = "document",
+  ): LibraryEntry =>
+    entry({
+      id,
+      title,
+      progress: progress({
+        page,
+        total,
+        source: "evince-gvfs",
+        confidence: "exact",
+        readAt,
+        recordedAt: readAt === null ? null : 1_600_000_000,
+      }),
+    });
+
+  it("picks the work in progress with the most recent reading", () => {
+    const current = reading(1, 255, 624, now - 60, "Rayuela");
+    const older = reading(2, 11, 80, now - 900, "Bestiario");
+    // Finished, and read AFTER both — the newer reading must not drag a finished work into the block.
+    const finished = reading(3, 79, 80, now - 10, "El Aleph");
+
+    expect(continueReading([older, finished, current], english)?.entry.id).toBe(1);
+  });
+
+  it("states nothing when nothing has been read yet", () => {
+    // No recorded position is no work in progress, which is the case the block must not draw an empty
+    // box for. "Never opened" is not "in progress, on page one".
+    expect(continueReading([], english)).toBeNull();
+    expect(continueReading([entry({ id: 1, progress: null })], english)).toBeNull();
+  });
+
+  it("states nothing when the only document was read to its end", () => {
+    // There is nothing left to continue, so the block is omitted rather than offering to resume a book
+    // at its last page. The document is still recent, which is the row below.
+    const finished = reading(1, 79, 80, now, "El Aleph");
+
+    expect(continueReading([finished], english)).toBeNull();
+  });
+
+  it("names the page and the total the position itself carries, and its percentage", () => {
+    const view = continueReading([reading(1, 255, 624, now, "Rayuela")], spanish);
+
+    expect(view).not.toBeNull();
+    // One-based, and the words come from the catalogue: S3's neutral impersonal Spanish.
+    expect(view?.position).toBe(spanish("library.pagePosition", { page: 256, pages: 624 }));
+    expect(view?.bar?.percent).toBe(spanish("card.progressPercent", { percent: 41 }));
+    expect(view?.bar?.fraction).toBeCloseTo(256 / 624);
+  });
+
+  it("never invents a denominator the position does not have", () => {
+    // The scanner counted 624 pages, but the position's own source never reported a total. `pages` is a
+    // different fact and it does not fill in this one: a percentage built from it would be invented.
+    const view = continueReading(
+      [entry({ id: 1, pages: 624, progress: progress({ page: 11, total: null, readAt: now }) })],
+      english,
+    );
+
+    expect(view?.position).toBe(english("library.page", { page: 12 }));
+    expect(view?.position).not.toContain("of");
+    expect(view?.bar).toBeNull();
+  });
+
+  it("keeps a stable choice when several records share a timestamp", () => {
+    // The launch sweep lands a whole library in the same second, so equal times are the common case.
+    // The fallback is the displayed name, and it is a function of the data alone — otherwise the block
+    // could swap works while the reader is looking at it, on the fifteen-second re-read.
+    const zebra = reading(1, 3, 80, now, "Zebra");
+    const apple = reading(2, 3, 80, now, "apple");
+
+    expect(continueReading([zebra, apple], english)?.entry.id).toBe(2);
+    expect(continueReading([apple, zebra], english)?.entry.id).toBe(2);
+  });
+
+  it("prefers a reading whose time is known, and still shows the only one that has none", () => {
+    // "No source said when" is not "not being read": the position is real, so the work in progress is
+    // real too. It only loses to a work whose recency is actually known, which is the same rule the
+    // carousels' order obeys.
+    const known = reading(1, 10, 80, now - 500, "Bestiario");
+    const unknown = reading(2, 10, 80, null, "Rayuela");
+
+    expect(continueReading([unknown, known], english)?.entry.id).toBe(1);
+    expect(continueReading([unknown], english)?.entry.id).toBe(2);
+  });
+});
+
+describe("the recently opened row (S9)", () => {
+  const now = 1_700_000_000;
+
+  const reading = (
+    id: number,
+    readAt: number | null,
+    title = "document",
+    page = 3,
+    total: number | null = 80,
+  ): LibraryEntry =>
+    entry({
+      id,
+      title,
+      progress: progress({
+        page,
+        total,
+        source: "evince-gvfs",
+        confidence: "exact",
+        readAt,
+        recordedAt: readAt === null ? null : 1_600_000_000,
+      }),
+    });
+
+  it("lists the works most recently read first, and no more than the row holds", () => {
+    const works = [
+      reading(1, now - 5000, "Uno"),
+      reading(2, now - 10, "Dos"),
+      reading(3, now - 900, "Tres"),
+      reading(4, now - 90_000, "Cuatro"),
+      reading(5, now - 200, "Cinco"),
+    ];
+
+    expect(recentWorks(works, null).length).toBe(RECENT_LIMIT);
+    expect(recentWorks(works, null).map((e) => e.id)).toEqual([2, 5, 3]);
+  });
+
+  it("leaves out the work the block above is already showing", () => {
+    const current = reading(1, now - 10, "Rayuela");
+    const other = reading(2, now - 500, "Ficciones");
+
+    // The same work twice on one screen is the wall the board is careful not to be: it is already
+    // drawn, larger, with its own way to continue.
+    expect(recentWorks([current, other], current).map((e) => e.id)).toEqual([2]);
+    // With nothing in progress the row is the whole recent list, which is how a library whose only
+    // document is finished still says something.
+    expect(recentWorks([current, other], null).map((e) => e.id)).toEqual([1, 2]);
+  });
+
+  it("lists a work read to its end, which is recent even though it is not in progress", () => {
+    const finished = reading(1, now, "El Aleph", 79, 80);
+
+    expect(recentWorks([finished], null).map((e) => e.id)).toEqual([1]);
+  });
+
+  it("leaves out documents nobody has read and readings with no time", () => {
+    const never = entry({ id: 1, title: "Nunca", progress: null });
+    // A recorded position whose own time was never stored: it cannot be placed in a row about recency,
+    // because no source ever said when it happened.
+    const untimed = reading(2, null, "Sin fecha");
+    const read = reading(3, now - 60, "Leído");
+
+    expect(recentWorks([never, untimed, read], null).map((e) => e.id)).toEqual([3]);
+    expect(recentWorks([never, untimed], null)).toEqual([]);
+  });
+
+  it("keeps a stable order when several records share a timestamp", () => {
+    const zebra = reading(1, now, "Zebra");
+    const apple = reading(2, now, "apple");
+
+    expect(recentWorks([zebra, apple], null).map((e) => e.id)).toEqual([2, 1]);
+    expect(recentWorks([apple, zebra], null).map((e) => e.id)).toEqual([2, 1]);
   });
 });

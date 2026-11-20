@@ -1539,6 +1539,142 @@ function byMostRecentlyRead(left: LibraryEntry, right: LibraryEntry): number {
   return left.id - right.id;
 }
 
+// --- Biblioteca's opening blocks -------------------------------------------------------------
+//
+// S9 of `odd/tasks/ui-0.3.0.md`: Biblioteca opens with the work in progress and a short row of what
+// was opened, both above the grid. They are SELECTIONS over the same listing the grid shows, so they
+// live here as plain functions: a screen that decided them by sorting inline would be a rule nobody
+// could test, and the two boards (`design/library/01-library-2.html`, `03-library-4.html`) draw the
+// same two sections at two widths.
+//
+// Both rules read `progress.readAt` — when a source that OBSERVED the reading says it happened — and
+// never `recordedAt`, which is when the application wrote the row. The distinction is the same one the
+// carousels' order and the stale category make (R30): the launch sweep writes a whole library within a
+// second of starting, so the row's own time says when we looked, not when anybody read.
+
+/**
+ * How many works the "Recientes" row holds.
+ *
+ * The row is a PREVIEW of what was opened, not a second listing: the whole library is one pager below
+ * it, and a row that grew with the library would be the wall the block above exists to avoid. Three is
+ * what the wider board draws (`design/library/03-library-4.html`), and it is a preview at both widths.
+ */
+export const RECENT_LIMIT = 3;
+
+/** The work Biblioteca opens with, and what can honestly be said about it. */
+export interface ContinueReading {
+  /** The document whose reading is in progress and whose activity is the most recent. */
+  readonly entry: LibraryEntry;
+  /**
+   * Where the reader is, in the catalogue's words: `library.pagePosition` when the position's own
+   * source reported a total, `library.page` when it did not.
+   */
+  readonly position: string;
+  /**
+   * The bar to draw, or `null` when no percentage can be stated.
+   *
+   * `null` is the case the honesty rule carves out: a recorded position whose own total is unknown is a
+   * reader demonstrably *somewhere* in the document, but a percentage built from the scanner's page
+   * count would be invented. The position sentence is then the whole of what is said.
+   */
+  readonly bar: {
+    /** The fill and the marker's position, `0..1`, from `progressFraction`. */
+    readonly fraction: number;
+    /** `card.progressPercent`, the same number the card prints. */
+    readonly percent: string;
+    /** The fill's colour from the card's ramp (R38), so the two never tell different stories. */
+    readonly color: string;
+  } | null;
+}
+
+/**
+ * The work Biblioteca continues, or `null` when there is nothing in progress to continue.
+ *
+ * `null` is not an error and it is not an empty box: it is the answer for a library nobody has opened
+ * yet, and for one whose only reading reached the last page. "Never opened" is not "on page one", and
+ * a finished work is not a work to continue — so the screen omits the block entirely in both cases.
+ *
+ * **"In progress" is the same fraction the cards and the carousels use.** `progressFraction(...) !== 1`
+ * is what makes a document unfinished everywhere in the application, so this block cannot disagree with
+ * the number printed on the card two rows below it. A recorded position whose total is unknown counts
+ * as in progress: the reader is somewhere in the document, and what is unknown is the total, not the
+ * fact that they are reading it.
+ *
+ * **The choice among several is `byMostRecentlyRead`,** the order the carousels already obey, so a whole
+ * library recorded in one sweep — equal timestamps, the common case — cannot make the block jump
+ * between works on the fifteen-second re-read. A work whose reading time no source recorded therefore
+ * loses to one whose time is known, and is still shown when it is the only one: a position nobody timed
+ * is a work in progress whose recency is unknown, which is a different fact from "not being read".
+ */
+export function continueReading(
+  entries: readonly LibraryEntry[],
+  t: Translate,
+): ContinueReading | null {
+  const inProgress = entries
+    .filter((entry) => entry.progress !== null && progressFraction(entry) !== 1)
+    .sort(byMostRecentlyRead);
+
+  const next = inProgress[0];
+  if (next === undefined || next.progress === null) {
+    return null;
+  }
+
+  const progress = next.progress;
+  const fraction = progressFraction(next);
+  // The denominator is the position's OWN total, never the scanner's page count: `Progress.total` is
+  // "the total this position's source knew" and `LibraryEntry.pages` is a different fact. Filling one
+  // in from the other would state a page out of a book the position never measured.
+  const total = progress.total;
+
+  return {
+    entry: next,
+    position:
+      total !== null && total > 0
+        ? t("library.pagePosition", { page: progress.page + 1, pages: total })
+        : t("library.page", { page: progress.page + 1 }),
+    bar:
+      fraction === null
+        ? null
+        : {
+            fraction,
+            percent: t("card.progressPercent", { percent: Math.round(fraction * 100) }),
+            color: progressColor(fraction),
+          },
+  };
+}
+
+/**
+ * The recently opened works: most recently read first, at most `limit` of them.
+ *
+ * Three rules, each of them the honest half of a question the board asks:
+ *
+ * - **A reading must have a time to be recent.** A document nobody has opened carries no record, and a
+ *   record whose own time was never stored (`readAt: null`) says somebody read it and refuses to say
+ *   when. Neither can be placed in a row ordered by recency: the first is not recent and the second is
+ *   not datable. That is why this is not simply "the last few of the listing" — the listing also holds
+ *   documents that were scanned and never opened.
+ * - **The work shown above is left out.** It is already on the screen, larger and with its own way to
+ *   continue, and the same work twice would be the wall this pair of sections exists to avoid. Pass the
+ *   entry `continueReading` chose, or `null` when there is none — in which case the row is the whole
+ *   recent list, which is how a library whose only document is finished still says something.
+ * - **The order is `byMostRecentlyRead`,** shared with the carousels, so equal timestamps fall back to
+ *   the displayed name instead of to the order the rows happened to arrive in.
+ *
+ * A finished work IS recent: the row is about what was opened, not about what is left to read, and the
+ * board draws a work at 100 % in it.
+ */
+export function recentWorks(
+  entries: readonly LibraryEntry[],
+  continuing: LibraryEntry | null,
+  limit: number = RECENT_LIMIT,
+): LibraryEntry[] {
+  const continuingId = continuing === null ? null : continuing.id;
+  return entries
+    .filter((entry) => entry.id !== continuingId && entry.progress?.readAt != null)
+    .sort(byMostRecentlyRead)
+    .slice(0, Math.max(0, limit));
+}
+
 /** A human name for a source or provider id, falling back to the id when none is catalogued. */
 function sourceLabel(source: string, t: Translate): string {
   const key = `source.${source}`;

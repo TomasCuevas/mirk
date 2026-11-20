@@ -30,6 +30,7 @@
     ScrollRestoreGuard,
     anchorAt,
     clampScale,
+    fitScale,
     offsetForAnchor,
     pageLayout,
     pageWindow,
@@ -42,6 +43,12 @@
     type ReaderDocument,
     type ScrollAnchor,
   } from "../lib/reader-pages";
+  import {
+    DEFAULT_WINDOW_LAYOUT,
+    autoFitRule,
+    type ReaderFit,
+    type WindowLayout,
+  } from "../lib/window";
 
   let {
     document: pdf,
@@ -51,9 +58,10 @@
     initialPage = 0,
     currentPage = $bindable(0),
     jumpToPage = null,
+    /** The window's mode, which `auto` resolves against (S11 of `odd/tasks/ui-0.3.0.md`). */
+    windowLayout = DEFAULT_WINDOW_LAYOUT,
     onPageChange,
     onScaleChange,
-    onWidthChange,
     pixelRatio = typeof globalThis.devicePixelRatio === "number" ? globalThis.devicePixelRatio : 1,
   }: {
     /** A document pdf.js has already loaded. The reader never loads or opens one itself. */
@@ -91,19 +99,17 @@
     /** A page to bring to the top of the viewport, zero-based; `null` when nothing was asked. */
     jumpToPage?: number | null;
     /**
+     * The window's layout — two, three or four per row, or full screen — which is the one thing `auto`
+     * cannot work out for itself: it is the reader's stored choice, not a measurement.
+     */
+    windowLayout?: WindowLayout;
+    /**
      * The zoom this page view is drawing at, reported whenever it changes.
      *
-     * The controls live in the reader's one bar (`ReaderScreen`), so the level has to travel to it; the
-     * scale itself stays here, because the layout is derived from it.
+     * The controls live in the reader's footer, so the level has to travel to it; the scale itself stays
+     * here, because the layout is derived from it.
      */
     onScaleChange?: (scale: number) => void;
-    /**
-     * The width the pages are actually drawn at, reported when the layout changes.
-     *
-     * The margin lives beside the paper, not at the window's edge, so the screen has to know how wide the
-     * paper ended up: the fit decides that, and only this component knows the result.
-     */
-    onWidthChange?: (width: number) => void;
     /**
      * Called with the first page on screen, zero-based, whenever that page changes.
      *
@@ -117,15 +123,11 @@
   /** The zoom, clamped so a bad initial value cannot produce a zero-height stack. */
   let scale = $state(untrack(() => clampScale(initialScale)));
 
-  /** Tells the screen the level it should draw in its bar. */
+  /** Tells the screen the level it should draw in its zoom control. */
   $effect(() => {
     onScaleChange?.(scale);
   });
 
-  /** Tells the screen how wide the paper is, so the margin can sit against it. */
-  $effect(() => {
-    if (layout !== null) onWidthChange?.(layout.width);
-  });
   /** The pages' sizes: measured, or `null` for a page nothing has acquired yet. */
   let sizes = $state<readonly (PageSize | null)[] | null>(null);
   /** How many leading pages the measurement pass read; fewer than the document has means the rest are unknown. */
@@ -235,22 +237,50 @@
   }
 
   /**
-   * Fits the page to the column the first time the sizes and the viewport are both known.
+   * Applies the fit rule in force, and re-applies it whenever one of its inputs changes.
    *
-   * A page drawn at 100 % is its printed size: 612 pixels for an A4. In a narrow window that is wider than
-   * the space and the right edge is clipped; in a wide one it is a small sheet in the middle of nothing.
-   * The fit is what makes the window's size mean something, and it runs once: a reader who zooms has said
-   * what they want, and a fitting pass that kept overriding them would be a fight.
+   * A fit has four inputs and all of them can move under the reader: the rule they chose, the window's
+   * mode (`auto` resolves against it), the reading area's size, and the pages' sizes — which arrive after
+   * the first paint. The key is every one of them except the sizes, which are read only by a pass that is
+   * actually about to compute a scale: a page correction must not re-fit a document the reader is already
+   * looking at. A pass that could not decide (nothing measured, no area yet) remembers nothing, so the
+   * next input — the sizes arriving — tries again instead of leaving the reader at 100 % forever.
    */
-  let manuallyZoomed = false;
+  let fittedFor: string | null = null;
+  /** The fit rule in force, or `null` while a percentage pins the scale. */
+  let fitRule = $state<ReaderFit | null>("auto");
+
+  /**
+   * The rule the wheel and the page keys follow.
+   *
+   * `auto` is resolved, not passed through: in a narrow window its answer is the whole page, and a page
+   * that fits has nowhere to scroll — so the wheel has to turn pages there or the reader cannot move at
+   * all with it.
+   */
+  const fittedRule = $derived(
+    fitRule === null ? null : fitRule === "auto" ? autoFitRule(windowLayout) : fitRule,
+  );
+
   $effect(() => {
-    // Re-runs when the window changes size or the window's mode changes: the fit has to follow the mode
-    // (two, three, four per row, full screen), and a size that only applied to the first layout would be a
-    // fit for a window that no longer exists.
-    const key = `${viewportWidth}x${viewportHeight}x${fitMode}`;
-    if (manuallyZoomed || fittedFor === key) return;
+    const rule = fitRule;
+    const mode = windowLayout;
+    if (rule === null) return;
+    const key = `${rule}|${mode}|${viewportWidth}x${viewportHeight}`;
+    if (fittedFor === key) return;
+
+    const fitted = fitScale({
+      rule: rule === "auto" ? autoFitRule(mode) : rule,
+      sizes: sizes ?? [],
+      width: viewportWidth,
+      height: viewportHeight,
+      padding: PAGE_STACK_PADDING,
+    });
+    if (fitted === null) return;
+
     fittedFor = key;
-    applyFit();
+    // Untracked: a fit moves the scale, the scale moves the layout, and the layout is what the anchor is
+    // read from. Subscribing this pass to it would make every scale change re-enter it for nothing.
+    untrack(() => applyScale(fitted));
   });
 
   /**
@@ -424,7 +454,7 @@
    */
   let lastTurn = 0;
   function onWheel(event: WheelEvent): void {
-    if (fitMode !== "page" || Math.abs(event.deltaY) < 4) return;
+    if (fittedRule !== "page" || Math.abs(event.deltaY) < 4) return;
     event.preventDefault();
     const now = Date.now();
     if (now - lastTurn < 180) return;
@@ -434,7 +464,7 @@
 
   /** The keyboard equivalent of the wheel, for the same rule. */
   function onKeydown(event: KeyboardEvent): void {
-    if (fitMode !== "page") return;
+    if (fittedRule !== "page") return;
     if (event.key !== "PageDown" && event.key !== "PageUp") return;
     event.preventDefault();
     pageTurn(event.key === "PageDown" ? 1 : -1);
@@ -479,7 +509,7 @@
   }
 
   /**
-   * Zooms the page view from outside, for the controls that live in the reader's bar.
+   * Zooms the page view from outside, for the controls that live in the reader's footer.
    *
    * Exported rather than lifted: the scale belongs to this component because the layout is derived from
    * it, and a copy in the parent would be a second source of truth for the same number.
@@ -489,54 +519,31 @@
   }
 
   /**
-   * Sets an absolute zoom from the reader's bar, for the percentage ladder.
+   * Sets an absolute zoom from the reader's zoom control, for the percentage ladder.
    *
-   * It pins the zoom the way a manual step does: a reader who names a percentage has said what they want.
+   * It pins the scale the way a manual step does — a reader who names a percentage has said what they
+   * want — and it keeps the reading position, because a zoom is a change of size and not a jump.
    */
   export function setScale(value: number): void {
-    manuallyZoomed = true;
-    scale = clampScale(value);
+    fitRule = null;
+    applyScale(value);
   }
 
   /**
-   * Re-applies one of the fit rules, ignoring the pin.
+   * Puts one of the fit rules in force again, releasing a percentage the reader named.
    *
-   * The three rules answer three different questions: `page` keeps the whole sheet visible, `width` fills
-   * the column and lets the page be taller than the window, `auto` is the width rule with the height as a
-   * ceiling — the one that adapts to the window's mode.
+   * The rule is remembered, not the scale it produced once: the effect above re-applies it whenever the
+   * window's mode or the reading area changes, which is what "automático" promises and what a scale
+   * computed at click time cannot deliver.
    */
-  export function fitTo(mode: "page" | "width" | "auto"): void {
-    manuallyZoomed = false;
-    fitMode = mode;
-    fittedFor = "";
-    applyFit();
-  }
-
-  /** The fit the reader last chose; a percentage pin makes it irrelevant until a rule is named again. */
-  let fitMode = $state<"page" | "width" | "auto">("auto");
-  /** What the last fit was computed for, so the same numbers are not recomputed on every scroll. */
-  let fittedFor = "";
-
-  function applyFit(): void {
-    if (sizes === null || viewportWidth <= 0 || viewportHeight <= 0) return;
-    const widest = sizes.reduce((width, size) => Math.max(width, size?.width ?? 0), 0);
-    const first = sizes[initialPage] ?? sizes[0];
-    if (widest <= 0 || first === undefined || first === null) return;
-    const byWidth = viewportWidth / widest;
-    const byHeight = viewportHeight / first.height;
-    const fit =
-      fitMode === "width"
-        ? byWidth
-        : fitMode === "page"
-          ? Math.min(byWidth, byHeight)
-          : Math.min(byWidth, Math.max(byHeight, 0.6));
-    fitMode = fitMode;
-    scale = clampScale(fit);
+  export function fitTo(mode: ReaderFit): void {
+    fitRule = mode;
+    fittedFor = null;
   }
 
   function zoom(direction: "in" | "out"): void {
-    // A reader who zooms has said what they want; the fit stops second-guessing them until a reload.
-    manuallyZoomed = true;
+    // A reader who zooms has said what they want; the fit stops second-guessing them until a rule is named.
+    fitRule = null;
     applyScale(zoomScale(scale, direction));
   }
 
