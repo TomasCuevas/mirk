@@ -391,6 +391,28 @@ pub fn reader_remember_page(store: &Store, id: i64, page: u32) -> Result<(), Mir
     Ok(())
 }
 
+/// The zoom the reader last chose for the work with `id`, or `None` when it has none (S18).
+///
+/// The value is the store's small text (`percent:150`, `rule:page`) and the reader's own decoder turns
+/// it into its `ReaderZoom`. `None` covers both "never recorded" and "recorded in a shape this build
+/// cannot read", and the reader answers either with its default rather than failing an open.
+pub fn reader_zoom(store: &Store, id: i64) -> Result<Option<String>, MirkError> {
+    store.zoom_for_document(id)
+}
+
+/// Records the zoom the reader chose for the work with `id`, at the page they were reading (S18).
+///
+/// A document removed while the reader had it open writes nothing and reports nothing, exactly as
+/// [`reader_remember_page`] does: the next library read is where its absence belongs.
+pub fn reader_remember_zoom(
+    store: &Store,
+    id: i64,
+    page: u32,
+    zoom: &str,
+) -> Result<(), MirkError> {
+    store.record_zoom(id, page, zoom)
+}
+
 /// The facts one reading session contributes, as the reader hands them over (R3b, S4).
 ///
 /// The reader counts them; this type only carries them. Every instant is Unix seconds and every duration
@@ -1507,6 +1529,54 @@ mod tests {
 
         reader_remember_page(&store, 404, 3).expect("a removed document is not an error");
         assert_eq!(reader_position(&store, 404).expect("read the position"), None);
+    }
+
+    /// S18: the zoom the reader chose for a work is that work's zoom the next time it opens.
+    ///
+    /// The command is the seam between the two halves — the reader's `ReaderZoom` vocabulary and the
+    /// store's small text column — so it is asked here for the round trip, per work, with both of the
+    /// shapes the control offers.
+    #[test]
+    fn a_works_zoom_round_trips_through_the_reader_commands() {
+        let store = in_memory_store();
+        let first = store
+            .upsert_document(&document("/home/somebody/Libros/first.pdf", 1, 1))
+            .expect("insert the first document");
+        let second = store
+            .upsert_document(&document("/home/somebody/Libros/second.pdf", 1, 2))
+            .expect("insert the second document");
+
+        assert_eq!(reader_zoom(&store, first).expect("read the zoom"), None);
+
+        reader_remember_zoom(&store, first, 4, "rule:page").expect("remember a fit rule");
+        reader_remember_zoom(&store, second, 9, "percent:150").expect("remember a percentage");
+
+        assert_eq!(
+            reader_zoom(&store, first).expect("read the first zoom"),
+            Some("rule:page".to_string())
+        );
+        assert_eq!(
+            reader_zoom(&store, second).expect("read the second zoom"),
+            Some("percent:150".to_string()),
+            "each work remembers its own zoom"
+        );
+
+        // The reader can change only this work's choice, and the other one does not follow.
+        reader_remember_zoom(&store, first, 4, "percent:85").expect("change the first zoom");
+        assert_eq!(
+            reader_zoom(&store, first).expect("read the first zoom"),
+            Some("percent:85".to_string())
+        );
+        assert_eq!(
+            reader_zoom(&store, second).expect("read the second zoom"),
+            Some("percent:150".to_string())
+        );
+
+        // A document the library no longer holds writes nothing and reports nothing, exactly as the
+        // page command does.
+        reader_remember_zoom(&store, 404, 1, "rule:width")
+            .expect("a removed document is not an error");
+        assert_eq!(reader_zoom(&store, 404).expect("read the zoom"), None);
     }
 
     fn in_memory_store() -> Store {

@@ -134,3 +134,44 @@ Four things the boards draw that the code cannot honour without a decision, all 
 faked: a centred 65.4 rem column at 1920 (the application has none), the strip's 12 px gap and 2 px
 bottom padding (BookGrid's are shared with the library and fixed at 0.6 rem / 0.35 rem), and the 14 px
 radius with 2.8 % / 9 % whites (off the token scale; the closest tokens are used).
+
+L7 — Biblioteca's band has one height (T15/S16). The two columns were a grid with `align-items: start`,
+so each took its own content and the card ended about 23 px above the third recent row. The band now
+stretches both columns and each column is a stack whose last piece fills what its name line leaves
+(board 03's own composition), so the height is the row's — the taller column's — and holds for one, two
+or three recent works with no number in the CSS. Measured in Chrome: card and panel both 118.19 px tall
+and ending on the same line at 860 px; the stacked band unchanged.
+
+L8 — Inicio's control and its air (T14/S15). "Lista completa" was a 26 px pill that did not read as a
+button; it is now 30 px minimum, 13 px at the control weight, `--line-strong` edge, three surface states
+and an explicit focus ring, still achromatic and lighter than the heading. The head row's gap to the
+tiles went from 8 px to 12 px at the three narrow widths and from 2.88 px to 8 px at full screen — the
+board's own measure, below the 14 px between panels, so a section still groups.
+
+L9 — The reader's five behaviours (T16/S17), each with a cause:
+
+- **Concentration drew nothing** because `.frame` declared the gutter's track unconditionally with
+  `--gutter: 0px`; without the gutter's element the stage auto-placed into that first, zero-width track
+  (measured: 40 px of padding, and the pages inside it). Two and three per row had the same defect. The
+  frame is now one reading column and `.frame.railed` adds the track.
+- **The arrows scrolled** because the key handler took only PageDown/PageUp and left ArrowDown/ArrowUp to
+  the browser, while the wheel already turned pages under the page fit. They share the gate now.
+- **The view controls** lived only in the footer; they now follow the mode — `readerWideMode(layout)` is
+  four per row and full screen, where the reader publishes them to the bar as one snippet, one markup and
+  one set of handlers in two placements.
+- **"Automático" was the opening zoom** by construction; a reader that was never given one now opens
+  pinned at 100 %, and a supplied zoom wins.
+- **Escape** only left concentration, and the shell closed the reader with no notion of who opened it. The
+  origin is captured when a card opens a document and handed to the reader; Escape returns there, and
+  from concentration the first Escape only leaves concentration.
+
+The back control said "Volver a la biblioteca", which is a promise the origin now breaks when the reader
+was opened from Inicio; the label is the plain "Volver".
+
+L10 — Each work remembers its own zoom (T17/S18). It is not a preference: it is a fact about a
+document, so it lives beside the reading position — `ALTER TABLE progress ADD COLUMN zoom TEXT`, schema
+13 → 14, one immediate transaction, stamped with `PRAGMA user_version = 14`, guarded by a column check so
+an interrupted upgrade can reopen. An old row keeps every value it had and reads as "no zoom recorded",
+so the reader opens at 100 %; reads take the newest non-null zoom, so an external progress row cannot
+erase the choice. Verified on a copy of the real library database before the commit: version 13 → 14,
+45 documents and 616 progress rows intact, identical values, every `zoom` null as an old row should be.

@@ -25,6 +25,8 @@
   import { loadWindowLayout } from "../lib/settings";
   import {
     DEFAULT_WINDOW_LAYOUT,
+    encodeReaderZoom,
+    parseReaderZoom,
     readerWideMode,
     readerZoom,
     setWindowFullscreen,
@@ -98,21 +100,58 @@
    * The zoom the reader opens with: the work's, or 100 % pinned (S17).
    *
    * Read once, through `untrack`: this is the value the book opens at, not a subscription to a prop that
-   * another document's zoom could change under an open page.
+   * another document's zoom could change under an open page. A supplied value wins; when the shell
+   * supplied none, the work's remembered zoom is read from the store before the page view mounts, so the
+   * first page is drawn at the reader's own scale instead of moving once after it appears.
    */
-  const startZoom = untrack(() => readerZoom(initialZoom));
+  const suppliedZoom = untrack(() => readerZoom(initialZoom));
   /** The fit rule in force, and the percentage when the reader named one instead. */
-  let fitMode = $state<ReaderFit>(startZoom.kind === "fit" ? startZoom.rule : "auto");
-  let pinned = $state<number | null>(startZoom.kind === "percent" ? startZoom.value : null);
+  let fitMode = $state<ReaderFit>(suppliedZoom.kind === "fit" ? suppliedZoom.rule : "auto");
+  let pinned = $state<number | null>(suppliedZoom.kind === "percent" ? suppliedZoom.value : null);
   /** The scale the page view starts at: a pinned percentage, or 1 for a rule to fit from. */
-  const initialScale = startZoom.kind === "percent" ? startZoom.value / 100 : 1;
+  let initialScale = $state(
+    suppliedZoom.kind === "percent" ? suppliedZoom.value / 100 : 1,
+  );
   /**
    * The rule the page view starts under, or `null` when a percentage pins the zoom.
    *
    * A percentage is an instruction, so the view is told not to fit itself: a rule would replace the reader's
    * own choice with whatever the area implies, the moment the pages were measured.
    */
-  const initialFit = startZoom.kind === "fit" ? startZoom.rule : null;
+  let initialFit = $state<ReaderFit | null>(
+    suppliedZoom.kind === "fit" ? suppliedZoom.rule : null,
+  );
+
+  /** Adopts one zoom value for the page view; the two shapes are decided in this one place. */
+  function adoptZoom(zoom: ReaderZoom): void {
+    const chosen = readerZoom(zoom);
+    fitMode = chosen.kind === "fit" ? chosen.rule : "auto";
+    pinned = chosen.kind === "percent" ? chosen.value : null;
+    initialScale = chosen.kind === "percent" ? chosen.value / 100 : 1;
+    initialFit = chosen.kind === "fit" ? chosen.rule : null;
+  }
+
+  /** The zoom in force, in the shape this work remembers it by (S18). */
+  function currentZoom(): ReaderZoom {
+    return pinned !== null
+      ? { kind: "percent", value: pinned }
+      : { kind: "fit", rule: fitMode };
+  }
+
+  /**
+   * Writes this work's zoom (S18).
+   *
+   * Called when the zoom changes and when the reader closes — the two moments the choice can change —
+   * and never on a page turn, which does not change the zoom at all. A failed write is swallowed: a
+   * reader closing a book must not be interrupted by a preference, and the next change tries again.
+   */
+  function rememberZoom(): void {
+    void invoke("reader_remember_zoom", {
+      id: entry.id,
+      page: currentPage,
+      zoom: encodeReaderZoom(currentZoom()),
+    }).catch(() => {});
+  }
   /** Whether the zoom menu is open. It is the menu's own presentation, not the reader's state. */
   let zooming = $state(false);
   /** The three fit rules the menu offers, in the order the reader meets them. */
@@ -182,12 +221,14 @@
     fitMode = mode;
     pinned = null;
     pages?.fitTo(mode);
+    rememberZoom();
   }
 
   /** Applies a named percentage; a percentage is an instruction, not a hint. */
   function choosePercent(value: number): void {
     pinned = value;
     pages?.setScale(value / 100);
+    rememberZoom();
   }
   /** The document's page count, when the library knows it. */
   const total = $derived(entry.pages ?? null);
@@ -361,6 +402,13 @@
     // The page and the document are asked for at the same time: the reader must not open at page one and
     // then jump, and the store's answer is needed before the page view exists.
     const remembered = invoke<number | null>("reader_position", { id: entry.id }).catch(() => null);
+    // S18: the work's own zoom, asked for before the page view mounts. A supplied value wins, so the
+    // store is consulted only when the shell did not supply one; an unreadable value is `null` here and
+    // the reader's default is what opens the work.
+    const rememberedZoom =
+      initialZoom === null || initialZoom === undefined
+        ? invoke<string | null>("reader_zoom", { id: entry.id }).catch(() => null)
+        : Promise.resolve<string | null>(null);
     // The cover names the book beside its title; without one the mark stands in, which is what a document
     // whose cover could not be rendered looks like everywhere else in the application.
     void invoke<string | null>("document_cover", { id: entry.id })
@@ -369,12 +417,14 @@
       })
       .catch(() => {});
 
-    void Promise.all([openReaderDocument(entry.path), remembered]).then(
-      ([opened, page]) => {
+    void Promise.all([openReaderDocument(entry.path), remembered, rememberedZoom]).then(
+      ([opened, page, storedZoom]) => {
         if (!live) {
           opened.destroy();
           return;
         }
+        const zoom = parseReaderZoom(storedZoom);
+        if (zoom !== null) adoptZoom(zoom);
         position = page;
         currentPage = page ?? 0;
         recorder = createPageRecorder((changed) =>
@@ -410,6 +460,9 @@
         clearTimeout(pillTimer);
         pillTimer = null;
       }
+      // S18: the zoom this work was read at is written on the way out, so the next open mounts at it.
+      // Only a work that actually opened has a scale to remember.
+      if (source !== null) rememberZoom();
       // The last page of a session is the one a resume needs, so it is written before the recorder goes
       // away rather than lost with the quiet period it was waiting out.
       void recorder?.flush();

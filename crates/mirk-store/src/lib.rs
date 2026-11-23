@@ -11,7 +11,7 @@
 //! | `documents` | One row per PDF: path, portable identity, size, mtime, page count, title, author, how it was discovered, when first and last seen. |
 //! | `authors` | One row per person the readers named, deduplicated by the trimmed, lowercased name (R42/S2). |
 //! | `document_authors` | A document's readers' authors, **ordered**: `position` is the reader's order (R42/S3). |
-//! | `progress` | Reading position **with its provenance**: page, total, `source`, `confidence`, when read, when recorded. |
+//! | `progress` | Reading position **with its provenance**: page, total, `source`, `confidence`, when read, when recorded, and the zoom that document was last read at. |
 //! | `open_events` | Intervals during which a document was open: document, process, viewer, start, end. |
 //! | `viewers` | Known viewers and their declared capability, so it is not recomputed on every launch. |
 //! | `folders` | Directories the user nominated as the source of truth, plus whether the watcher is enabled. |
@@ -719,6 +719,34 @@ const SCHEMA_V12: [&str; 5] = [
     SCHEMA_V12_PAGE_VISITS_SESSION_INDEX,
 ];
 
+/// Version 14: the zoom a work was last read at (S18 of `odd/tasks/ui-0.3.0.md`).
+///
+/// The owner's rule is per work — *"debe recordar el ajuste de cada obra"* — not a global preference, so
+/// the value belongs to the document's reading, beside the position it was last read at. It is one
+/// nullable text column on `progress` rather than a column per shape because the reader's control
+/// offers two exclusive shapes and the store only has to keep the one in force.
+///
+/// **Two shapes, written honestly.** A fit rule is `rule:page`, `rule:width` or `rule:auto`; a named
+/// percentage is `percent:<positive number>`, for example `percent:150`. The text is small and exact,
+/// and [`Store::zoom_for_document`] parses it rather than handing a screen a raw value to interpret.
+///
+/// **`NULL` means "no zoom recorded", not "100 %".** Every row a version 13 database already holds
+/// gets `NULL`, and the reader's own default is what opens a work that has none. A value this build
+/// cannot read is read back as `None` for the same reason: a preference must never be the reason a
+/// book will not open.
+///
+/// **Why `progress` and not `documents`.** The zoom is part of *reading this work*, exactly like the
+/// page and its provenance, and `progress` already cascades with the document. Writing it updates the
+/// newest progress row (or creates one at the reader's page when the work has never been read that
+/// way), so a later position row from another viewer cannot erase the reader's scale.
+///
+/// Added as a migration rather than by editing an earlier schema, because all of them are **frozen**: a
+/// database an earlier build already created reports their versions, and editing the frozen text would
+/// leave that database without the column forever while claiming otherwise. `ADD COLUMN` has no
+/// `IF NOT EXISTS`, so the step asks first: an interrupted upgrade that already added the column must
+/// open rather than fail on SQLite's `duplicate column name`.
+const SCHEMA_V14: &str = "ALTER TABLE progress ADD COLUMN zoom TEXT;";
+
 /// A document `mirk` observed open outside the watched folders, awaiting the reader's decision (R4).
 ///
 /// A suggestion is **not** library data: it carries a path and no document foreign key, so a
@@ -1129,7 +1157,7 @@ pub fn covering_folder<'a>(folders: &'a [WatchedFolder], path: &Path) -> Option<
 
 impl Store {
     /// The schema version this build creates and migrates to.
-    pub const CURRENT_SCHEMA_VERSION: u32 = 13;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 14;
 
     /// Opens the database at `path`, creating parent directories and the file when needed, and
     /// brings it to [`Self::CURRENT_SCHEMA_VERSION`].
@@ -1734,6 +1762,77 @@ impl Store {
             );
         }
         Ok(progress)
+    }
+
+    /// The zoom the reader last chose for `doc_id`, or `None` when no zoom was ever recorded (S18).
+    ///
+    /// **`None` is a normal answer, not a failure.** A work that predates this column, a work whose
+    /// reader never touched the zoom control, and a row whose text this build cannot parse all read
+    /// back as `None`; the reader's own default — pinned at 100 % — is what opens the work. A stored
+    /// value that cannot be read stays in the database untouched, so a later build that understands
+    /// it can still use it.
+    ///
+    /// **The newest recorded zoom wins.** A later progress row written by an external viewer carries
+    /// no zoom of its own, so the read walks back to the newest row that has one rather than treating
+    /// a missing value on the newest row as "the reader forgot their zoom".
+    pub fn zoom_for_document(&self, doc_id: i64) -> Result<Option<String>, MirkError> {
+        let stored: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT zoom FROM progress \
+                 WHERE doc_id = ?1 AND zoom IS NOT NULL ORDER BY id DESC LIMIT 1",
+                params![doc_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_error)?;
+        Ok(stored.and_then(|text| normalize_zoom(&text)))
+    }
+
+    /// Records the zoom the reader chose for `doc_id` (S18).
+    ///
+    /// **It updates the newest progress row rather than adding a reading position.** The row that
+    /// already says where the document is gains the scale the reader read it at, and its page, total,
+    /// provenance and reading time are untouched. A work with no progress row at all — opened for the
+    /// first time, zoomed and closed without turning a page — gets one at `page`, which is where the
+    /// reader actually was, with `mirk`'s own provenance rather than an invented reading.
+    ///
+    /// The value must be one of the two shapes [`zoom_for_document`](Self::zoom_for_document) reads:
+    /// `rule:page`, `rule:width`, `rule:auto`, or `percent:<positive number>`. Anything else is an
+    /// invalid argument ([`MirkError::InvalidInput`]), never a storage failure: a caller that sent a
+    /// value this build cannot recognise has a bug, and the database did not.
+    pub fn record_zoom(&self, doc_id: i64, page: u32, zoom: &str) -> Result<(), MirkError> {
+        let Some(zoom) = normalize_zoom(zoom) else {
+            return Err(invalid_input(
+                "zoom",
+                zoom,
+                "`rule:page`, `rule:width`, `rule:auto`, or `percent:<positive number>`",
+            ));
+        };
+
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE progress SET zoom = ?2 \
+                 WHERE id = (SELECT id FROM progress WHERE doc_id = ?1 ORDER BY id DESC LIMIT 1)",
+                params![doc_id, zoom],
+            )
+            .map_err(storage_error)?;
+
+        if updated == 0 {
+            // No row to carry the choice. The document's own page count is the total the position
+            // would have had, so this is the same row the page recorder would have written.
+            self.connection
+                .execute(
+                    "INSERT INTO progress \
+                         (doc_id, page, total, source, confidence, read_at, updated_at, zoom) \
+                     SELECT id, ?2, pages, 'native', 'exact', ?3, ?3, ?4 \
+                       FROM documents WHERE id = ?1",
+                    params![doc_id, i64::from(page), unix_now(), zoom],
+                )
+                .map_err(storage_error)?;
+        }
+        Ok(())
     }
 
     /// Records one completed reading session and returns the new row id (F1 part 1).
@@ -3301,6 +3400,18 @@ fn upgrade_locked(connection: &mut Connection, origin: Option<&Path>) -> Result<
         replace_prerelease_reading_tables(&transaction, origin)?;
     }
 
+    if version < 14 {
+        // `ADD COLUMN` has no `IF NOT EXISTS` in SQLite, and a run that already added it — an
+        // interrupted upgrade, or a database built from the current shape and stamped older — must
+        // not fail the whole open. Existing rows keep every value they had; the new column is `NULL`
+        // for them, which is the honest "no zoom was ever recorded".
+        if !column_exists(&transaction, "progress", "zoom")? {
+            transaction
+                .execute_batch(SCHEMA_V14)
+                .map_err(storage_error)?;
+        }
+    }
+
     // The step's own output is checked before the version stamp claims it: a database this build
     // would refuse to reopen must not be stamped as if it were current.
     verify_reading_tables(&transaction, origin)?;
@@ -3924,6 +4035,31 @@ fn parse_confidence(value: &str) -> Result<Confidence, MirkError> {
     }
 }
 
+/// The reader's zoom as `progress.zoom` stores it, or `None` when the text is not one of its two
+/// shapes (S18).
+///
+/// The rule is deliberately the same on write and read: a fit rule is `rule:` followed by one of the
+/// three rules the control offers, and a percentage is `percent:` followed by a finite number greater
+/// than zero. The percentage is parsed rather than pattern-matched so `percent:soon`, `percent:0` and
+/// `percent:Infinity` are all honestly unreadable. One function, so a value this build writes can
+/// never be a value it later refuses to read.
+fn normalize_zoom(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let (kind, rest) = trimmed.split_once(':')?;
+    match kind {
+        "rule" if matches!(rest, "page" | "width" | "auto") => Some(format!("rule:{rest}")),
+        "percent" => {
+            let percent: f64 = rest.parse().ok()?;
+            if percent.is_finite() && percent > 0.0 {
+                Some(format!("percent:{rest}"))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Rebuilds a [`ProgressSource`] from its stored id.
 ///
 /// `native` and `manual` are the two built-in sources; anything else is an external provider id.
@@ -4296,6 +4432,225 @@ mod tests {
             .expect("stamp version 10");
         drop(connection);
         (dir, path)
+    }
+
+    /// Builds a database exactly as version 13 left it: every frozen schema step through V12, a
+    /// document with two reading positions, and the version stamp. The V14 migration must add the
+    /// zoom column without losing either position.
+    fn a_version_13_database() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let path = dir.path().join("mirk.sqlite3");
+        let connection = Connection::open(&path).expect("open raw");
+        for schema in [
+            SCHEMA_V1,
+            SCHEMA_V2,
+            SCHEMA_V3,
+            SCHEMA_V4,
+            SCHEMA_V5,
+            SCHEMA_V6,
+            SCHEMA_V7,
+            SCHEMA_V8,
+            SCHEMA_V9,
+            SCHEMA_V9_RETIRE_USER_AUTHOR,
+            SCHEMA_V10_ADD,
+            SCHEMA_V11,
+        ] {
+            connection
+                .execute_batch(schema)
+                .expect("apply a schema a version 13 database has");
+        }
+        for statement in SCHEMA_V12 {
+            connection
+                .execute_batch(statement)
+                .expect("apply the V12 reading tables");
+        }
+        connection
+            .execute(
+                "INSERT INTO documents (path, path_normalized, uri, pages, first_seen_at) \
+                 VALUES (?1, ?1, ?2, 80, 9)",
+                params![
+                    "/library/watched/read.pdf",
+                    "file:///library/watched/read.pdf"
+                ],
+            )
+            .expect("record a document the way version 13 did");
+        connection
+            .execute(
+                "INSERT INTO progress (doc_id, page, total, source, confidence, read_at, updated_at) \
+                 VALUES (1, 5, 80, ?1, ?2, 1234, 99)",
+                params!["native", "exact"],
+            )
+            .expect("record the first position the way version 13 did");
+        connection
+            .execute(
+                "INSERT INTO progress (doc_id, page, total, source, confidence, read_at, updated_at) \
+                 VALUES (1, 12, 80, ?1, ?2, 1700, 100)",
+                params!["evince-gvfs", "exact"],
+            )
+            .expect("record the second position the way version 13 did");
+        connection
+            .pragma_update(None, "user_version", 13i64)
+            .expect("stamp version 13");
+        drop(connection);
+        (dir, path)
+    }
+
+    #[test]
+    fn a_version_13_database_gains_the_zoom_column_without_losing_a_position() {
+        // The migration is the risky half: an existing 0.2.x database must upgrade in place, with
+        // every row it already had. The fixture is a real version 13 shape built from the frozen
+        // constants, not a fresh database pretending to be old.
+        let (_dir, path) = a_version_13_database();
+        {
+            let raw = Connection::open(&path).expect("open raw");
+            assert_eq!(read_schema_version(&raw).expect("version"), 13);
+            assert!(
+                !column_exists(&raw, "progress", "zoom").expect("ask about zoom"),
+                "a version 13 database cannot already hold the V14 column"
+            );
+        }
+
+        let store = Store::open(&path).expect("a version 13 database migrates in place");
+        assert_eq!(
+            store.schema_version().expect("schema version"),
+            Store::CURRENT_SCHEMA_VERSION
+        );
+
+        // Both positions were there before this version opened the file and are still there, with
+        // their pages, totals, provenance and reading times unchanged.
+        let rows = store.progress_for_document(1).expect("read the positions");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].page, 5);
+        assert_eq!(rows[0].total, Some(80));
+        assert_eq!(rows[0].source, ProgressSource::Native);
+        assert_eq!(rows[0].confidence, Confidence::Exact);
+        assert_eq!(rows[0].read_at, Some(1234));
+        assert_eq!(rows[1].page, 12);
+        assert_eq!(rows[1].total, Some(80));
+        assert_eq!(rows[1].source, ProgressSource::External("evince-gvfs"));
+        assert_eq!(rows[1].read_at, Some(1700));
+
+        // An old row is honestly "no zoom recorded": the migration adds a fact, it does not invent
+        // one, and the reader's own default is what applies to a work that has none.
+        assert_eq!(store.zoom_for_document(1).expect("read the zoom"), None);
+
+        // And the column is live afterwards, without adding a progress row or moving the position.
+        store
+            .record_zoom(1, 12, "rule:page")
+            .expect("remember the migrated work's zoom");
+        assert_eq!(
+            store.zoom_for_document(1).expect("read the zoom"),
+            Some("rule:page".to_string())
+        );
+        assert_eq!(
+            store
+                .progress_for_document(1)
+                .expect("read the positions")
+                .len(),
+            2,
+            "recording a zoom must not add a reading position"
+        );
+    }
+
+    #[test]
+    fn the_zoom_column_migration_is_idempotent() {
+        // Reopening a migrated database must not run the step again, and a database that already
+        // carries the column under an older stamp — an interrupted upgrade — must open rather than
+        // fail on SQLite's `duplicate column name`.
+        let (_dir, path) = a_version_13_database();
+        drop(Store::open(&path).expect("migrate"));
+
+        let store = Store::open(&path).expect("reopen a migrated database");
+        assert_eq!(
+            store.schema_version().expect("schema version"),
+            Store::CURRENT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            store
+                .progress_for_document(1)
+                .expect("read the positions")
+                .len(),
+            2
+        );
+        assert_eq!(store.zoom_for_document(1).expect("read the zoom"), None);
+        drop(store);
+
+        let (_dir, path) = a_version_13_database();
+        let connection = Connection::open(&path).expect("open raw");
+        connection
+            .execute_batch(SCHEMA_V14)
+            .expect("add the column without stamping the version");
+        drop(connection);
+
+        let store = Store::open(&path).expect("a half-applied step must not fail the open");
+        assert_eq!(
+            store.schema_version().expect("schema version"),
+            Store::CURRENT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            store
+                .progress_for_document(1)
+                .expect("read the positions")
+                .len(),
+            2,
+            "the rows are intact"
+        );
+        assert_eq!(store.zoom_for_document(1).expect("read the zoom"), None);
+    }
+
+    #[test]
+    fn an_unreadable_stored_zoom_reads_as_none_instead_of_failing_the_open() {
+        // A value this build cannot read is not a reason to fail an open: the reader falls back to
+        // its default. The row still holds the text exactly as it was written, so a later build
+        // that understands it can.
+        let store = Store::open_in_memory().expect("open in memory");
+        let doc_id = store
+            .upsert_document(&Document::new("/library/sideways.pdf"))
+            .expect("insert document");
+        store
+            .record_progress(
+                doc_id,
+                &StoredProgress::new(5, Some(80), ProgressSource::Native, Confidence::Exact),
+            )
+            .expect("record a position");
+        store
+            .connection
+            .execute(
+                "UPDATE progress SET zoom = 'sideways' WHERE doc_id = ?1",
+                params![doc_id],
+            )
+            .expect("write a value this build cannot read");
+
+        assert_eq!(
+            store.zoom_for_document(doc_id).expect("read the zoom"),
+            None,
+            "an unreadable value reads as no zoom, not as a storage failure"
+        );
+        assert_eq!(
+            store
+                .progress_for_document(doc_id)
+                .expect("read the position")
+                .len(),
+            1,
+            "the rest of the row is still readable"
+        );
+
+        // Writing a real zoom replaces the unreadable text; writing another unreadable value is
+        // refused as the invalid argument it is and leaves what was stored untouched.
+        let error = store
+            .record_zoom(doc_id, 5, "still-sideways")
+            .expect_err("an unreadable zoom is refused on write");
+        assert!(matches!(
+            error,
+            MirkError::InvalidInput { field: "zoom", .. }
+        ));
+        store
+            .record_zoom(doc_id, 5, "percent:150")
+            .expect("replace it with a real zoom");
+        assert_eq!(
+            store.zoom_for_document(doc_id).expect("read the zoom"),
+            Some("percent:150".to_string())
+        );
     }
 
     #[test]

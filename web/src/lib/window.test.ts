@@ -4,6 +4,7 @@ import {
   DEFAULT_READER_ZOOM,
   DEFAULT_WINDOW_LAYOUT,
   autoFitRule,
+  encodeReaderZoom,
   gridCardMinimum,
   gridColumns,
   interfaceFontSize,
@@ -12,6 +13,7 @@ import {
   libraryPageSize,
   loadWindowPreset,
   navMode,
+  parseReaderZoom,
   readerWideMode,
   readerZoom,
   RESTORE_WINDOW_LAYOUT,
@@ -342,6 +344,52 @@ describe("the zoom a reader opens at", () => {
     for (const value of [0, -120, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(readerZoom({ kind: "percent", value }), String(value)).toBe(DEFAULT_READER_ZOOM);
     }
+  });
+});
+
+/**
+ * S18: a work remembers the zoom it was last read at.
+ *
+ * The store keeps one small text value, so the reader's two shapes are written and read here rather
+ * than in a column per shape. A value this build cannot read is answered with `null`, which lets the
+ * reader fall back to its default instead of failing an open over a preference.
+ */
+describe("the zoom a work remembers", () => {
+  it("writes each shape in the small text the store keeps", () => {
+    expect(encodeReaderZoom({ kind: "percent", value: 150 })).toBe("percent:150");
+    expect(encodeReaderZoom({ kind: "percent", value: 100 })).toBe("percent:100");
+    for (const rule of ["page", "width", "auto"] as const) {
+      expect(encodeReaderZoom({ kind: "fit", rule }), rule).toBe(`rule:${rule}`);
+    }
+  });
+
+  it("reads both shapes back", () => {
+    expect(parseReaderZoom("percent:150")).toEqual({ kind: "percent", value: 150 });
+    for (const rule of ["page", "width", "auto"] as const) {
+      expect(parseReaderZoom(`rule:${rule}`), rule).toEqual({ kind: "fit", rule });
+    }
+  });
+
+  it("answers nothing for a value it cannot read, so the reader keeps its default", () => {
+    for (const stored of [
+      null,
+      undefined,
+      "",
+      "150",
+      "page",
+      "rule:",
+      "rule:sideways",
+      "percent:",
+      "percent:soon",
+      "percent:0",
+      "percent:-120",
+      "percent:Infinity",
+    ]) {
+      expect(parseReaderZoom(stored), String(stored)).toBeNull();
+    }
+
+    // The two rules meet here: an unreadable value is no stored zoom, and no stored zoom is 100 %.
+    expect(readerZoom(parseReaderZoom("sideways"))).toBe(DEFAULT_READER_ZOOM);
   });
 });
 

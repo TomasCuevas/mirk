@@ -419,8 +419,15 @@ describe("the reader screen", () => {
 
   it("opens at the zoom the work was given, because a supplied value wins", async () => {
     // S18 remembers a work's zoom and hands it in here; the reader's default is only what applies when a
-    // work has none. Both halves of the vocabulary are supplied the same way.
-    windowMode("columns-3");
+    // work has none. Both halves of the vocabulary are supplied the same way, and a supplied value beats
+    // whatever the store happens to hold.
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "reader_zoom"
+        ? "percent:85"
+        : name === "get_window_layout"
+          ? "columns-3"
+          : null,
+    );
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
     const { target } = render({}, { initialZoom: { kind: "percent", value: 150 } });
 
@@ -439,6 +446,117 @@ describe("the reader screen", () => {
     expect(view.props?.initialFit).toBe("page");
     expect(view.props?.initialScale).toBe(1);
     expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("reader.fit.page");
+  });
+
+  it("asks for the work's remembered zoom and mounts the page view at it", async () => {
+    // S18, the two halves meeting: the reader asks the store for THIS work's zoom and hands it to the
+    // page view before the document is drawn, so the first page does not flash at 100 % and jump.
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "reader_zoom"
+        ? "percent:150"
+        : name === "get_window_layout"
+          ? "columns-3"
+          : null,
+    );
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    expect(ipc.invoke.mock.calls.some(([name, args]) => name === "reader_zoom" && (args as { id: number }).id === entry.id)).toBe(true);
+    expect(view.props?.initialScale).toBe(1.5);
+    expect(view.props?.initialFit).toBeNull();
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("150 %");
+  });
+
+  it("opens under a remembered fit rule, because the fit rules stay available", async () => {
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "reader_zoom"
+        ? "rule:page"
+        : name === "get_window_layout"
+          ? "columns-3"
+          : null,
+    );
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    expect(view.props?.initialFit).toBe("page");
+    expect(view.props?.initialScale).toBe(1);
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("reader.fit.page");
+  });
+
+  it("opens at 100 % when the remembered value cannot be read", async () => {
+    // A preference the store cannot read is not a failed open: the reader's own default is the answer.
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "reader_zoom"
+        ? "rule:sideways"
+        : name === "get_window_layout"
+          ? "columns-3"
+          : null,
+    );
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    expect(view.props?.initialScale).toBe(1);
+    expect(view.props?.initialFit).toBeNull();
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("100 %");
+  });
+
+  it("reports a chosen zoom for this work, with the page it was reading, when the zoom changes", async () => {
+    // S18: the zoom changes rarely, so it is written then — and never on a page turn, which does not
+    // change the zoom at all.
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "reader_position"
+        ? 141
+        : name === "get_window_layout"
+          ? "columns-3"
+          : null,
+    );
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    target.querySelector<HTMLButtonElement>(".foot .zoom-button")?.click();
+    flushSync();
+    Array.from(target.querySelectorAll<HTMLButtonElement>(".foot .zoom-menu .opt"))
+      .find((option) => option.textContent?.trim() === "150 %")
+      ?.click();
+    flushSync();
+
+    const write = ipc.invoke.mock.calls.find(([name]) => name === "reader_remember_zoom");
+    expect(write?.[1]).toEqual({ id: entry.id, page: 141, zoom: "percent:150" });
+
+    // A page turn is not a zoom change: it must not add a zoom write of its own.
+    const writes = ipc.invoke.mock.calls.filter(([name]) => name === "reader_remember_zoom").length;
+    const onPageChange = view.props?.onPageChange;
+    if (typeof onPageChange !== "function") {
+      throw new Error("the reader hands the page view its page-change handler");
+    }
+    onPageChange(142);
+    flushSync();
+    expect(
+      ipc.invoke.mock.calls.filter(([name]) => name === "reader_remember_zoom").length,
+      "a page turn does not change the zoom",
+    ).toBe(writes);
+  });
+
+  it("reports the zoom on the way out, so the work opens there next time", async () => {
+    // S18: closing is the other moment the zoom is written, so a reader who changed it and left
+    // without changing it again still finds the work at that zoom.
+    windowMode("columns-3");
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    render({}, { initialZoom: { kind: "percent", value: 175 } });
+
+    await vi.waitFor(() => expect(view.props?.initialScale).toBe(1.75));
+    unmount(mounted as never);
+    mounted = null;
+
+    await vi.waitFor(() =>
+      expect(ipc.invoke.mock.calls.some(([name]) => name === "reader_remember_zoom")).toBe(true),
+    );
+    const write = ipc.invoke.mock.calls.find(([name]) => name === "reader_remember_zoom");
+    expect(write?.[1]).toEqual({ id: entry.id, page: 0, zoom: "percent:175" });
   });
 
   it("leaves the reader with Escape, naming the screen the shell says opened it", () => {

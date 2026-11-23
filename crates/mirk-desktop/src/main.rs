@@ -210,6 +210,23 @@ fn reader_remember_page(id: i64, page: u32) -> Result<(), String> {
     commands::reader_remember_page(&store, id, page).map_err(error_message)
 }
 
+/// The zoom the work with `id` was last read at (S18).
+///
+/// `null` means no zoom was recorded, or the recorded text is not a shape this build can read; the
+/// reader opens at its 100 % default for both, because a preference is never a reason to fail an open.
+#[tauri::command]
+fn reader_zoom(id: i64) -> Result<Option<String>, String> {
+    let store = open_store()?;
+    commands::reader_zoom(&store, id).map_err(error_message)
+}
+
+/// Records the zoom the reader chose for the work with `id`, at the page they were reading (S18).
+#[tauri::command]
+fn reader_remember_zoom(id: i64, page: u32, zoom: String) -> Result<(), String> {
+    let store = open_store()?;
+    commands::reader_remember_zoom(&store, id, page, &zoom).map_err(error_message)
+}
+
 /// Records the reading session the reader just finished, and the pages it showed (S4, R3b).
 ///
 /// One call at the end rather than one per page: a visit names the session it happened in, so the
@@ -1374,6 +1391,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             reader_position,
             reader_remember_page,
+            reader_zoom,
+            reader_remember_zoom,
             reader_record_session,
             minimize_window,
             hide_window,

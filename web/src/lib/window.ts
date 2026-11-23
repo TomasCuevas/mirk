@@ -274,12 +274,49 @@ export type ReaderZoom =
 export const DEFAULT_READER_ZOOM: ReaderZoom = { kind: "percent", value: 100 };
 
 /**
+ * The reader's zoom in the small text a work remembers it by (S18).
+ *
+ * One value rather than a column per shape: the control offers either a fit rule or a named percentage,
+ * never both, and `rule:page` / `percent:150` is enough to say which one is in force. The store keeps
+ * the text and [`parseReaderZoom`] is the one reader of it.
+ */
+export function encodeReaderZoom(zoom: ReaderZoom): string {
+  return zoom.kind === "percent" ? `percent:${zoom.value}` : `rule:${zoom.rule}`;
+}
+
+/**
+ * The zoom a stored value names, or `null` when this build cannot read it (S18).
+ *
+ * `null` is deliberately not an error: a value written by a newer build, a hand-edited row or a
+ * corrupt string must never stop a book opening. The caller hands the result to [`readerZoom`], which
+ * turns "nothing" into the 100 % default, so a work this build cannot read still opens predictably.
+ * The accepted shapes are exactly the ones [`encodeReaderZoom`] writes — `rule:page`, `rule:width`,
+ * `rule:auto`, and `percent:` followed by a positive finite number.
+ */
+export function parseReaderZoom(stored: string | null | undefined): ReaderZoom | null {
+  if (stored === null || stored === undefined) return null;
+  const text = stored.trim();
+  if (text.startsWith("rule:")) {
+    const rule = text.slice("rule:".length);
+    return rule === "page" || rule === "width" || rule === "auto"
+      ? { kind: "fit", rule }
+      : null;
+  }
+  if (text.startsWith("percent:")) {
+    const value = Number(text.slice("percent:".length).trim());
+    return Number.isFinite(value) && value > 0 ? { kind: "percent", value } : null;
+  }
+  return null;
+}
+
+/**
  * The zoom a reader opens with: the one it was given, or {@link DEFAULT_READER_ZOOM} (S17, S18).
  *
- * S18 remembers the zoom a reader chose for a work and will hand it in here, so a supplied value always
- * wins; the default is what applies to a work that has none. A percentage that is not a positive finite
- * number is not a zoom — a stored `0` would open the book at nothing, and `clampScale` would have to
- * invent a value instead of reading one — so it falls back to the default rather than being trusted.
+ * S18 remembers the zoom a reader chose for a work and hands it in here through [`parseReaderZoom`],
+ * so a supplied value always wins; the default is what applies to a work that has none. A percentage
+ * that is not a positive finite number is not a zoom — a stored `0` would open the book at nothing, and
+ * `clampScale` would have to invent a value instead of reading one — so it falls back to the default
+ * rather than being trusted.
  */
 export function readerZoom(supplied: ReaderZoom | null | undefined): ReaderZoom {
   if (supplied === null || supplied === undefined) return DEFAULT_READER_ZOOM;

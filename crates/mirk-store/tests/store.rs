@@ -358,6 +358,122 @@ fn writing_a_row_stamps_its_own_time_even_when_the_reading_time_is_old() {
     );
 }
 
+// --- T17/S18: each work remembers its own zoom ----------------------------------------------
+
+#[test]
+fn a_documents_zoom_is_its_own_and_survives_later_progress_rows() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let first = store
+        .upsert_document(&Document::new("/library/first.pdf"))
+        .expect("insert the first document");
+    let second = store
+        .upsert_document(&Document::new("/library/second.pdf"))
+        .expect("insert the second document");
+
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(
+                4,
+                Some(80),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact,
+            ),
+        )
+        .expect("record the first position");
+    store
+        .record_progress(
+            second,
+            &StoredProgress::new(9, Some(40), ProgressSource::Native, Confidence::Exact),
+        )
+        .expect("record the second position");
+
+    // One work's zoom is not the other's, and neither is a global preference.
+    store
+        .record_zoom(first, 4, "rule:page")
+        .expect("remember the first work's zoom");
+    store
+        .record_zoom(second, 9, "percent:150")
+        .expect("remember the second work's zoom");
+
+    assert_eq!(
+        store.zoom_for_document(first).expect("read the first zoom"),
+        Some("rule:page".to_string())
+    );
+    assert_eq!(
+        store
+            .zoom_for_document(second)
+            .expect("read the second zoom"),
+        Some("percent:150".to_string())
+    );
+
+    // A zoom write does not move the reading position: the reader's place and the reader's scale
+    // are two facts, and recording one must not invent the other.
+    let rows = store
+        .progress_for_document(first)
+        .expect("read the positions");
+    assert_eq!(
+        rows.len(),
+        1,
+        "a zoom change updates the row, it does not add one"
+    );
+    assert_eq!(rows[0].page, 4, "the remembered page must not move");
+
+    // A later position row from another viewer has no zoom of its own. The work's remembered zoom
+    // must survive it rather than disappearing with the row it happened to be written on.
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(
+                20,
+                Some(80),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact,
+            ),
+        )
+        .expect("record a later external position");
+    assert_eq!(
+        store.zoom_for_document(first).expect("read the first zoom"),
+        Some("rule:page".to_string()),
+        "the work's zoom outlives a progress row that carries none"
+    );
+    assert_eq!(
+        store
+            .zoom_for_document(second)
+            .expect("read the second zoom"),
+        Some("percent:150".to_string()),
+        "the other work's zoom is untouched"
+    );
+}
+
+#[test]
+fn a_zoom_recorded_before_any_position_is_kept_at_the_readers_page() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let doc_id = store
+        .upsert_document(&Document::new("/library/first-open.pdf"))
+        .expect("insert document");
+
+    // A reader who opens a work for the first time, changes the zoom and leaves without turning a
+    // page has no progress row yet. The zoom is still that work's choice, so it is recorded at the
+    // page the reader was on rather than dropped.
+    store
+        .record_zoom(doc_id, 8, "percent:85")
+        .expect("remember the first zoom");
+
+    assert_eq!(
+        store.zoom_for_document(doc_id).expect("read the zoom"),
+        Some("percent:85".to_string())
+    );
+    let rows = store
+        .progress_for_document(doc_id)
+        .expect("read the positions");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].page, 8);
+    assert_eq!(rows[0].source, ProgressSource::Native);
+}
+
 // --- S3: portable identity, never only a path -------------------------------------------------
 
 #[test]
@@ -1114,6 +1230,7 @@ fn a_step_that_fails_on_the_way_to_v4_leaves_the_database_at_v3_untouched() {
         "confidence",
         "read_at",
         "updated_at",
+        "zoom",
     ] {
         assert!(
             columns.iter().any(|name| name == documented),
@@ -1122,8 +1239,8 @@ fn a_step_that_fails_on_the_way_to_v4_leaves_the_database_at_v3_untouched() {
     }
     assert_eq!(
         columns.len(),
-        8,
-        "the progress table must keep its eight columns, found {columns:?}"
+        9,
+        "the progress table must keep its nine columns, found {columns:?}"
     );
 
     let tables: Vec<String> = raw
@@ -2336,6 +2453,8 @@ fn the_schema_has_the_documented_columns_of_every_table() {
                 "confidence",
                 "read_at",
                 "updated_at",
+                // S18: the zoom this work was last read at.
+                "zoom",
             ],
         ),
         (
