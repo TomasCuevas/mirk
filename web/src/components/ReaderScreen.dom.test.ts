@@ -503,6 +503,102 @@ describe("the reader screen", () => {
     expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("100 %");
   });
 
+  it("opens at 100 % and writes nothing when the work's zoom cannot be read", async () => {
+    // S18: a read that failed is not a new zoom. The stored value has to survive for the next open, and
+    // the reader is not handed a sentence for a preference the store could not recall.
+    ipc.invoke.mockImplementation(async (name: string) => {
+      if (name === "reader_zoom") throw new Error("the zoom could not be read");
+      return name === "get_window_layout" ? "columns-3" : null;
+    });
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() =>
+      expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("100 %"),
+    );
+    expect(target.textContent).not.toContain("reader.failed");
+
+    unmount(mounted as never);
+    mounted = null;
+
+    expect(
+      ipc.invoke.mock.calls.filter(([name]) => name === "reader_remember_zoom"),
+      "a zoom that could not be read is not a zoom to write back",
+    ).toHaveLength(0);
+  });
+
+  it("publishes no zoom control in the bar while the work's zoom is being read", async () => {
+    // S18: the bar must not name 100 % and then switch to the stored value. Until the store answers, the
+    // reader publishes no view controls at all; once it answers — value or fallback — it publishes them.
+    let answer: (stored: string | null) => void = () => {};
+    ipc.invoke.mockImplementation((name: string) => {
+      if (name === "reader_zoom") {
+        return new Promise<string | null>((resolve) => {
+          answer = resolve;
+        });
+      }
+      return Promise.resolve(name === "get_window_layout" ? "columns-4" : null);
+    });
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { bar } = render();
+
+    await vi.waitFor(() => expect(publishedBar(bar).layout).toBe("columns-4"));
+    await vi.waitFor(() => expect(view.mounts).toBe(1));
+    expect(publishedBar(bar).viewControls).toBeNull();
+
+    answer("percent:150");
+    await vi.waitFor(() => expect(publishedBar(bar).viewControls).not.toBeNull());
+    // The page view was already on screen when the answer arrived, so the stored value is applied through
+    // the same handle the zoom control uses rather than waiting for a mount that already happened.
+    expect(view.setScale).toHaveBeenCalledWith(1.5);
+  });
+
+  it("keeps a zoom chosen while the work's zoom is still being read, and writes the choice", async () => {
+    // S18: the choice is the reader's even when the store's older answer arrives afterwards. The answer
+    // must not re-adopt the work's zoom or be written back on close as if it were the choice.
+    let answer: (stored: string | null) => void = () => {};
+    ipc.invoke.mockImplementation((name: string) => {
+      if (name === "reader_zoom") {
+        return new Promise<string | null>((resolve) => {
+          answer = resolve;
+        });
+      }
+      return Promise.resolve(name === "get_window_layout" ? "columns-3" : null);
+    });
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    // The document opens while the store is still answering, so the footer's control is usable.
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    target.querySelector<HTMLButtonElement>(".foot .zoom-button")?.click();
+    flushSync();
+    Array.from(target.querySelectorAll<HTMLButtonElement>(".foot .zoom-menu .opt"))
+      .find((option) => option.textContent?.trim() === "150 %")
+      ?.click();
+    flushSync();
+    expect(view.setScale).toHaveBeenCalledWith(1.5);
+
+    // The older stored answer arrives now.
+    answer("percent:85");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+
+    // The choice wins: the control still names it, the stored value was never adopted, and closing writes
+    // the choice rather than the late answer.
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("150 %");
+    expect(view.setScale).not.toHaveBeenCalledWith(0.85);
+
+    ipc.invoke.mockClear();
+    unmount(mounted as never);
+    mounted = null;
+
+    await vi.waitFor(() =>
+      expect(ipc.invoke.mock.calls.some(([name]) => name === "reader_remember_zoom")).toBe(true),
+    );
+    const write = ipc.invoke.mock.calls.find(([name]) => name === "reader_remember_zoom");
+    expect(write?.[1]).toEqual({ id: entry.id, page: 0, zoom: "percent:150" });
+  });
+
   it("reports a chosen zoom for this work, with the page it was reading, when the zoom changes", async () => {
     // S18: the zoom changes rarely, so it is written then — and never on a page turn, which does not
     // change the zoom at all.
@@ -541,14 +637,50 @@ describe("the reader screen", () => {
     ).toBe(writes);
   });
 
-  it("reports the zoom on the way out, so the work opens there next time", async () => {
-    // S18: closing is the other moment the zoom is written, so a reader who changed it and left
+  it("closes without writing a zoom the reader did not choose", async () => {
+    // S18: opening a work and closing it at the zoom the store already held is not a choice. Writing it
+    // back on the way out is how a failed read used to replace the record with the default.
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "reader_zoom"
+        ? "percent:150"
+        : name === "get_window_layout"
+          ? "columns-3"
+          : null,
+    );
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() =>
+      expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("150 %"),
+    );
+    expect(view.props?.initialScale).toBe(1.5);
+
+    unmount(mounted as never);
+    mounted = null;
+
+    expect(
+      ipc.invoke.mock.calls.filter(([name]) => name === "reader_remember_zoom"),
+      "an untouched zoom is not written back",
+    ).toHaveLength(0);
+  });
+
+  it("reports the chosen zoom on the way out, so the work opens there next time", async () => {
+    // S18: closing is the other moment a CHOSEN zoom is written, so a reader who changed it and left
     // without changing it again still finds the work at that zoom.
     windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
-    render({}, { initialZoom: { kind: "percent", value: 175 } });
+    const { target } = render();
 
-    await vi.waitFor(() => expect(view.props?.initialScale).toBe(1.75));
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    target.querySelector<HTMLButtonElement>(".foot .zoom-button")?.click();
+    flushSync();
+    Array.from(target.querySelectorAll<HTMLButtonElement>(".foot .zoom-menu .opt"))
+      .find((option) => option.textContent?.trim() === "175 %")
+      ?.click();
+    flushSync();
+    // The change itself writes; this test is about the close that follows it.
+    ipc.invoke.mockClear();
+
     unmount(mounted as never);
     mounted = null;
 

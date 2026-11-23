@@ -100,11 +100,13 @@
    * The zoom the reader opens with: the work's, or 100 % pinned (S17).
    *
    * Read once, through `untrack`: this is the value the book opens at, not a subscription to a prop that
-   * another document's zoom could change under an open page. A supplied value wins; when the shell
-   * supplied none, the work's remembered zoom is read from the store before the page view mounts, so the
-   * first page is drawn at the reader's own scale instead of moving once after it appears.
+   * another document's zoom could change under an open page. A supplied value wins. When the shell supplied
+   * none, the work's remembered zoom is read alongside the document: if it arrives first the page view
+   * mounts at it, and if it arrives later it is applied through the view's handle (S18).
    */
   const suppliedZoom = untrack(() => readerZoom(initialZoom));
+  /** Whether the shell supplied no zoom, so the work's own has to be read from the store (S18). */
+  const storedZoomPending = untrack(() => initialZoom === null || initialZoom === undefined);
   /** The fit rule in force, and the percentage when the reader named one instead. */
   let fitMode = $state<ReaderFit>(suppliedZoom.kind === "fit" ? suppliedZoom.rule : "auto");
   let pinned = $state<number | null>(suppliedZoom.kind === "percent" ? suppliedZoom.value : null);
@@ -121,6 +123,21 @@
   let initialFit = $state<ReaderFit | null>(
     suppliedZoom.kind === "fit" ? suppliedZoom.rule : null,
   );
+  /**
+   * Whether the work's stored zoom has answered — with a value, a fallback or a failure (S18).
+   *
+   * The bar publishes no zoom control until this is true: a control that names 100 % while the store is
+   * still being read would name a zoom the reader never chose, and then switch under the pointer.
+   */
+  let zoomReady = $state(!storedZoomPending);
+  /**
+   * Whether the reader actually chose a zoom with the control (S18).
+   *
+   * Only a choice is written. Opening a work and closing it at an untouched zoom — including a zoom the
+   * store could not read — leaves the stored value alone, so the close consults this flag instead of
+   * treating "the zoom in force" as something the reader chose.
+   */
+  let zoomChosen = $state(false);
 
   /** Adopts one zoom value for the page view; the two shapes are decided in this one place. */
   function adoptZoom(zoom: ReaderZoom): void {
@@ -129,6 +146,13 @@
     pinned = chosen.kind === "percent" ? chosen.value : null;
     initialScale = chosen.kind === "percent" ? chosen.value / 100 : 1;
     initialFit = chosen.kind === "fit" ? chosen.rule : null;
+    // The store can answer after the page view exists, because its read no longer gates the document's
+    // open. The adopted zoom then goes through the same handle the control uses, so it is not merely
+    // waiting for a mount that already happened.
+    if (pages !== null) {
+      if (chosen.kind === "fit") pages.fitTo(chosen.rule);
+      else pages.setScale(chosen.value / 100);
+    }
   }
 
   /** The zoom in force, in the shape this work remembers it by (S18). */
@@ -139,13 +163,16 @@
   }
 
   /**
-   * Writes this work's zoom (S18).
+   * Writes a zoom the reader chose for this work (S18).
    *
-   * Called when the zoom changes and when the reader closes — the two moments the choice can change —
-   * and never on a page turn, which does not change the zoom at all. A failed write is swallowed: a
-   * reader closing a book must not be interrupted by a preference, and the next change tries again.
+   * Called when the zoom changes and when the reader closes — the two moments a choice can be written —
+   * and never on a page turn, which does not change the zoom at all. An untouched zoom is not a choice,
+   * so it writes nothing: a failed read must leave the stored value for the next open. A failed write is
+   * swallowed: a reader closing a book must not be interrupted by a preference, and the next change
+   * tries again.
    */
   function rememberZoom(): void {
+    if (!zoomChosen) return;
     void invoke("reader_remember_zoom", {
       id: entry.id,
       page: currentPage,
@@ -218,15 +245,21 @@
 
   /** Applies a fit rule. The menu that named it closes itself; this is the rule, not the menu. */
   function chooseFit(mode: ReaderFit): void {
+    zoomChosen = true;
     fitMode = mode;
     pinned = null;
+    initialScale = 1;
+    initialFit = mode;
     pages?.fitTo(mode);
     rememberZoom();
   }
 
   /** Applies a named percentage; a percentage is an instruction, not a hint. */
   function choosePercent(value: number): void {
+    zoomChosen = true;
     pinned = value;
+    initialScale = value / 100;
+    initialFit = null;
     pages?.setScale(value / 100);
     rememberZoom();
   }
@@ -291,8 +324,9 @@
       layout: windowLayout,
       concentrating,
       // S17: the controls themselves, or nothing when they are the footer's. The bar renders what it is
-      // given and holds none of the state behind it.
-      viewControls: viewToolsInBar ? viewControls : null,
+      // given and holds none of the state behind it. S18: while the work's stored zoom is still being
+      // read, it publishes none — the bar must not name the default and then switch to the stored value.
+      viewControls: viewToolsInBar && zoomReady ? viewControls : null,
     };
     untrack(() => onBar?.(bar));
   });
@@ -402,13 +436,28 @@
     // The page and the document are asked for at the same time: the reader must not open at page one and
     // then jump, and the store's answer is needed before the page view exists.
     const remembered = invoke<number | null>("reader_position", { id: entry.id }).catch(() => null);
-    // S18: the work's own zoom, asked for before the page view mounts. A supplied value wins, so the
-    // store is consulted only when the shell did not supply one; an unreadable value is `null` here and
-    // the reader's default is what opens the work.
-    const rememberedZoom =
-      initialZoom === null || initialZoom === undefined
-        ? invoke<string | null>("reader_zoom", { id: entry.id }).catch(() => null)
-        : Promise.resolve<string | null>(null);
+    // S18: the work's own zoom, asked for as soon as the reader opens. A supplied value wins, so the
+    // store is consulted only when the shell did not supply one. The answer deliberately does NOT gate
+    // the document's open: a slow store must not keep the book closed, and a reader who chooses a zoom
+    // while the answer is in flight keeps that choice. The bar draws no zoom control until this settles,
+    // and a failed read only lifts that hold — it never writes the default back.
+    if (storedZoomPending) {
+      void invoke<string | null>("reader_zoom", { id: entry.id })
+        .then((stored) => {
+          if (!live) return;
+          // A late answer loses to a choice the reader already made: it is neither adopted nor written.
+          if (!zoomChosen) {
+            const zoom = parseReaderZoom(stored);
+            if (zoom !== null) adoptZoom(zoom);
+          }
+          zoomReady = true;
+        })
+        .catch(() => {
+          // A zoom that could not be recalled is the default, silently: the stored value survives for the
+          // next open because no close write follows an untouched zoom.
+          if (live) zoomReady = true;
+        });
+    }
     // The cover names the book beside its title; without one the mark stands in, which is what a document
     // whose cover could not be rendered looks like everywhere else in the application.
     void invoke<string | null>("document_cover", { id: entry.id })
@@ -417,14 +466,12 @@
       })
       .catch(() => {});
 
-    void Promise.all([openReaderDocument(entry.path), remembered, rememberedZoom]).then(
-      ([opened, page, storedZoom]) => {
+    void Promise.all([openReaderDocument(entry.path), remembered]).then(
+      ([opened, page]) => {
         if (!live) {
           opened.destroy();
           return;
         }
-        const zoom = parseReaderZoom(storedZoom);
-        if (zoom !== null) adoptZoom(zoom);
         position = page;
         currentPage = page ?? 0;
         recorder = createPageRecorder((changed) =>
@@ -460,8 +507,9 @@
         clearTimeout(pillTimer);
         pillTimer = null;
       }
-      // S18: the zoom this work was read at is written on the way out, so the next open mounts at it.
-      // Only a work that actually opened has a scale to remember.
+      // S18: a zoom the reader chose is written on the way out, so the next open mounts at it. The flag
+      // is what makes "chosen" different from "in force": an untouched work writes nothing, so a read
+      // that failed cannot replace its stored zoom with the default.
       if (source !== null) rememberZoom();
       // The last page of a session is the one a resume needs, so it is written before the recorder goes
       // away rather than lost with the quiet period it was waiting out.

@@ -30,6 +30,8 @@ document is the contract for turning them into code, slice by slice.
 - **S17** — The reader: at desktop widths the zoom and concentration controls sit in the bar (the boards' own placement; the boards were corrected back); under the page fit the arrow keys turn pages instead of scrolling; concentration draws the page again; the reader opens at 100 %; Escape leaves the reader for the screen that opened it, and from concentration the first Escape only leaves concentration. Owner, verbatim: *"Los botones de moto concentracion y ajustar el zoom, en viewport desktop deben estar arriba"*, *"Cuando se esta en modo 'Ajustar a la pagina', al desplazarse con las flechas, se debe pasar entre paginas"*, *"El modo concentracion esta ROTO. No renderiza nada"*, *"La opcion de zoom por defecto debe ser 100% no automatico"*, *"Al hacer escape, se debe volver a la pagina Biblioteca o INicio, dependiendo de donde se haya abierto el lector"*.
 - **S18** — The zoom a reader chose for a work is that work's zoom the next time it opens. Owner: *"Se debe recordar la opcion previamente seleccionada en el zoom... debe recordar el ajuste de cada obra"*.
 
+- **S19** — Opening a document leaves the reader ready to be paged with the keyboard; the reading surface draws no ring around itself, and the wheel scrolls anywhere in the reading area, margins included. Owner, verbatim steps: *"Abro el lector · Inmediatamente quiero navegar por las paginas utilizando las flechas del teclado pero nada. · Tengo que hacer click sobre la pagina en si y ahi si me deja navegar con las flechas. · Pero al navegar se dibuja un borde alrededor de la pagina renderizada, un poco mas ancho inclusive de esta pagina... ahi me doy cuenta que es ancho maximo permitido para la renderizacion. · Tambien... si tengo el cursor por fuera de este recuadro y quiero hacer scroll, el scroll no funciona."* Cause: the scroller that listens for keys and the wheel neither takes the focus on open nor fills the reading area, and it draws a focus ring on a surface that is not a control.
+
 ## Tasks
 
 | ID | Task | Specs | Route |
@@ -47,6 +49,7 @@ document is the contract for turning them into code, slice by slice.
 | T14 | Inicio: a "Lista completa" control that reads as a button, and air between the head row and its tiles | S15 | delegated |
 | T15 | Biblioteca: the work in progress stands as tall as the three recent works beside it | S16 | delegated |
 | T16 | The reader's five behaviours: view controls up on desktop, arrows turn pages under page fit, concentration renders again, 100 % default, Escape returns where it came from | S17 | delegated |
+| T18 | The reading area owns its focus and its wheel: arrows answer on open, no ring is drawn, and the margins scroll | S19 | delegated |
 | T17 | The zoom chosen for a work is that work's zoom when it opens again | S18 | delegated |
 | T13 | The reader matches each of its four boards viewport by viewport | S14 | delegated |
 | T10 | Zoom fits: `page`, `width` and `auto` each do what they name, and keep the reading position | S11 | delegated |
