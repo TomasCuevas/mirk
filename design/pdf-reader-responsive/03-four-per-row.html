@@ -108,13 +108,8 @@
   .paper p { margin: 0; font-size: 13px; line-height: 1.85; color: #3a3344; }
 
   /* El pie es sólo la lectura: el metro y la cifra. El botón de página subió a la barra. */
-  /* Los controles de la vista viven en el pie en todos los modos: zoom y pantalla completa a la
-     izquierda, el avance a la derecha. La barra se queda con la obra. */
-  .foot {
-    flex: none; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 0 14px; border-top: 1px solid var(--line); color: var(--fg-muted); font-size: 11px;
-  }
-  .foot-tools { display: flex; align-items: center; gap: 8px; }
+  /* En los anchos grandes la barra lleva la obra y también los controles de la vista; el pie se queda
+     con el avance solo. El modo angosto es el que los baja al pie. */
   .progress { display: flex; align-items: center; gap: 10px; }
   .meter { display: block; width: 100px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.1); overflow: hidden; }
   .meter i { display: block; height: 100%; width: 41%; background: linear-gradient(90deg, var(--brand), var(--brand-mid)); }
@@ -138,6 +133,13 @@
     </div>
     <button class="jump" aria-label="Ir a la página. Página 256 de 624" title="Ir a la página">
       <span class="jump-now">256</span><span class="jump-sep">/</span><span class="jump-of">624</span>
+    </button>
+    <button class="zoom" aria-haspopup="listbox" aria-expanded="false" aria-label="Zoom: Automático" title="Zoom: Automático">
+      <span class="zoom-label">Automático</span>
+      <span class="caret" aria-hidden="true">▾</span>
+    </button>
+    <button class="icon-button concentration" aria-label="Leer en pantalla completa" title="Leer en pantalla completa">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
     </button>
     <span class="divider" role="presentation"></span>
     <div class="controls" role="group" aria-label="Controles de la ventana">
@@ -170,15 +172,6 @@
   </div>
 
   <footer class="foot">
-    <div class="foot-tools">
-      <button class="zoom" aria-haspopup="listbox" aria-expanded="false" aria-label="Zoom: Automático" title="Zoom: Automático">
-        <span class="zoom-label">Automático</span>
-        <span class="caret" aria-hidden="true">▾</span>
-      </button>
-      <button class="icon-button concentration" aria-label="Leer en pantalla completa" title="Leer en pantalla completa">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
-      </button>
-    </div>
     <div class="progress" role="img" aria-label="41 % del libro leído">
       <span class="meter"><i></i></span>
       <span class="pct">41 %</span>

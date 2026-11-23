@@ -25,6 +25,11 @@ document is the contract for turning them into code, slice by slice.
 - **S13** — Inicio draws each category in the section container the board draws — one bordered panel per section, its heading, its "Lista completa" control and its tile size per width — instead of a bare list on the page. Owner: *"En la pantalla inicio falta colocar bien el contenedor de cada seccion y la UI correcta"*.
 - **S14** — At each of the four widths the reader measures what its board measures: bar height and paddings, title size, the page chip, the footer's height and furniture, the gutter's presence and width. Owner: *"Analiza bien los mockups del lector y aplica el diseño para cada viewport, actualmente hay algunos errores"*.
 
+- **S15** — Inicio's "Lista completa" is a control a reader recognises as one, and the section's head row is clearly separated from its tiles. Owner: *"Tienes que mejorar el boton 'Lista completa ->'"* and *"Agrega mas separacion entre los elementos del carrusel y la parte superior"*.
+- **S16** — The work in progress and the three recent works beside it end on the same line: one height for the band's two columns. Owner: *"El elemento de continuar viendo debe tener la misma altura que los 3 elementos de recientes juntos"*.
+- **S17** — The reader: at desktop widths the zoom and concentration controls sit in the bar (the boards' own placement; the boards were corrected back); under the page fit the arrow keys turn pages instead of scrolling; concentration draws the page again; the reader opens at 100 %; Escape leaves the reader for the screen that opened it, and from concentration the first Escape only leaves concentration. Owner, verbatim: *"Los botones de moto concentracion y ajustar el zoom, en viewport desktop deben estar arriba"*, *"Cuando se esta en modo 'Ajustar a la pagina', al desplazarse con las flechas, se debe pasar entre paginas"*, *"El modo concentracion esta ROTO. No renderiza nada"*, *"La opcion de zoom por defecto debe ser 100% no automatico"*, *"Al hacer escape, se debe volver a la pagina Biblioteca o INicio, dependiendo de donde se haya abierto el lector"*.
+- **S18** — The zoom a reader chose for a work is that work's zoom the next time it opens. Owner: *"Se debe recordar la opcion previamente seleccionada en el zoom... debe recordar el ajuste de cada obra"*.
+
 ## Tasks
 
 | ID | Task | Specs | Route |
@@ -39,6 +44,10 @@ document is the contract for turning them into code, slice by slice.
 | T9 | Reader chrome per `design/pdf-reader-responsive/`: one bar carrying the work, a footer with zoom and full screen, the page chip, the gutter only at four per row and full screen | S10 | delegated |
 | T11 | The library's two new sections show real covers, asked for the way a card asks | S12 | delegated |
 | T12 | Inicio takes the boards' section container and controls at each width | S13 | delegated |
+| T14 | Inicio: a "Lista completa" control that reads as a button, and air between the head row and its tiles | S15 | delegated |
+| T15 | Biblioteca: the work in progress stands as tall as the three recent works beside it | S16 | delegated |
+| T16 | The reader's five behaviours: view controls up on desktop, arrows turn pages under page fit, concentration renders again, 100 % default, Escape returns where it came from | S17 | delegated |
+| T17 | The zoom chosen for a work is that work's zoom when it opens again | S18 | delegated |
 | T13 | The reader matches each of its four boards viewport by viewport | S14 | delegated |
 | T10 | Zoom fits: `page`, `width` and `auto` each do what they name, and keep the reading position | S11 | delegated |
 
