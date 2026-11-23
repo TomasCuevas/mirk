@@ -16,6 +16,8 @@
  * [`ShellAction`] the tray menu performs.
  */
 
+import type { Snippet } from "svelte";
+
 import type { FitRule } from "./reader-pages";
 
 /** The four things the top bar can ask the shell to do (S4). */
@@ -230,8 +232,9 @@ export function layoutLabelKey(layout: WindowLayout): string {
 /**
  * The fit rules the reader's zoom control offers (S9 of `odd/tasks/reader.md`, S11 of `ui-0.3.0.md`).
  *
- * They are the page view's three rules, named here because the control that chooses them lives in the
- * reader's footer: the whole page, the column's width, or the rule that adapts to the window's own mode.
+ * They are the page view's three rules, named here because the control that chooses them is one of the
+ * reader's view controls — in the window's bar in the two wide modes, in the footer below them (S17): the
+ * whole page, the column's width, or the rule that adapts to the window's own mode.
  * The two fitted rules — and the arithmetic behind them — belong to `reader-pages`; `auto` is a question
  * about the WINDOW, and its answer is [`autoFitRule`].
  */
@@ -251,14 +254,66 @@ export function autoFitRule(layout: WindowLayout): FitRule {
 }
 
 /**
+ * What the zoom control offers, and what the reader is drawing at (S17 of `ui-0.3.0.md`).
+ *
+ * The two are exclusive and that is why this is a value rather than two optional numbers: the reader is
+ * either following a rule that re-fits as the window changes, or holding a scale they named themselves.
+ */
+export type ReaderZoom =
+  | { readonly kind: "fit"; readonly rule: ReaderFit }
+  | { readonly kind: "percent"; readonly value: number };
+
+/**
+ * The zoom a reader that has never been given one opens at: 100 %, pinned (S17).
+ *
+ * The owner's report was *"La opcion de zoom por defecto debe ser 100% no automatico"*: "automático"
+ * resized the sheet to whatever the window implied, so the same book opened at a different size in a
+ * different window. A pinned percentage is the same page at the same size everywhere, and the three fit
+ * rules are still in the same menu for the reader who wants them.
+ */
+export const DEFAULT_READER_ZOOM: ReaderZoom = { kind: "percent", value: 100 };
+
+/**
+ * The zoom a reader opens with: the one it was given, or {@link DEFAULT_READER_ZOOM} (S17, S18).
+ *
+ * S18 remembers the zoom a reader chose for a work and will hand it in here, so a supplied value always
+ * wins; the default is what applies to a work that has none. A percentage that is not a positive finite
+ * number is not a zoom — a stored `0` would open the book at nothing, and `clampScale` would have to
+ * invent a value instead of reading one — so it falls back to the default rather than being trusted.
+ */
+export function readerZoom(supplied: ReaderZoom | null | undefined): ReaderZoom {
+  if (supplied === null || supplied === undefined) return DEFAULT_READER_ZOOM;
+  if (supplied.kind === "percent") {
+    const usable = Number.isFinite(supplied.value) && supplied.value > 0;
+    return usable ? supplied : DEFAULT_READER_ZOOM;
+  }
+  return supplied;
+}
+
+/**
+ * Whether a layout is one of the reader's two wide modes — four per row and full screen (S17).
+ *
+ * Boards 03 and 04 are the two that give the reading column room, and they draw the same two things with
+ * it: the page gutter beside the sheet (S10) and the zoom and concentration controls up in the window's
+ * bar, right after the page chip. Boards 01 and 02 — two and three per row — draw neither; their view
+ * controls are the footer's. It is the MODE that decides and not a breakpoint, because the mode is what
+ * sized the window: a wide browser showing three per row must not draw the wide chrome.
+ */
+export function readerWideMode(layout: WindowLayout): boolean {
+  return layout === "columns-4" || layout === "auto";
+}
+
+/**
  * What the window bar shows while a reader has the window (S10).
  *
  * The bar is the window's ONE strip: the work's cover, title and author take the wordmark's place there,
- * beside the page chip — and that is all the reader adds to it. The view's own controls (zoom, full
- * screen) moved to the reader's footer, because a long title needs the width and the footer had it to
- * spare; what travels here is the work and where the reader is, nothing about how it is drawn. It is
- * reported UP by `ReaderScreen` rather than held here or in the shell, because the state behind the chip
- * is the reader's own: the page the reader typed is interpreted against the document they have open.
+ * beside the page chip. The view's own controls — zoom and the way into concentration — are the bar's in
+ * the two wide modes and the footer's in the narrow ones (S17), which is why the bar is handed them as a
+ * snippet the reader draws: they act on what the reader is looking at, so their state and their handlers
+ * stay the reader's, and the bar only lends them the strip. What always travels here is the work and where
+ * the reader is. It is reported UP by `ReaderScreen` rather than held here or in the shell, because the
+ * state behind the chip is the reader's own: the page the reader typed is interpreted against the document
+ * they have open.
  */
 export interface ReaderBar {
   /** Leaves the reader: the same outcome the reader's own close control had. */
@@ -298,6 +353,15 @@ export interface ReaderBar {
    * reports the state and the shell obeys.
    */
   concentrating: boolean;
+  /**
+   * The view's controls — the zoom menu and the way into concentration — for the bar to draw (S17).
+   *
+   * `null` in the two narrow modes, where the boards draw them in the reader's footer. Where it is not
+   * null, the bar renders it immediately after the page chip and nowhere else: the snippet is the
+   * reader's own markup and handlers, so the menu's state, its ladder and the fullscreen call stay in the
+   * component that owns them and the bar only lends the strip.
+   */
+  viewControls: Snippet | null;
 }
 
 /**

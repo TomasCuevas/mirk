@@ -1,4 +1,5 @@
 import { flushSync, mount, unmount } from "svelte";
+import { createRawSnippet } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WindowBar from "./WindowBar.svelte";
 import type { ReaderBar, WindowControl, WindowLayout } from "../lib/window";
@@ -228,6 +229,7 @@ describe("the work in the window's bar", () => {
       onJump: vi.fn(),
       concentrating: false,
       layout: "columns-3",
+      viewControls: null,
       ...overrides,
     };
   }
@@ -269,7 +271,8 @@ describe("the work in the window's bar", () => {
 
   // S10: zoom and full screen are the footer's. The bar keeps the work, the page and the window's own
   // controls, so a second set of view controls here would be exactly the second strip the board removed.
-  it("draws no view control of its own", () => {
+  it("draws no view control of its own when the reader keeps them in its footer", () => {
+    // S17: two and three per row are the narrow drawing, and the reader hands `null` — the bar adds nothing.
     mountBar({ reader: readerBar() });
 
     expect(header().querySelector(".zoom")).toBeNull();
@@ -345,10 +348,9 @@ describe("the work in the window's bar", () => {
     mounted.destroy();
   });
 
-  it("reports the zoom rule the menu names, and the percentage the reader picks", () => {
-    // S10 moved the zoom to the reader's footer, where the view's controls live. What the bar holds is the
-    // work; this test is the PRESERVE half of the move — the four window controls are still here, still
-    // grouped, and still the only controls the bar adds.
+  it("keeps the window's own control group the only group in the bar", () => {
+    // S10/S17: the bar holds the work and the window's four controls, and the view controls it renders are
+    // the reader's markup in its own box — still one group, still four buttons, in every mode.
     mountBar({ reader: readerBar() });
 
     const controls = header().querySelector('[role="group"]');
@@ -376,6 +378,37 @@ describe("the work in the window's bar", () => {
     group?.querySelectorAll("button")[0]?.click();
 
     expect(mounted.actions).toEqual(["minimize"]);
+  });
+
+  it("draws the view's controls the reader published, right after the page chip", () => {
+    // S17: at four per row and in full screen the boards put the zoom and the way into concentration in the
+    // bar, immediately after the page chip. The bar does not own them — it renders the snippet the reader
+    // handed it, which is the reader's own markup and handlers.
+    mountBar({
+      reader: readerBar({
+        layout: "columns-4",
+        viewControls: createRawSnippet(() => ({
+          render: () => '<span class="from-the-reader"></span>',
+        })),
+      }),
+    });
+
+    const order = Array.from(header().querySelectorAll("button, .from-the-reader")).map((element) =>
+      element.className.split(" ")[0],
+    );
+    expect(order[0]).toBe("back");
+    expect(order[1]).toBe("jump");
+    expect(order[2]).toBe("from-the-reader");
+    // …and still before the window's own controls, which it must not displace.
+    expect(header().querySelector('[role="group"]')?.querySelectorAll("button")).toHaveLength(4);
+  });
+
+  it("draws no view control when the reader keeps them in its own footer", () => {
+    // The narrow modes: two and three per row hand `null`, and the bar is exactly what it always was.
+    mountBar({ reader: readerBar({ layout: "columns-3" }) });
+
+    expect(header().querySelector(".from-the-reader")).toBeNull();
+    expect(Array.from(header().querySelectorAll("button"))).toHaveLength(6);
   });
 });
 
@@ -417,6 +450,7 @@ describe("the bar at each window mode", () => {
       onJump: vi.fn(),
       concentrating: false,
       layout,
+      viewControls: null,
     };
   }
 

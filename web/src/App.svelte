@@ -18,9 +18,11 @@
     hashForView,
     navbarScreen,
     isScreen,
+    readerOrigin,
     viewFromHash,
     type FolderRefusal,
     type FolderRemoval,
+    type ReaderOrigin,
     type Screen,
     type SettingsSection,
     type View,
@@ -497,6 +499,15 @@
   // switch: the screens and the navigation are hidden while it is set, and the reader pane takes their
   // place in the window's column.
   let reading = $state<LibraryEntry | null>(null);
+  /**
+   * The screen the open document was requested from (S17 of `odd/tasks/ui-0.3.0.md`).
+   *
+   * The shell is the only component that knows which screen a card was pressed on, so the origin is
+   * captured here when the reader opens and handed to the reader — the reader must not guess it. Escape
+   * returns to it: the owner's rule is *"se debe volver a la pagina Biblioteca o Inicio, dependiendo de
+   * donde se haya abierto el lector"*.
+   */
+  let readingFrom = $state<ReaderOrigin>("library");
 
   /**
    * What the reader reports for the WINDOW's bar (S7–S9), or `null` when no reader is open.
@@ -515,12 +526,16 @@
     readerBar = bar;
   }
 
-  /** Leaves the reader. The screen behind it was hidden, not unmounted, so it is exactly as it was. */
-  function closeReader(): void {
+  /** Leaves the reader, back to the screen it was opened from (S17). */
+  function closeReader(origin: ReaderOrigin): void {
     reading = null;
     // D of R5: concentration ends with the reader. The reader restores the window as it goes, and this
-    // forgets the state that drew no bar, so the next document opens with a bar. */
+    // forgets the state that drew no bar, so the next document opens with a bar.
     readerBar = null;
+    // S17: the way out is a return, not merely a close. The view behind the reader is normally the origin
+    // already, but it need not be — the tray can move the shell while a book is open — so the screen the
+    // document came from is named here instead of being assumed to be the one left behind.
+    selectScreen(origin);
   }
 
   // The card's open action (S1, S3): the document opens in mirk's own reader, which takes the window.
@@ -530,6 +545,8 @@
   function openDocument(entry: LibraryEntry): void {
     // A bar left over from the previous document would name the wrong work for one frame.
     readerBar = null;
+    // S17: which screen asked for this document, recorded from where the card was pressed.
+    readingFrom = readerOrigin(view);
     reading = entry;
   }
 
@@ -969,6 +986,7 @@
       <ReaderScreen
         entry={reading}
         {t}
+        origin={readingFrom}
         onClose={closeReader}
         onFallback={() => void openWithSystemViewer(reading)}
         onBar={publishReaderBar}

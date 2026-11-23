@@ -70,9 +70,10 @@ describe("the top bar's controls", () => {
 /**
  * S10 of `odd/tasks/ui-0.3.0.md`: while a document is open the same strip carries the work.
  *
- * Back, the cover, the title and author, the page chip — and then the window's own controls. The view's
- * controls (zoom, full screen) are the reader footer's, so a bar that also drew them would be the second
- * strip the board removed.
+ * Back, the cover, the title and author, the page chip — and then the window's own controls. S17 adds the
+ * view's controls, and they are the READER's: the bar renders the snippet it is handed, in the two modes
+ * whose boards draw them there, and nothing at all in the narrow ones. A bar that drew its own would be a
+ * second reader, with a second zoom and a second concentration.
  */
 describe("the reader's bar", () => {
   const reader: ReaderBar = {
@@ -85,6 +86,7 @@ describe("the reader's bar", () => {
     onJump: () => {},
     layout: "columns-3",
     concentrating: false,
+    viewControls: null,
   };
 
   it("draws the work, the page chip and the four window controls, and nothing else", () => {
@@ -97,7 +99,7 @@ describe("the reader's bar", () => {
     expect(body).toContain("256");
     expect(body).toContain("624");
     expect(body).toContain(english("reader.jump"));
-    // S10: the view controls are the footer's, not the bar's.
+    // S17: in the narrow drawing the view controls are the footer's, not the bar's.
     expect(body).not.toContain(english("reader.zoom"));
     expect(body).not.toContain(english("reader.concentrate"));
   });

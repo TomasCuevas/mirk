@@ -48,7 +48,7 @@ const english: Catalogue = {
   "reader.failed": "The document could not be opened: {message}",
   "reader.fallback": "Open it with the system viewer",
   // S7–S9 of `odd/tasks/reader.md`: the work and its controls in the window's own bar.
-  "reader.back": "Back to the library",
+  "reader.back": "Back",
   "reader.jump": "Go to the page",
   "reader.zoom": "Zoom level",
   "reader.fit.page": "Fit page",
@@ -337,7 +337,7 @@ const spanish: Catalogue = {
   "reader.failed": "No se pudo abrir el documento: {message}",
   "reader.fallback": "Abrirlo con el visor del sistema",
   // S7–S9: la obra y sus controles en la barra de la ventana.
-  "reader.back": "Volver a la biblioteca",
+  "reader.back": "Volver",
   "reader.jump": "Ir a la página",
   "reader.zoom": "Nivel de zoom",
   "reader.fit.page": "Ajustar a la página",

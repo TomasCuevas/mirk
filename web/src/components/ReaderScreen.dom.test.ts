@@ -4,7 +4,8 @@ import ReaderScreen from "./ReaderScreen.svelte";
 // @ts-expect-error the component's own source text, which carries the stylesheet it ships with
 import screenSource from "./ReaderScreen.svelte?raw";
 import type { LibraryEntry } from "../lib/library";
-import type { ReaderBar, WindowLayout } from "../lib/window";
+import type { ReaderOrigin } from "../lib/screens";
+import type { ReaderBar, ReaderZoom, WindowLayout } from "../lib/window";
 
 /**
  * The screen that opens a document, mounted.
@@ -26,12 +27,15 @@ import type { ReaderBar, WindowLayout } from "../lib/window";
  */
 const view = vi.hoisted(() => ({
   props: null as Record<string, unknown> | null,
+  /** How many times the page view was mounted: a re-created one is a re-created session. */
+  mounts: 0,
   setScale: vi.fn(),
   fitTo: vi.fn(),
 }));
 vi.mock("./ReaderPages.svelte", () => ({
   default: (_anchor: unknown, props: Record<string, unknown>) => {
     view.props = props;
+    view.mounts += 1;
     return { zoomBy: () => {}, setScale: view.setScale, fitTo: view.fitTo };
   },
 }));
@@ -113,6 +117,7 @@ afterEach(() => {
   ipc.invoke.mockClear();
   ipc.invoke.mockImplementation(async () => null);
   view.props = null;
+  view.mounts = 0;
   view.setScale.mockClear();
   view.fitTo.mockClear();
   fullscreen.set.mockClear();
@@ -120,8 +125,13 @@ afterEach(() => {
 });
 
 function render(
-  _unused?: undefined,
   overrides: Partial<LibraryEntry> = {},
+  reader: {
+    /** The screen the shell says requested this document (S17). */
+    origin?: ReaderOrigin;
+    /** The zoom the work was given, and nothing when it has none (S17, S18). */
+    initialZoom?: ReaderZoom | null;
+  } = {},
 ): {
   onClose: () => void;
   onFallback: () => void;
@@ -137,6 +147,8 @@ function render(
   const props = {
     entry: { ...entry, ...overrides },
     t,
+    origin: reader.origin ?? "library",
+    initialZoom: reader.initialZoom ?? null,
     onClose,
     onFallback,
     onBar: (bar: ReaderBar) => {
@@ -155,6 +167,18 @@ function publishedBar(bar: () => ReaderBar | null): ReaderBar {
     throw new Error("the reader publishes what the window's bar shows");
   }
   return state;
+}
+
+/**
+ * Answers the stored window layout, which is the MODE the reader draws its chrome from (S17).
+ *
+ * The reader is given it rather than measuring it, because the mode is the reader's stored choice and not a
+ * breakpoint: a wide browser whose layout is three per row must draw the narrow chrome.
+ */
+function windowMode(layout: WindowLayout): void {
+  ipc.invoke.mockImplementation(async (name: string) =>
+    name === "get_window_layout" ? layout : null,
+  );
 }
 
 describe("the reader screen", () => {
@@ -223,7 +247,7 @@ describe("the reader screen", () => {
     // A rail with no total would be a rail invented from nothing.
     ipc.invoke.mockImplementation(async (name: string) => (name === "reader_position" ? 141 : null));
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
-    const { target } = render(undefined, { pages: null });
+    const { target } = render({ pages: null });
 
     await vi.waitFor(() => expect(target.querySelector(".page")?.textContent).toBe("142"));
     expect(target.querySelector(".percent")).toBeNull();
@@ -311,34 +335,50 @@ describe("the reader screen", () => {
     expect(publishedBar(bar).total).toBe(436);
   });
 
-  it("carries the view controls in the footer, and not in the bar's state", async () => {
-    // S10: zoom and full screen are the footer's now. The bar keeps the work, the page and the window's
-    // own controls, so what the reader publishes for it no longer carries a zoom or a concentration.
-    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
-    const { target, bar } = render();
+  it("keeps the view controls in the footer at two and three per row, and up in the bar at four and in full screen", async () => {
+    // S17, and the placement the boards draw: 01 and 02 hold the zoom and the concentration control in the
+    // footer; 03 and 04 hold them in the bar, right after the page chip. The MODE decides — a wide browser
+    // showing three per row draws the narrow chrome — so the reader hands the bar the controls themselves
+    // (a snippet it owns) or nothing at all.
+    const cases = [
+      ["columns-2", false],
+      ["columns-3", false],
+      ["columns-4", true],
+      ["auto", true],
+    ] as const;
 
-    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
-    const foot = target.querySelector(".foot");
-    expect(foot?.querySelector(".zoom-button")?.textContent).toContain("reader.fit.auto");
-    expect(foot?.querySelector(".concentrate")).not.toBeNull();
-    expect(foot?.querySelector(".progress")).not.toBeNull();
+    for (const [layout, inBar] of cases) {
+      windowMode(layout);
+      source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+      const { target, bar } = render();
 
-    const state = publishedBar(bar) as unknown as Record<string, unknown>;
-    expect("zoom" in state).toBe(false);
-    expect("onConcentrate" in state).toBe(false);
+      await vi.waitFor(() => expect(view.props?.windowLayout).toBe(layout));
+
+      expect(publishedBar(bar).viewControls === null, layout).toBe(!inBar);
+      expect(target.querySelector(".foot .zoom-button") === null, layout).toBe(inBar);
+      expect(target.querySelector(".foot .concentrate") === null, layout).toBe(inBar);
+      // The reading progress stays the footer's in both drawings: no board moves it.
+      expect(target.querySelector(".foot .progress"), layout).not.toBeNull();
+
+      unmount(mounted as never);
+      mounted = null;
+    }
   });
 
-  it("publishes the zoom the page view is in, and applies what the footer chooses", async () => {
+  it("publishes the zoom the page view is in, and applies what the control chooses", async () => {
+    // Three per row: the narrow drawing, where the controls are the reader's own footer.
+    windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
     const { target } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
     const zoomButton = (): HTMLButtonElement | null =>
       target.querySelector<HTMLButtonElement>(".foot .zoom-button");
     const options = (): HTMLButtonElement[] =>
       Array.from(target.querySelectorAll<HTMLButtonElement>(".foot .zoom-menu .opt"));
 
-    expect(zoomButton()?.textContent).toContain("reader.fit.auto");
+    // S17: a reader that was never given a zoom opens pinned at 100 %, and the control says which.
+    expect(zoomButton()?.textContent).toContain("100 %");
 
     zoomButton()?.click();
     flushSync();
@@ -355,13 +395,67 @@ describe("the reader screen", () => {
     zoomButton()?.click();
     flushSync();
     options()
-      .find((option) => option.textContent?.trim() === "150%")
+      .find((option) => option.textContent?.trim() === "150 %")
       ?.click();
     flushSync();
 
     // A percentage is an instruction: it reaches the page view as a scale, and the button names it.
     expect(view.setScale).toHaveBeenCalledWith(1.5);
-    expect(zoomButton()?.textContent).toContain("150%");
+    expect(zoomButton()?.textContent).toContain("150 %");
+  });
+
+  it("opens pinned at 100 %, and hands the page view a scale and no rule", async () => {
+    // S17: *"La opcion de zoom por defecto debe ser 100% no automatico"*. A rule would re-fit the reader's
+    // own zoom away the moment the pages were measured; a scale is a scale.
+    windowMode("columns-3");
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    expect(view.props?.initialScale).toBe(1);
+    expect(view.props?.initialFit).toBeNull();
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("100 %");
+  });
+
+  it("opens at the zoom the work was given, because a supplied value wins", async () => {
+    // S18 remembers a work's zoom and hands it in here; the reader's default is only what applies when a
+    // work has none. Both halves of the vocabulary are supplied the same way.
+    windowMode("columns-3");
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render({}, { initialZoom: { kind: "percent", value: 150 } });
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    expect(view.props?.initialScale).toBe(1.5);
+    expect(view.props?.initialFit).toBeNull();
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("150 %");
+  });
+
+  it("opens under the fit rule the work was given", async () => {
+    windowMode("columns-3");
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render({}, { initialZoom: { kind: "fit", rule: "page" } });
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .zoom-button")).not.toBeNull());
+    expect(view.props?.initialFit).toBe("page");
+    expect(view.props?.initialScale).toBe(1);
+    expect(target.querySelector(".foot .zoom-button")?.textContent).toContain("reader.fit.page");
+  });
+
+  it("leaves the reader with Escape, naming the screen the shell says opened it", () => {
+    // S17: *"Al hacer escape, se debe volver a la pagina Biblioteca o Inicio, dependiendo de donde se haya
+    // abierto el lector"*. The reader never works the origin out for itself — the shell hands it the screen
+    // that requested the document, and the reader reports it back with the way out.
+    for (const origin of ["home", "library"] as const) {
+      source.openReaderDocument.mockReturnValue(new Promise(() => {}));
+      const { onClose } = render({}, { origin });
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      flushSync();
+
+      expect(onClose, origin).toHaveBeenCalledWith(origin);
+      unmount(mounted as never);
+      mounted = null;
+    }
   });
 
   // S10: the boards draw the vertical gutter only at four per row and full screen. At two and three the
@@ -411,19 +505,28 @@ describe("the reader screen", () => {
 
   it("enters concentration from the footer's control: no bar, no footer, no gutter, real fullscreen", async () => {
     // S8/S10. The window goes to REAL fullscreen, which is a different state from the stored `auto` layout:
-    // nothing here touches `set_window_layout`, and the chrome leaves while it is in force.
+    // nothing here touches `set_window_layout`, and the chrome leaves while it is in force. Three per row is
+    // the mode whose controls are the footer's (S17); the wide drawing's entry point is pinned in
+    // `App.dom.test.ts`, where the bar that draws it is mounted.
     ipc.inTauri = true;
+    windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
-    const { target } = render();
+    const { target, onClose } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".gutter")).not.toBeNull());
-    expect(target.querySelector(".foot")).not.toBeNull();
+    await vi.waitFor(() => expect(target.querySelector(".foot .concentrate")).not.toBeNull());
+    // The page view is mounted once, and it is the one the reader keeps: concentration removes chrome, not
+    // the page the reader is looking at.
+    const pageView = target.querySelector(".stage");
+    expect(pageView).not.toBeNull();
+    expect(view.mounts).toBe(1);
 
     target.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
     flushSync();
 
     expect(target.querySelector(".gutter")).toBeNull();
     expect(target.querySelector(".foot")).toBeNull();
+    expect(target.querySelector(".stage")).not.toBeNull();
+    expect(view.mounts, "the page view is not rebuilt when the chrome leaves").toBe(1);
     // The one thing left is the way out, and it names itself.
     expect(target.querySelector(".concentration")?.textContent).toContain("reader.concentration");
     expect(target.querySelector(".concentration kbd")?.textContent).toBe("Esc");
@@ -433,26 +536,29 @@ describe("the reader screen", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     flushSync();
 
-    expect(target.querySelector(".gutter")).not.toBeNull();
+    // The owner's own rule: the FIRST Escape only leaves concentration. The book stays open.
+    expect(onClose).not.toHaveBeenCalled();
     expect(target.querySelector(".foot")).not.toBeNull();
     expect(target.querySelector(".concentration")).toBeNull();
     await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(false));
   });
 
   it("offers concentration disabled outside the desktop shell, like the window controls", async () => {
+    windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
     const { target } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    await vi.waitFor(() => expect(target.querySelector(".foot .concentrate")).not.toBeNull());
     expect(target.querySelector<HTMLButtonElement>(".foot .concentrate")?.disabled).toBe(true);
   });
 
   it("leaves concentration from the pill's own control", async () => {
     ipc.inTauri = true;
+    windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
     const { target } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    await vi.waitFor(() => expect(target.querySelector(".foot .concentrate")).not.toBeNull());
     target.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
     flushSync();
 
@@ -467,10 +573,11 @@ describe("the reader screen", () => {
 
   it("reveals the way out while the pointer moves and hides it after two still seconds", async () => {
     ipc.inTauri = true;
+    windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
     const { target } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    await vi.waitFor(() => expect(target.querySelector(".foot .concentrate")).not.toBeNull());
     target.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
     flushSync();
 
@@ -492,10 +599,11 @@ describe("the reader screen", () => {
     // D: concentration ends with the reader. A window left in fullscreen after the book closed would
     // hide the shell the reader is returning to.
     ipc.inTauri = true;
+    windowMode("columns-3");
     source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
     const { target } = render();
 
-    await vi.waitFor(() => expect(target.querySelector(".stage")).not.toBeNull());
+    await vi.waitFor(() => expect(target.querySelector(".foot .concentrate")).not.toBeNull());
     target.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
     flushSync();
     await vi.waitFor(() => expect(fullscreen.set).toHaveBeenLastCalledWith(true));
@@ -581,6 +689,52 @@ describe("the reading area at each window mode", () => {
       unmount(mounted as never);
       mounted = null;
     }
+  });
+
+  it("draws a gutter column only where the board draws the gutter, and one reading column everywhere else", async () => {
+    // S17's third defect. The frame declared a gutter track AND a reading track, so wherever the gutter's
+    // element was not drawn — concentration, and also two and three per row — the stage was auto-placed into
+    // the emptied first track: the reading column was 0 px wide and the reader drew nothing at all. The
+    // owner's report was *"El modo concentracion esta ROTO. No renderiza nada"*, and this is the line.
+    const cases: readonly (readonly [WindowLayout, string])[] = [
+      ["columns-2", "minmax(0, 1fr)"],
+      ["columns-3", "minmax(0, 1fr)"],
+      ["columns-4", "56px minmax(0, 1fr)"],
+      ["auto", "88px minmax(0, 1fr)"],
+    ];
+
+    for (const [layout, tracks] of cases) {
+      const target = await open(layout);
+      const gutter = target.querySelector(".gutter") !== null;
+
+      expect(styleOf(target.querySelector(".frame")).gridTemplateColumns, layout).toBe(tracks);
+      // The two drawings are the same fact seen twice: the column exists exactly where the element does.
+      expect(gutter, layout).toBe(layout === "columns-4" || layout === "auto");
+
+      unmount(mounted as never);
+      mounted = null;
+    }
+  });
+
+  it("keeps the page view on screen when concentration removes the gutter's column", async () => {
+    // The same defect seen from the state that reported it: concentration stops drawing the gutter, which is
+    // the frame's first cell. The page the reader is looking at is not chrome and must survive the change.
+    ipc.inTauri = true;
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    windowMode("columns-3");
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.querySelector(".foot .concentrate")).not.toBeNull());
+    const before = styleOf(target.querySelector(".frame")).gridTemplateColumns;
+
+    target.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
+    flushSync();
+
+    // One reading column, and the page view the reader already had is still the one inside it.
+    expect(styleOf(target.querySelector(".frame")).gridTemplateColumns).toBe(before);
+    expect(styleOf(target.querySelector(".frame")).gridTemplateColumns).toBe("minmax(0, 1fr)");
+    expect(target.querySelector(".stage")).not.toBeNull();
+    expect(view.mounts).toBe(1);
   });
 
   it("keeps the footer's strip and its figures at the board's sizes in full screen", async () => {

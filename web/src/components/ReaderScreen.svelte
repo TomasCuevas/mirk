@@ -9,13 +9,13 @@
   // chip are drawn by `WindowBar`, which is the window's ONE strip. This screen PUBLISHES that bar state up
   // (through `onBar`) instead of owning a strip of its own, because the state behind it is the reader's:
   // the page typed in the field is clamped by this document, and the chip names the page the page view
-  // reports. The view's own controls — the zoom and the way into concentration — are this screen's footer,
-  // where the board puts them, because they act on what the reader is looking at rather than on the work.
+  // reports. The view's own controls — the zoom and the way into concentration — are this screen's too: they
+  // are drawn in the WINDOW's bar in the two wide modes and in the footer below them (S17), and in both
+  // places they are the same markup, the same state and the same handlers.
   //
   // The chrome is the board's (`design/pdf-reader-responsive/01..04`): ONE bar carries the work and the
-  // page chip, the footer carries the view's controls — zoom, full screen — and the progress, and the
-  // vertical page gutter exists only at four per row and in full screen. Concentration puts all of it
-  // away.
+  // page chip, the footer carries the reading progress, and the vertical page gutter exists only at four per
+  // row and in full screen. Concentration puts all of it away.
   import { onMount, untrack } from "svelte";
   import ReaderPages from "./ReaderPages.svelte";
   import { openReaderDocument, type ReaderSource } from "../lib/reader-source";
@@ -25,17 +25,23 @@
   import { loadWindowLayout } from "../lib/settings";
   import {
     DEFAULT_WINDOW_LAYOUT,
+    readerWideMode,
+    readerZoom,
     setWindowFullscreen,
     type ReaderBar,
     type ReaderFit,
+    type ReaderZoom,
     type WindowLayout,
   } from "../lib/window";
   import type { LibraryEntry } from "../lib/library";
+  import type { ReaderOrigin } from "../lib/screens";
   import type { Translate } from "../lib/i18n";
 
   let {
     entry,
     t,
+    origin,
+    initialZoom = null,
     onClose,
     onFallback,
     onBar,
@@ -43,8 +49,23 @@
     entry: LibraryEntry;
     /** The interface's word catalogue. */
     t: Translate;
+    /**
+     * The screen that requested this document, told by the shell (S17).
+     *
+     * The reader never works it out for itself: the shell is the component that knows which screen the card
+     * was pressed on. It is carried here so the way out can name it, which is what Escape returns to.
+     */
+    origin: ReaderOrigin;
+    /**
+     * The zoom this work was given, or nothing when it has none (S17, S18).
+     *
+     * Read once, when the reader opens: a document's zoom is decided before the reading starts, and a value
+     * arriving mid-book would be a re-fit nobody asked for. [`readerZoom`] answers with the default — pinned
+     * at 100 % — when the work has none.
+     */
+    initialZoom?: ReaderZoom | null;
     /** Leaves the reader, back to the screen it was opened from. */
-    onClose: () => void;
+    onClose: (origin: ReaderOrigin) => void;
     /** Opens the document with the system's own application, when the reader cannot lay it out. */
     onFallback: () => void;
     /** Publishes what the window's bar draws while this document is open (S7–S9). */
@@ -73,9 +94,25 @@
    * failed read keeps the default rather than refusing to open a book.
    */
   let windowLayout = $state<WindowLayout>(DEFAULT_WINDOW_LAYOUT);
+  /**
+   * The zoom the reader opens with: the work's, or 100 % pinned (S17).
+   *
+   * Read once, through `untrack`: this is the value the book opens at, not a subscription to a prop that
+   * another document's zoom could change under an open page.
+   */
+  const startZoom = untrack(() => readerZoom(initialZoom));
   /** The fit rule in force, and the percentage when the reader named one instead. */
-  let fitMode = $state<ReaderFit>("auto");
-  let pinned = $state<number | null>(null);
+  let fitMode = $state<ReaderFit>(startZoom.kind === "fit" ? startZoom.rule : "auto");
+  let pinned = $state<number | null>(startZoom.kind === "percent" ? startZoom.value : null);
+  /** The scale the page view starts at: a pinned percentage, or 1 for a rule to fit from. */
+  const initialScale = startZoom.kind === "percent" ? startZoom.value / 100 : 1;
+  /**
+   * The rule the page view starts under, or `null` when a percentage pins the zoom.
+   *
+   * A percentage is an instruction, so the view is told not to fit itself: a rule would replace the reader's
+   * own choice with whatever the area implies, the moment the pages were measured.
+   */
+  const initialFit = startZoom.kind === "fit" ? startZoom.rule : null;
   /** Whether the zoom menu is open. It is the menu's own presentation, not the reader's state. */
   let zooming = $state(false);
   /** The three fit rules the menu offers, in the order the reader meets them. */
@@ -84,7 +121,7 @@
   const ladder = [50, 70, 85, 100, 125, 150, 175, 200, 300, 400];
   /** What the button says: the rule in force, or the percentage the reader chose. */
   const zoomLabel = $derived(
-    pinned !== null ? `${pinned}%` : t(`reader.fit.${fitMode}`),
+    pinned !== null ? `${pinned} %` : t(`reader.fit.${fitMode}`),
   );
   /** Whether this page is inside the desktop shell, which is what full screen needs. */
   const inTauri = runningInTauri();
@@ -95,7 +132,16 @@
    * At two and three per row the reading area is the whole width and the paper centres with equal margins:
    * a rail beside it would take a column from the sheet it is meant to measure.
    */
-  const showGutter = $derived(windowLayout === "columns-4" || windowLayout === "auto");
+  const showGutter = $derived(readerWideMode(windowLayout));
+
+  /**
+   * S17: the view's controls go where the boards draw them, and that is the same line as the gutter's.
+   *
+   * Boards 03 and 04 put the zoom and the way into concentration in the window's bar, right after the page
+   * chip; 01 and 02 put them in the footer, beside the progress. The MODE decides rather than a breakpoint,
+   * because the mode is what sized the window.
+   */
+  const viewToolsInBar = $derived(readerWideMode(windowLayout));
 
   /**
    * S8: concentration. No chrome at all — no bar, no footer, no gutter — and the window in real
@@ -124,7 +170,7 @@
     revealPill();
   }
 
-  /** The page view's imperative handle, for the controls that live in the reader's footer. */
+  /** The page view's imperative handle, for the view controls this screen draws. */
   let pages = $state<{
     zoomBy: (direction: "in" | "out") => void;
     setScale: (value: number) => void;
@@ -192,7 +238,9 @@
   // another publish, and that publish into another render.
   $effect(() => {
     const bar: ReaderBar = {
-      onBack: onClose,
+      // The bar's way out is the reader's, told which screen the book was opened from: the shell is what
+      // returns there, and the way out cannot know it for itself.
+      onBack: () => onClose(origin),
       cover,
       title: entry.title,
       byline: entry.authors.join(", "),
@@ -201,6 +249,9 @@
       onJump: jump,
       layout: windowLayout,
       concentrating,
+      // S17: the controls themselves, or nothing when they are the footer's. The bar renders what it is
+      // given and holds none of the state behind it.
+      viewControls: viewToolsInBar ? viewControls : null,
     };
     untrack(() => onBar?.(bar));
   });
@@ -247,11 +298,15 @@
       syncActivity();
     };
     // S8: Esc leaves concentration, wherever the focus is — the reader is looking at the page, not at a
-    // control, so the way out cannot depend on what has focus.
+    // control, so the way out cannot depend on what has focus. S17: the FIRST Escape only leaves
+    // concentration, and the next one leaves the reader for the screen that opened it — the owner's own rule.
     const onKeydown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && concentrating) {
+      if (event.key !== "Escape") return;
+      if (concentrating) {
         concentrating = false;
+        return;
       }
+      onClose(origin);
     };
     // The way out is revealed by movement, which is the one gesture that says "I am still here".
     const onPointerMove = (): void => {
@@ -376,10 +431,102 @@
   });
 </script>
 
+<!--
+  S17: the view's controls, as ONE piece of markup with one set of handlers.
+
+  The mode decides where it is drawn, not the markup: in the bar at four per row and in full screen (where
+  the reader publishes it and `WindowBar` lends it the strip, right after the page chip) and in the footer at
+  two and three. That is why it is a snippet rather than two copies — the zoom menu's open state, the rule in
+  force and the fullscreen call belong to this screen, and a second copy would be a second reader.
+
+  It is declared here, before the screen, because the bar state published from the script carries it: a
+  snippet declared after markup is emitted after the code that uses it, and the reader would publish a value
+  that does not exist yet.
+-->
+{#snippet viewControls()}
+  <div class="view-tools" class:in-bar={viewToolsInBar}>
+    <div class="zoom">
+      <button
+        type="button"
+        class="zoom-button"
+        aria-haspopup="listbox"
+        aria-expanded={zooming}
+        aria-label={`${t("reader.zoom")}: ${zoomLabel}`}
+        title={`${t("reader.zoom")}: ${zoomLabel}`}
+        onclick={() => (zooming = !zooming)}
+      >
+        <span class="zoom-label">{zoomLabel}</span>
+        <span class="caret" aria-hidden="true">▾</span>
+      </button>
+      {#if zooming}
+        <div class="zoom-menu" role="listbox" aria-label={t("reader.zoom")}>
+          {#each fits as fit (fit)}
+            <button
+              type="button"
+              class="opt"
+              role="option"
+              aria-selected={pinned === null && fitMode === fit}
+              onclick={() => {
+                zooming = false;
+                chooseFit(fit);
+              }}
+            >
+              <span>{t(`reader.fit.${fit}`)}</span><span class="dot"></span>
+            </button>
+          {/each}
+          <div class="sep" role="presentation"></div>
+          {#each ladder as value (value)}
+            <button
+              type="button"
+              class="opt"
+              role="option"
+              aria-selected={pinned === value}
+              onclick={() => {
+                zooming = false;
+                choosePercent(value);
+              }}
+            >
+              <span>{value} %</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <!-- S8: the way into concentration. Four corners opening: the screen losing its frame. -->
+    <button
+      type="button"
+      class="concentrate"
+      aria-label={t("reader.concentrate")}
+      title={t("reader.concentrate")}
+      disabled={!inTauri}
+      onclick={concentrate}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M9 4H4v5" />
+        <path d="M15 4h5v5" />
+        <path d="M15 20h5v-5" />
+        <path d="M9 20H4v-5" />
+      </svg>
+    </button>
+  </div>
+{/snippet}
+
 <section class="screen" class:concentrating aria-label={entry.title}>
   <!-- S10: there is no header of its own. The work — back, cover, title, author and the page chip — lives
-       in the WINDOW's bar (`WindowBar`), published from here; the view's controls live in the footer
-       below, and the window's bar carries none of them. -->
+       in the WINDOW's bar (`WindowBar`), published from here; the view's controls are this screen's own
+       snippet, drawn in that same bar in the two wide modes and here in the footer below it (S17). -->
 
   {#if failure !== null}
     <div class="state">
@@ -406,6 +553,8 @@
           <ReaderPages
             document={source.document}
             initialPage={position ?? 0}
+            {initialScale}
+            {initialFit}
             {windowLayout}
             bind:this={pages}
             bind:currentPage
@@ -420,88 +569,14 @@
       </div>
     </div>
 
-    <!-- S10: the footer carries the view's controls — the zoom, which names the fit rule in force, and the
-         way into full screen — beside the reading progress. S8: concentration puts the footer away as well,
-         so no chrome is left at all. -->
+    <!-- S10/S17: the footer carries the reading progress, and the view's controls — the zoom, which names
+         the fit rule in force, and the way into full screen — only in the two narrow modes, where the boards
+         draw them here. S8: concentration puts the footer away as well, so no chrome is left at all. -->
     {#if !concentrating}
       <footer class="foot" class:wide={windowLayout === "auto"}>
-        <div class="foot-tools">
-          <div class="zoom">
-            <button
-              type="button"
-              class="zoom-button"
-              aria-haspopup="listbox"
-              aria-expanded={zooming}
-              aria-label={`${t("reader.zoom")}: ${zoomLabel}`}
-              title={`${t("reader.zoom")}: ${zoomLabel}`}
-              onclick={() => (zooming = !zooming)}
-            >
-              <span class="zoom-label">{zoomLabel}</span>
-              <span class="caret" aria-hidden="true">▾</span>
-            </button>
-            {#if zooming}
-              <div class="zoom-menu" role="listbox" aria-label={t("reader.zoom")}>
-                {#each fits as fit (fit)}
-                  <button
-                    type="button"
-                    class="opt"
-                    role="option"
-                    aria-selected={pinned === null && fitMode === fit}
-                    onclick={() => {
-                      zooming = false;
-                      chooseFit(fit);
-                    }}
-                  >
-                    <span>{t(`reader.fit.${fit}`)}</span><span class="dot"></span>
-                  </button>
-                {/each}
-                <div class="sep" role="presentation"></div>
-                {#each ladder as value (value)}
-                  <button
-                    type="button"
-                    class="opt"
-                    role="option"
-                    aria-selected={pinned === value}
-                    onclick={() => {
-                      zooming = false;
-                      choosePercent(value);
-                    }}
-                  >
-                    <span>{value}%</span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-
-          <!-- S8: the way into concentration. Four corners opening: the screen losing its frame. -->
-          <button
-            type="button"
-            class="concentrate"
-            aria-label={t("reader.concentrate")}
-            title={t("reader.concentrate")}
-            disabled={!inTauri}
-            onclick={concentrate}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="16"
-              height="16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M9 4H4v5" />
-              <path d="M15 4h5v5" />
-              <path d="M15 20h5v-5" />
-              <path d="M9 20H4v-5" />
-            </svg>
-          </button>
-        </div>
+        {#if !viewToolsInBar}
+          {@render viewControls()}
+        {/if}
 
         {#if percent !== null}
           <div class="progress" role="img" aria-label="{percent} % del libro leído">
@@ -581,7 +656,7 @@
   }
 
   .screen.concentrating .frame {
-    --gutter: 0px;
+    /* S17: with no gutter there is no gutter track either, and the reading column takes the whole frame. */
     max-width: none;
   }
 
@@ -608,11 +683,18 @@
      the gutter wherever the board draws one (03 and 04 put the margin against the sheet and centre the
      pair). A frame capped at the measure alone left the gutter 36 px adrift from the paper at full screen,
      which is the one thing the board's own comment forbids: "el margen va pegado a la hoja". */
+  /* S14/S17: ONE reading column, and the gutter's column added beside it only where the board draws the
+     gutter.
+
+     The track list is what draws the column, so a frame that declared both tracks everywhere put the reading
+     column in the emptied first one wherever the gutter's element was absent — concentration, and also two
+     and three per row — and a 0 px column is a reader that renders nothing. The two tracks and the gutter's
+     element are the same fact, so they are declared together. */
   .frame {
     --gutter: 0px;
     --measure: 1020px;
     display: grid;
-    grid-template-columns: var(--gutter) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     width: 100%;
     max-width: 1180px;
@@ -623,6 +705,7 @@
   /* S10: the gutter's column exists only where the board draws the gutter. */
   .frame.railed {
     --gutter: 56px;
+    grid-template-columns: var(--gutter) minmax(0, 1fr);
     max-width: calc(var(--gutter) + var(--measure));
   }
 
@@ -749,7 +832,9 @@
     font-size: 11px;
   }
 
-  .foot-tools {
+  /* The view's controls: the zoom and the way into concentration, in the footer at two and three per row
+     and in the window's bar at four per row and in full screen (S17). One box, two places. */
+  .view-tools {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -803,6 +888,16 @@
     border: 1px solid var(--line-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-modal);
+  }
+
+  /* S17: in the bar it opens DOWNWARDS — the bar is the top of the window — and it hangs from the control's
+     right edge, because the controls sit beside the window's own and a menu growing to the right would leave
+     the window. */
+  .view-tools.in-bar .zoom-menu {
+    top: 32px;
+    bottom: auto;
+    left: auto;
+    right: 0;
   }
 
   .opt {

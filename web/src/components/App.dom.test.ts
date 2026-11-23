@@ -1,11 +1,33 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
+// @ts-expect-error the component's own source text, which carries the stylesheet it ships with
+import readerSource from "./ReaderScreen.svelte?raw";
 import { DEFAULT_WINDOW_LAYOUT, gridColumns, WINDOW_LAYOUT_CHANGED_EVENT } from "../lib/window";
 import { translate } from "../lib/i18n";
 import { LIBRARY_REFRESH_MS } from "../lib/library";
 
 const english = translate("en");
+
+/**
+ * The reader's own stylesheet, installed where the cascade can see it.
+ *
+ * The shell's reader draws its chrome with the stylesheet in `ReaderScreen.svelte`, and the Svelte plugin
+ * emits that CSS as a separate module which this project's test setup stubs. A geometry question asked of a
+ * reader mounted by the shell — how many columns its reading area has — would therefore read nothing at all,
+ * so the component's own text is installed here, exactly as `ReaderScreen.dom.test.ts` does it.
+ */
+function installStyles(source: string): void {
+  const block = /<style>([\s\S]*?)<\/style>/.exec(source);
+  if (block === null) {
+    throw new Error("the component's styles live in its <style> block");
+  }
+  const sheet = window.document.createElement("style");
+  sheet.textContent = block[1];
+  window.document.head.append(sheet);
+}
+
+installStyles(readerSource);
 
 /**
  * The reader's two heavy neighbours, stubbed for the tests that open a document.
@@ -1016,6 +1038,101 @@ describe("the reader in the window's bar", () => {
     expect(window.document.querySelector(".gutter")).toBeNull();
     expect(window.document.querySelector(".concentration")).toBeNull();
     expect(readerFullscreen.set).toHaveBeenLastCalledWith(false);
+  });
+
+  it("draws the view's controls in the bar at four per row, right after the page chip", async () => {
+    // S17 and the boards' placement: 03 and 04 put the zoom and the way into concentration in the bar, and
+    // the footer keeps the reading progress. The click reaches them through the bar the shell draws.
+    fakeDesktop({ get_window_layout: "columns-4" });
+    component = shell.mount();
+    await settle();
+    await openReader();
+
+    const zoom = header().querySelector<HTMLButtonElement>(".zoom-button");
+    // S17: the reader opens pinned at 100 %, and the control says which — not "Automático".
+    expect(zoom?.textContent).toContain("100 %");
+    expect(header().querySelector(".concentrate")).not.toBeNull();
+
+    const order = Array.from(header().querySelectorAll("button")).map(
+      (button) => button.className.split(" ")[0],
+    );
+    // Back, the page chip, the view's two controls — and then the window's own four.
+    expect(order.slice(0, 4)).toEqual(["back", "jump", "zoom-button", "concentrate"]);
+    expect(order).toHaveLength(8);
+
+    // The footer is the progress's in both drawings, and holds nothing to press here.
+    expect(window.document.querySelector(".foot .progress")).not.toBeNull();
+    expect(window.document.querySelector(".foot .zoom-button")).toBeNull();
+  });
+
+  it("keeps the reading column whole when concentration removes the gutter", async () => {
+    // S17's third defect, *"El modo concentracion esta ROTO. No renderiza nada"*: the frame declared a gutter
+    // track and a reading track, so the moment the gutter's element left — concentration does exactly that —
+    // the stage was auto-placed into the emptied first track and the page drew into a 0 px column.
+    fakeDesktop({ get_window_layout: "columns-4" });
+    component = shell.mount();
+    await settle();
+    await openReader();
+
+    expect(window.document.querySelector(".gutter")).not.toBeNull();
+    expect(window.document.querySelector(".stage")).not.toBeNull();
+    const frame = window.document.querySelector(".frame");
+    if (frame === null) throw new Error("the reader draws its frame");
+    expect(window.getComputedStyle(frame).gridTemplateColumns).toBe("56px minmax(0, 1fr)");
+
+    header().querySelector<HTMLButtonElement>(".concentrate")?.click();
+    await settle();
+
+    // The chrome leaves…
+    expect(window.document.querySelector("header")).toBeNull();
+    expect(window.document.querySelector(".gutter")).toBeNull();
+    // …and the reading column takes the whole frame: one track, with the page still inside it.
+    expect(window.getComputedStyle(frame).gridTemplateColumns).toBe("minmax(0, 1fr)");
+    expect(window.document.querySelector(".stage")).not.toBeNull();
+  });
+
+  it("leaves the reader with Escape, back to the screen that opened it", async () => {
+    // S17: *"Al hacer escape, se debe volver a la pagina Biblioteca o Inicio, dependiendo de donde se haya
+    // abierto el lector"*. The shell captures the origin when the reader opens, so the way out returns there
+    // even if something else moved the shell while the book was open.
+    fakeDesktop();
+    component = shell.mount();
+    await settle();
+    await openReader();
+    expect(window.location.hash).toBe("#/library");
+
+    // The tray's own navigation can move the shell behind the reader; the reader's way out does not follow it.
+    window.location.hash = "#/settings";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await settle();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await settle();
+
+    expect(window.document.querySelector(".reading-pane")).toBeNull();
+    expect(window.location.hash).toBe("#/library");
+  });
+
+  it("leaves concentration with the first Escape and the reader with the second", async () => {
+    // The owner's own rule for the two keys in the one state where they mean two things.
+    fakeDesktop();
+    component = shell.mount();
+    await settle();
+    await openReader();
+
+    window.document.querySelector<HTMLButtonElement>(".foot .concentrate")?.click();
+    await settle();
+    expect(window.document.querySelector("header")).toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await settle();
+    expect(window.document.querySelector("header")).not.toBeNull();
+    expect(window.document.querySelector(".reading-pane")).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await settle();
+    expect(window.document.querySelector(".reading-pane")).toBeNull();
+    expect(window.location.hash).toBe("#/library");
   });
 
   it("lands the page view on the page the bar asks for", async () => {

@@ -53,6 +53,7 @@
   let {
     document: pdf,
     initialScale = 1,
+    initialFit = "auto",
     overscan = DEFAULT_OVERSCAN,
     maxWindowPages = DEFAULT_WINDOW_PAGES,
     initialPage = 0,
@@ -68,6 +69,15 @@
     document: ReaderDocument;
     /** The zoom the reader starts at. */
     initialScale?: number;
+    /**
+     * The fit rule the view starts under, or `null` when it starts at a scale nobody may re-fit.
+     *
+     * `auto` is the default because that is what this view does when nobody says otherwise: it fills the
+     * area the window gives it. The reader hands `null` when a percentage pins the zoom — the reader's own
+     * choice is not an estimate to be corrected, and a fit pass would replace it the moment the pages are
+     * measured.
+     */
+    initialFit?: ReaderFit | null;
     /** How far above and below the viewport a page is still worth drawing. */
     overscan?: number;
     /**
@@ -106,8 +116,9 @@
     /**
      * The zoom this page view is drawing at, reported whenever it changes.
      *
-     * The controls live in the reader's footer, so the level has to travel to it; the scale itself stays
-     * here, because the layout is derived from it.
+     * The controls belong to the screen, and they are drawn in the window's bar or in the screen's footer
+     * (S17), so the level has to travel to them; the scale itself stays here, because the layout is derived
+     * from it.
      */
     onScaleChange?: (scale: number) => void;
     /**
@@ -248,7 +259,7 @@
    */
   let fittedFor: string | null = null;
   /** The fit rule in force, or `null` while a percentage pins the scale. */
-  let fitRule = $state<ReaderFit | null>("auto");
+  let fitRule = $state<ReaderFit | null>(untrack(() => initialFit));
 
   /**
    * The rule the wheel and the page keys follow.
@@ -462,12 +473,21 @@
     pageTurn(event.deltaY > 0 ? 1 : -1);
   }
 
-  /** The keyboard equivalent of the wheel, for the same rule. */
+  /**
+   * The keyboard equivalent of the wheel, for the same rule.
+   *
+   * Under the page fit the sheet has nowhere to scroll, so the vertical arrows turn pages exactly as the
+   * wheel does and the browser's own scrolling is taken away; under any other rule the sheet is taller than
+   * the area and the keys are left to scroll it, which is the honest way to read it. Page Down and Page Up
+   * mean the same thing as down and up here, and neither is a scroll a fitted page could perform.
+   */
   function onKeydown(event: KeyboardEvent): void {
     if (fittedRule !== "page") return;
-    if (event.key !== "PageDown" && event.key !== "PageUp") return;
+    const forward = event.key === "PageDown" || event.key === "ArrowDown";
+    const back = event.key === "PageUp" || event.key === "ArrowUp";
+    if (!forward && !back) return;
     event.preventDefault();
-    pageTurn(event.key === "PageDown" ? 1 : -1);
+    pageTurn(forward ? 1 : -1);
   }
 
   function onScroll(): void {
@@ -509,7 +529,7 @@
   }
 
   /**
-   * Zooms the page view from outside, for the controls that live in the reader's footer.
+   * Zooms the page view from outside, for the screen's own view controls.
    *
    * Exported rather than lifted: the scale belongs to this component because the layout is derived from
    * it, and a copy in the parent would be a second source of truth for the same number.

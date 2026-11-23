@@ -102,8 +102,10 @@
 
   S10 of `odd/tasks/ui-0.3.0.md` makes it the reader's bar too: while a document is open, the work — the
   way back, its cover, its title and author, and the page chip — takes the wordmark's place, with the
-  window's own controls after it. ONE strip, and the view's controls are NOT here: zoom and full screen
-  live in the reader's footer, where they have the width a long title needs. The measurements are the
+  window's own controls after it. ONE strip. S17 adds the view's own controls, and it does so as a value the
+  reader publishes: in the two wide modes — four per row and full screen — the boards draw the zoom and the
+  way into concentration here, right after the page chip, and in the narrow ones they are the reader's
+  footer. The bar therefore renders what it is handed and holds none of that state. The measurements are the
   boards' (`design/pdf-reader-responsive/01..04`): a 44 px strip, 28 px controls, a 26 px chip, a 24 × 30
   cover, a 30 px title/author block matching it, a 13 px title and an 11 px byline. Board 01 changes only
   the work's block — two per row drops the author and draws the title at 12 px over two lines — and it is
@@ -164,8 +166,7 @@
 
     <!-- S10: the page chip. It is the data — where the reader is and how long the book is — in tabular
          figures, and one press opens the field that changes it. It is the LAST of the work's pieces,
-         immediately before the window's own controls: the board puts it right before the zoom, and the
-         zoom moved to the footer, so "after the title" is where the board's order leaves it. -->
+         immediately before the view's controls in the wide modes and the window's own controls. -->
     {#if asking}
       <form
         class="ask"
@@ -200,6 +201,13 @@
           <span class="jump-sep">/</span><span class="jump-of">{chip.total}</span>
         {/if}
       </button>
+    {/if}
+
+    <!-- S17: the view's controls, in the two wide modes: the boards draw the zoom and the way into
+         concentration here, immediately after the page chip. The reader owns the markup and the handlers;
+         the bar lends the strip. -->
+    {#if work.viewControls !== null}
+      {@render work.viewControls()}
     {/if}
 
     <!-- One rule of separation between the reader's controls and the window's own. -->

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { catalogues } from "./i18n";
 import {
+  DEFAULT_READER_ZOOM,
   DEFAULT_WINDOW_LAYOUT,
   autoFitRule,
   gridCardMinimum,
@@ -11,12 +12,15 @@ import {
   libraryPageSize,
   loadWindowPreset,
   navMode,
+  readerWideMode,
+  readerZoom,
   RESTORE_WINDOW_LAYOUT,
   setWindowFullscreen,
   WINDOW_LAYOUT_CHANGED_EVENT,
   windowControls,
   windowLayouts,
   type PresetInvoke,
+  type ReaderZoom,
 } from "./window";
 
 /**
@@ -273,6 +277,70 @@ describe("the fit an automatic zoom resolves to", () => {
   it("answers one of the two fitted rules for every layout there is", () => {
     for (const layout of windowLayouts) {
       expect(["page", "width"]).toContain(autoFitRule(layout));
+    }
+  });
+});
+
+/**
+ * S17 of `odd/tasks/ui-0.3.0.md`: two of the four modes are the reader's wide drawing.
+ *
+ * Boards 03 and 04 — four per row and full screen — draw the page's gutter against the sheet and keep the
+ * zoom and the concentration control up in the window's bar. Boards 01 and 02, the narrow ones, draw
+ * neither. The line is the MODE rather than a breakpoint, so the reader's own drawing follows the window
+ * the reader chose: a wide browser showing three per row must not draw the wide chrome.
+ */
+describe("the reader's wide modes", () => {
+  it("draws the wide chrome at four per row and in full screen", () => {
+    expect(readerWideMode("columns-4")).toBe(true);
+    expect(readerWideMode("auto")).toBe(true);
+  });
+
+  it("keeps the narrow chrome at two and three per row", () => {
+    expect(readerWideMode("columns-2")).toBe(false);
+    expect(readerWideMode("columns-3")).toBe(false);
+  });
+
+  // The two drawings are one line, not two: a layout this build adds must answer it, or half the reader
+  // would follow a mode nobody classified.
+  it("answers with a boolean for every layout there is", () => {
+    for (const layout of windowLayouts) {
+      expect(typeof readerWideMode(layout), layout).toBe("boolean");
+    }
+  });
+});
+
+/**
+ * S17: the zoom a reader that was never given one opens at is 100 %, not a fit rule.
+ *
+ * The owner's report: *"La opcion de zoom por defecto debe ser 100% no automatico"*. "Automático" resized
+ * the sheet to whatever the window implied, so the same book opened at a different size in another
+ * window; a pinned percentage is the same size everywhere. S18 will remember a work's zoom and hand it in
+ * here — the supplied value wins, and this default is only what applies when there is none.
+ */
+describe("the zoom a reader opens at", () => {
+  it("opens pinned at 100 % when nothing was supplied", () => {
+    expect(DEFAULT_READER_ZOOM).toEqual({ kind: "percent", value: 100 });
+    expect(readerZoom(null)).toEqual({ kind: "percent", value: 100 });
+    expect(readerZoom(undefined)).toEqual({ kind: "percent", value: 100 });
+  });
+
+  it("keeps the percentage a work was given", () => {
+    const stored: ReaderZoom = { kind: "percent", value: 150 };
+    expect(readerZoom(stored)).toBe(stored);
+  });
+
+  it("keeps a fit rule a work was given, automatic included", () => {
+    for (const rule of ["page", "width", "auto"] as const) {
+      const stored: ReaderZoom = { kind: "fit", rule };
+      expect(readerZoom(stored)).toBe(stored);
+    }
+  });
+
+  // A stored 0, a negative or a NaN is not a zoom: `clampScale` would have to invent one, so the default
+  // is what opens instead of a book at nothing.
+  it("falls back to the default for a percentage that is not a zoom", () => {
+    for (const value of [0, -120, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(readerZoom({ kind: "percent", value }), String(value)).toBe(DEFAULT_READER_ZOOM);
     }
   });
 });

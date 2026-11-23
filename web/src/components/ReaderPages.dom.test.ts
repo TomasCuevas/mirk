@@ -11,7 +11,6 @@ import {
   type ReaderRenderOptions,
 } from "../lib/reader-pages";
 import type { WindowLayout } from "../lib/window";
-
 /**
  * The continuous page view, in a simulated browser.
  *
@@ -264,6 +263,9 @@ function mountReader(
     onPageChange?: (page: number) => void;
     jumpToPage?: number | null;
     initialPage?: number;
+    /** The zoom the view was told to start at, and whether it may fit itself to the area (S17). */
+    initialScale?: number;
+    initialFit?: "page" | "width" | "auto" | null;
     /** The window's mode, which `auto` resolves against (S11). */
     windowLayout?: WindowLayout;
   } = {},
@@ -281,6 +283,8 @@ function mountReader(
       onPageChange: props.onPageChange,
       jumpToPage: props.jumpToPage ?? null,
       initialPage: props.initialPage ?? 0,
+      initialScale: props.initialScale,
+      initialFit: props.initialFit,
       windowLayout: props.windowLayout ?? "auto",
       onScaleChange: (value: number) => zooms.push(value),
       },
@@ -461,6 +465,61 @@ describe("the continuous page view", () => {
     await settle();
 
     expect(pagesOnScreen(target)[0]).toBe("1");
+  });
+
+  it("turns one page at a time with the vertical arrows under Fit Page, and scrolls under the others", async () => {
+    // S17: the owner's second defect — *"Cuando se esta en modo 'Ajustar a la pagina', al desplazarse con
+    // las flechas, se debe pasar entre paginas, no ir haciendo scroll... poco a poco"*. A fitted page has
+    // nowhere to scroll, so the arrows do what the wheel already did; under a fit that leaves the sheet
+    // taller than the area, scrolling is the honest behaviour and the keys stay the browser's.
+    const world = fakeDocument();
+    const seen: number[] = [];
+    const target = mountReader(world.document, { onPageChange: (page) => seen.push(page) });
+    await settle();
+
+    (component as unknown as { fitTo: (mode: "page") => void }).fitTo("page");
+    await settle();
+
+    const scroller = target.querySelector<HTMLElement>(".scroller");
+    if (scroller === null) throw new Error("no scroller");
+    const press = (key: string): boolean => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      scroller.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(press("ArrowDown"), "the scroller handles it, so the browser does not").toBe(true);
+    await settle();
+    expect(pagesOnScreen(target)[0]).toBe("2");
+    expect(seen.at(-1)).toBe(1);
+
+    expect(press("ArrowUp")).toBe(true);
+    await settle();
+    expect(pagesOnScreen(target)[0]).toBe("1");
+
+    (component as unknown as { fitTo: (mode: "width") => void }).fitTo("width");
+    await settle();
+
+    expect(press("ArrowDown"), "a taller sheet is scrolled, not turned").toBe(false);
+    await settle();
+    expect(pagesOnScreen(target)[0]).toBe("1");
+  });
+
+  it("draws at the scale it was handed, and does not fit a page it was given no rule for", async () => {
+    // S17: the reader opens pinned at 100 %, so the page view is handed a scale and no rule — and a fit
+    // pass would immediately replace the reader's own choice with whatever the area implies.
+    const world = fakeDocument();
+    const target = mountReader(world.document, { initialScale: 1.5, initialFit: null });
+    await settle();
+    measureColumn(target, 300, 400);
+    await settle();
+
+    expect(world.renders[0]).toMatchObject({ page: 1, scale: 1.5 });
+    expect(world.renders[0].canvasWidth).toBe(450);
+    // …and nothing re-fits it once the pages are measured: a pinned scale is the reader's, and a fit pass
+    // over it would be the reader's own choice replaced by the area's.
+    expect(zooms.at(-1)).toBe(1.5);
+    expect(world.renders.every((call) => call.scale === 1.5)).toBe(true);
   });
 
   it("brings a page to the top of the viewport when the screen asks for it", async () => {

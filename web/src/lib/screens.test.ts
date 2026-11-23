@@ -12,6 +12,7 @@ import {
   isScreen,
   isSettingsSection,
   navbarScreen,
+  readerOrigin,
   screenFromHash,
   screenLabel,
   screens,
@@ -88,6 +89,34 @@ describe("the suggestions screen's own address", () => {
     // A hash that merely resembles it is still not a destination: it falls back to Inicio.
     expect(viewFromHash("#/suggestion")).toEqual({ kind: "screen", screen: "home" });
     expect(viewFromHash("#/suggestions/more")).toEqual({ kind: "screen", screen: "home" });
+  });
+});
+
+/**
+ * S17 of `odd/tasks/ui-0.3.0.md`: a document is opened from Inicio or from Biblioteca, and Escape leaves the
+ * reader for the screen it came from.
+ *
+ * The shell knows which screen requested the document — the reader must not guess it — so it carries the
+ * origin into the reader as a value of its own. A category list IS Inicio: the owner's rule names the page,
+ * and the list is a view of it. The queue is Biblioteca's business for the same reason, and Ajustes cannot
+ * request a document at all, so an answer is still owed rather than a third case.
+ */
+describe("the screen a document was opened from", () => {
+  it("names Inicio and Biblioteca as they are", () => {
+    expect(readerOrigin({ kind: "screen", screen: "home" })).toBe("home");
+    expect(readerOrigin({ kind: "screen", screen: "library" })).toBe("library");
+  });
+
+  it("belongs to the screen that holds it: a category list is Inicio, the queue is Biblioteca", () => {
+    expect(readerOrigin({ kind: "category", category: "inProgress" })).toBe("home");
+    expect(readerOrigin({ kind: "suggestions" })).toBe("library");
+  });
+
+  // No document is opened from Ajustes, and inventing a third origin would give the reader a screen that
+  // is not one of the two the rule names.
+  it("answers with one of its two screens for a view that cannot open a document", () => {
+    expect(readerOrigin({ kind: "settings", section: "app" })).toBe("home");
+    expect(readerOrigin({ kind: "screen", screen: "settings" })).toBe("home");
   });
 });
 

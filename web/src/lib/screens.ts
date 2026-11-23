@@ -170,6 +170,27 @@ export function navbarScreen(view: View): Screen {
   }
 }
 
+/**
+ * The screen a document was opened from (S17 of `odd/tasks/ui-0.3.0.md`).
+ *
+ * The owner's rule is *"Al hacer escape, se debe volver a la pagina Biblioteca o Inicio, dependiendo de
+ * donde se haya abierto el lector"*, so the reader carries one of these two and never works it out for
+ * itself: the shell is the component that knows which screen requested the document.
+ */
+export type ReaderOrigin = "home" | "library";
+
+/**
+ * The origin of a document opened while `view` was on screen.
+ *
+ * A category list and the queue are views OF a navbar screen — Inicio's and Biblioteca's — and that parent
+ * is the page the owner's rule names, so both answer with it instead of inventing a third destination. A
+ * document cannot be opened from Ajustes at all; answering `home` for it is still owed, because the
+ * alternative would be an origin the rule does not have.
+ */
+export function readerOrigin(view: View): ReaderOrigin {
+  return navbarScreen(view) === "library" ? "library" : "home";
+}
+
 /** The name of one settings section, as the index and the sub-screen's own heading show it. */
 export function settingsSectionTitle(section: SettingsSection, t: Translate): string {
   return t(`settings.${section}.title`);
