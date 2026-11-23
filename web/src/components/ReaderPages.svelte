@@ -3,11 +3,10 @@
   //
   // It opens nothing. The document arrives as a prop (`ReaderDocument`, which `PDFDocumentProxy`
   // satisfies), so this component cannot name a file, a document id, a native reading session or a
-  // transport, and it
-  // registers no command. Its only consumer today is the DEBUG-ONLY fixture page
-  // (`web/src/components/ReaderFixture.svelte`), whose document comes from the embedded fixture through
-  // the bounded fixture commands; production wiring waits for the real document transport, which is
-  // unresolved (T1). Nothing in the application shell imports this file.
+  // transport, and it registers no command. Its consumer is the reader screen, which opens the document and
+  // hands it over; the reading area's geometry arrives from the same screen as CSS custom properties
+  // (`--measure`, `--gutter`, `--reading-pad-start`), so this file cannot invent a width the window did not
+  // give it.
   //
   // What it owns is the reading surface: the stack of pages, which of them exist as canvases, the zoom,
   // and the honest state of each page. The decisions behind that — layout, the visible window, the render
@@ -159,6 +158,15 @@
 
   let scroller: HTMLDivElement | undefined = $state();
   let stack: HTMLDivElement | undefined = $state();
+  /**
+   * The reading column: the box the sheet centres in, and the width the fit rules measure.
+   *
+   * It is not the scroller. The scroller is the whole reading area — it scrolls and takes the wheel anywhere
+   * inside it, margins included (S19) — so its own width is the window's; a fit that read it would draw the
+   * sheet as wide as the margins it centres in. The column's width is decided by the area and the board's
+   * measure, never by the sheet, so this measurement cannot become the fixed point the old fit was.
+   */
+  let column: HTMLDivElement | undefined = $state();
 
   /**
    * The current document's session: its proxy cache, its measurements and its render set. A replacement
@@ -334,6 +342,15 @@
     return stack?.offsetTop ?? 0;
   }
 
+  /**
+   * The width the sheet may fill: the reading column's, or `0` before the column exists.
+   *
+   * Read from the column and never from the scroller — see the comment on `column`.
+   */
+  function columnWidth(): number {
+    return column?.clientWidth ?? 0;
+  }
+
   function canvasKey(atGeneration: number, pageNumber: number): string {
     return `${atGeneration}:${pageNumber}`;
   }
@@ -496,7 +513,7 @@
     restores.invalidate();
     scrollTop = scroller.scrollTop - stackOrigin();
     viewportHeight = scroller.clientHeight;
-    viewportWidth = scroller.clientWidth;
+    viewportWidth = columnWidth();
     // The window is computed here rather than read from the derived one: the derived value updates after
     // this handler, and a report that waited for it would depend on the flush that has already failed once.
     if (layout !== null) {
@@ -665,22 +682,47 @@
     });
   });
 
+  /**
+   * Whether something else already owns the keyboard.
+   *
+   * The reading area takes the focus when a document opens, so the arrows page it without a click (S19).
+   * Two things keep it: a field — the page chip's field is where the reader types — and an open menu, which
+   * has already said the keys are its own (the zoom's listbox is the one this reader draws). Pulling the
+   * focus out from under either would swallow the keys the reader is using to say what they want.
+   */
+  function keyboardElsewhere(): boolean {
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active instanceof HTMLElement) {
+      if (active.matches("input, textarea, select") || active.isContentEditable) return true;
+    }
+    return document.querySelector('[aria-expanded="true"]') !== null;
+  }
+
   onMount(() => {
     const measure = (): void => {
       if (scroller === undefined) return;
       viewportHeight = scroller.clientHeight;
-    viewportWidth = scroller.clientWidth;
+      viewportWidth = columnWidth();
       scrollTop = scroller.scrollTop - stackOrigin();
     };
     measure();
 
+    // The reader opened a document to read it, so the keys belong to the pages the moment they are on
+    // screen: the scroller is the element with the overflow and the keydown listener, which makes it the
+    // element that has to hold the focus. `preventScroll` keeps the area where the reader found it.
+    if (!keyboardElsewhere()) scroller?.focus({ preventScroll: true });
+
     // A window resize or a layout change moves the viewport without a scroll; a browser without
-    // ResizeObserver simply relies on the scroll listener rather than failing to mount the reader.
+    // ResizeObserver simply relies on the scroll listener rather than failing to mount the reader. Both
+    // boxes are watched, because they answer different questions: the scroller's box is the height of the
+    // area, and the column's width follows the gutter and the measure a mode change publishes — a change
+    // that can leave the scroller's own width untouched.
     const observer =
       typeof ResizeObserver === "function" && scroller !== undefined
         ? new ResizeObserver(measure)
         : null;
     if (observer !== null && scroller !== undefined) observer.observe(scroller);
+    if (observer !== null && column !== undefined) observer.observe(column);
 
     return () => {
       live = false;
@@ -722,62 +764,70 @@
     onwheel={onWheel}
     onkeydown={onKeydown}
   >
-    {#if loadFailure !== null}
-      <p class="load-failure" role="alert">This document cannot be shown: {loadFailure}</p>
-    {:else if layout === null || plan === null || session === null}
-      <p class="measuring" role="status">Measuring the document's pages…</p>
-    {:else}
-      {#if estimateNote !== null}
-        <p class="estimate" role="note">{estimateNote}</p>
-      {/if}
-      <div
-        class="stack"
-        bind:this={stack}
-        style:height={`${layout.height}px`}
-        style:width={`${layout.width}px`}
-      >
-        {#each boxes as box (pageKey(box.page))}
+    <!-- The sheet's field and the column it centres in, laid out here rather than by the screen: the
+         margins around the sheet have to be inside the scroll surface, or a wheel over them reaches an
+         element that listens for nothing (S19). The screen publishes the reading measure and the gutter's
+         column through `--measure`, `--gutter` and the pad, so no width is computed twice. -->
+    <div class="field">
+      <div class="column" bind:this={column}>
+        {#if loadFailure !== null}
+          <p class="load-failure" role="alert">This document cannot be shown: {loadFailure}</p>
+        {:else if layout === null || plan === null || session === null}
+          <p class="measuring" role="status">Measuring the document's pages…</p>
+        {:else}
+          {#if estimateNote !== null}
+            <p class="estimate" role="note">{estimateNote}</p>
+          {/if}
           <div
-            class="slot"
-            data-page={box.page}
-            style:top={`${box.top}px`}
-            style:left={`${box.left}px`}
-            style:width={`${box.width}px`}
-            style:height={`${box.height}px`}
+            class="stack"
+            bind:this={stack}
+            style:height={`${layout.height}px`}
+            style:width={`${layout.width}px`}
           >
-            <!-- A drawn page IS an image, and its number is its only accessible name: `role="img"` is the
-                 correct role for it. Svelte's heuristic flags a canvas because a canvas may hold
-                 interactive fallback content, which this one never does. -->
-            <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
-            <canvas
-              use:canvasSlot={{ generation: sessionGeneration, page: box.page }}
-              role="img"
-              aria-label={`Page ${box.page}`}
-            ></canvas>
-            {#if failureFor(box.page) !== null}
-              <div class="page-failure" role="alert">
-                <p>Page {box.page} could not be drawn: {failureFor(box.page)}</p>
-                <button
-                  type="button"
-                  class="retry"
-                  aria-label={`Retry page ${box.page}`}
-                  onclick={() => session?.retry(box.page)}>Try again</button
-                >
+            {#each boxes as box (pageKey(box.page))}
+              <div
+                class="slot"
+                data-page={box.page}
+                style:top={`${box.top}px`}
+                style:left={`${box.left}px`}
+                style:width={`${box.width}px`}
+                style:height={`${box.height}px`}
+              >
+                <!-- A drawn page IS an image, and its number is its only accessible name: `role="img"` is the
+                     correct role for it. Svelte's heuristic flags a canvas because a canvas may hold
+                     interactive fallback content, which this one never does. -->
+                <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+                <canvas
+                  use:canvasSlot={{ generation: sessionGeneration, page: box.page }}
+                  role="img"
+                  aria-label={`Page ${box.page}`}
+                ></canvas>
+                {#if failureFor(box.page) !== null}
+                  <div class="page-failure" role="alert">
+                    <p>Page {box.page} could not be drawn: {failureFor(box.page)}</p>
+                    <button
+                      type="button"
+                      class="retry"
+                      aria-label={`Retry page ${box.page}`}
+                      onclick={() => session?.retry(box.page)}>Try again</button
+                    >
+                  </div>
+                {:else if !isDrawn(box.page)}
+                  <div class="page-loading" role="status">
+                    <span class="pulse" aria-hidden="true"></span>
+                    <span
+                      >{isDrawing(box.page)
+                        ? `Drawing page ${box.page}…`
+                        : `Waiting to draw page ${box.page}…`}</span
+                    >
+                  </div>
+                {/if}
               </div>
-            {:else if !isDrawn(box.page)}
-              <div class="page-loading" role="status">
-                <span class="pulse" aria-hidden="true"></span>
-                <span
-                  >{isDrawing(box.page)
-                    ? `Drawing page ${box.page}…`
-                    : `Waiting to draw page ${box.page}…`}</span
-                >
-              </div>
-            {/if}
+            {/each}
           </div>
-        {/each}
+        {/if}
       </div>
-    {/if}
+    </div>
   </div>
 </section>
 
@@ -828,10 +878,14 @@
     /* The stack's `offsetTop` is measured against this element, which is how the reader knows how much
        content — the estimation note — sits above the stack. */
     position: relative;
+    /* The gutter's column at the leading edge, which the screen publishes: the surface covers the WHOLE
+       reading area, margin included, so a wheel over the margin lands on this box instead of on an element
+       that listens for nothing (S19). No horizontal padding is guessed here — the sheet's own margins are
+       the column's, below, so a mode change moves one number. */
+    padding-inline-start: var(--gutter, 0px);
     /* No vertical padding: the stack's own padding is part of the layout, so `scrollTop` and the page
        coordinates share one origin. Padding here would shift every window and zoom-anchor decision by
        that amount, enough to miss a page entering the last pixels of the viewport. */
-    padding: 0;
     /* No background of its own: the paper floats on the application's canvas. The gradient that used to
        be here painted a lighter panel around the page, which read as a frame wider than the paper and as
        the reason a wide window looked like a page inside a box inside a window. */
@@ -845,8 +899,32 @@
     height: 0;
   }
 
+  /* The field the sheet sits in: as wide as the reading measure at most, centred in the surface. The measure
+     is the screen's — the paper's widest area — so the sheet's maximum size is a property of the window and
+     never of the surface it is stretched over. */
+  .field {
+    max-width: var(--measure, 100%);
+    margin-inline: auto;
+  }
+
+  /* The reading column: the field less the sheet's margins, which are the board's 20 px and none at the
+     leading edge where the gutter's column is glued to the paper. It is the box the sheet centres in and the
+     width a `width` fit fills — so it is the element the fit measures, and it is deliberately NOT sized by
+     the layout the fit produces. */
+  .column {
+    --pad-start: var(--reading-pad-start, 20px);
+    --pad-end: 20px;
+    margin-inline-start: var(--pad-start);
+    margin-inline-end: var(--pad-end);
+  }
+
+  /* The scroller is the surface the reader reads on, not a control. A ring around it drew a rectangle at the
+     reading column's size — wider than the sheet it surrounds — which is the border the owner saw when the
+     arrows started working (S19). The page change is what a sighted keyboard reader gets as feedback, and
+     the position live region above says the same thing to a screen reader, so the surface adds nothing of
+     its own. */
   .scroller:focus-visible {
-    outline-offset: -2px;
+    outline: none;
   }
 
   .measuring,

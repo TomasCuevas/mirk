@@ -919,22 +919,43 @@ describe("the reading area at each window mode", () => {
     return window.getComputedStyle(element);
   }
 
-  it("draws the page's margin per the board: 20 px without a gutter, none beside it", async () => {
-    const cases: readonly (readonly [WindowLayout, string])[] = [
-      ["columns-2", "20px"],
-      ["columns-3", "20px"],
-      ["columns-4", "0px"],
-      ["auto", "0px"],
+  it("stretches the pages' scroll surface over the whole reading area, margins included", async () => {
+    // S19: the margins around the sheet belonged to the stage, which listens for nothing, so a wheel beside
+    // the page did nothing at all. The stage takes the body's whole box now — the reading area, not the
+    // reading column — and the page view fills it, so the box a wheel lands on anywhere in the area is the
+    // surface. The column the fit measures is drawn inside, and stays the board's measure.
+    const target = await open("columns-2");
+    const stage = styleOf(target.querySelector(".stage"));
+
+    expect(stage.position).toBe("absolute");
+    expect(stage.top).toBe("0px");
+    expect(stage.right).toBe("0px");
+    expect(stage.bottom).toBe("0px");
+    expect(stage.left).toBe("0px");
+    // The box it is placed against: the reading area between the bar and the footer.
+    expect(styleOf(target.querySelector(".body")).position).toBe("relative");
+  });
+
+  it("publishes the reading area's margin per the board: 20 px without a gutter, none beside it", async () => {
+    // The board draws the sheet's side margin as 20 px, and none at the leading edge where the gutter's
+    // column is glued to the paper (`03` and `04` draw `padding: 16px 20px 16px 0`). The page view turns the
+    // values published here into the reading column it centres the sheet in: the measure caps it, the gutter
+    // becomes the surface's leading padding, and the leading margin gives way to it.
+    const cases: readonly (readonly [WindowLayout, string, string])[] = [
+      ["columns-2", "20px", "0px"],
+      ["columns-3", "20px", "0px"],
+      ["columns-4", "0px", "56px"],
+      ["auto", "0px", "88px"],
     ];
 
-    for (const [layout, left] of cases) {
+    for (const [layout, start, gutter] of cases) {
       const target = await open(layout);
-      const stage = styleOf(target.querySelector(".stage"));
+      const frame = styleOf(target.querySelector(".frame"));
 
-      expect(stage.paddingLeft, layout).toBe(left);
-      expect(stage.paddingRight, layout).toBe("20px");
-      // The air above the sheet is the stack's own band, not a second one here (S14).
-      expect(stage.paddingTop, layout).toBe("0px");
+      expect(frame.getPropertyValue("--reading-pad-start").trim(), layout).toBe(start);
+      expect(frame.getPropertyValue("--gutter").trim(), layout).toBe(gutter);
+      // The widest the sheet's area may be: the measure the reading column is computed from.
+      expect(frame.getPropertyValue("--measure").trim(), layout).toBe("1020px");
 
       unmount(mounted as never);
       mounted = null;

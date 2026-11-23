@@ -764,21 +764,26 @@
   /* `minmax(0, 1fr)` on BOTH axes is what makes the page view scrollable: with an `auto` row the stack
      grows to its full height, the scroller never overflows, and nothing on the screen can move — which
      looks exactly like a reader whose progress tracker is broken. */
+  /* The READING AREA: the box between the bar and the footer, and the containing block of the stage. The
+     stage is positioned against it, so the pages' scroll surface covers the whole area rather than the
+     column inside it (S19). */
   .body {
     flex: 1;
     min-height: 0;
     display: flex;
     justify-content: center;
     min-width: 0;
+    position: relative;
   }
 
   /* The margin and the paper are one row: the gutter takes its own fixed column, and the reading column
      takes the rest, so the sheet centres inside it with equal margins. At two and three per row the board
      draws no gutter at all, so the column is the whole width.
 
-     The reading column is deliberately NOT sized by the paper: the `width` fit measures this column, and a
+     The reading column is deliberately NOT sized by the paper: the `width` fit measures that column, and a
      column the fit itself resized would be a ruler that grows with the thing it measures — which is why a
-     resize used to change nothing and "automático" looked broken.
+     resize used to change nothing and "automático" looked broken. Since S19 the column itself is drawn by
+     the page view, from the values this frame publishes; what the frame decides is where the pair sits.
 
      S14: the column's readable measure lives in `--measure`, because the frame's width is the measure PLUS
      the gutter wherever the board draws one (03 and 04 put the margin against the sheet and centre the
@@ -787,13 +792,18 @@
   /* S14/S17: ONE reading column, and the gutter's column added beside it only where the board draws the
      gutter.
 
-     The track list is what draws the column, so a frame that declared both tracks everywhere put the reading
-     column in the emptied first one wherever the gutter's element was absent — concentration, and also two
-     and three per row — and a 0 px column is a reader that renders nothing. The two tracks and the gutter's
-     element are the same fact, so they are declared together. */
+     The track list is what places the gutter, and the emptied first track once put the reading column where
+     the gutter's element was not — concentration, and also two and three per row — so a reader rendered
+     nothing at all: the two tracks and the gutter's element are the same fact and are declared together.
+     The stage no longer lives in this grid (S19: it takes the reading area's whole box), so the `1fr` track
+     is the column's place in the pair and the pages' container is the stage. */
   .frame {
     --gutter: 0px;
     --measure: 1020px;
+    /* S19: the reading area's margins, which the page view turns into the reading column it centres the
+       sheet in. Beside the gutter the sheet's leading margin IS the gutter's column — the board glues the
+       margin to the paper (`padding: 16px 20px 16px 0` in `03` and `04`) — so it gives way to it. */
+    --reading-pad-start: 20px;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -806,6 +816,7 @@
   /* S10: the gutter's column exists only where the board draws the gutter. */
   .frame.railed {
     --gutter: 56px;
+    --reading-pad-start: 0px;
     grid-template-columns: var(--gutter) minmax(0, 1fr);
     max-width: calc(var(--gutter) + var(--measure));
   }
@@ -895,27 +906,25 @@
     background: linear-gradient(to bottom, var(--brand), var(--brand-mid));
   }
 
-  /* THE READING COLUMN. It is as wide as the grid gives it, never wider than a readable measure, and the
-     page view inside it fills it — so the paper centres with equal margins and the column's width is a
-     property of the window, not of the zoom.
+  /* THE STAGE IS THE READING AREA. It takes the body's whole box — the margins around the sheet included —
+     because the pages' scroll surface fills it: a wheel over a margin has to land on the surface, and the
+     stage was the element it landed on, listening for nothing (S19).
 
-     S14: every board keeps ONE band of air above the sheet, and it is the stack's own (`PAGE_STACK_PADDING`,
-     16 px), so this box carries none vertically: the two paddings stacked were 36 px where the board draws
-     16. The side margins are the board's 20 px — and at four per row and in full screen the left margin is
-     the gutter's column, which the board glues to the sheet (`padding: 16px 20px 16px 0` in 03 and 04). */
+     The reading COLUMN is drawn inside the page view now (`ReaderPages`' column), which is what the fit
+     rules measure: the screen publishes the measure, the gutter's column and the leading margin, and the
+     page view turns them into the surface's padding and the column the sheet centres in. The `1fr` track
+     the stage was grid-placed into stays in the frame, because it is the reading column's place in the
+     board's two-column composition and the gutter is glued to it. */
   .stage {
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    width: 100%;
-    max-width: var(--measure);
-    margin: 0 auto;
-    padding: 0 20px;
-  }
-
-  .frame.railed .stage {
-    padding-left: 0;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
   }
 
   /* S10: the footer carries the view's controls and the reading progress. The board's 38 px, because this

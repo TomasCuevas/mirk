@@ -47,6 +47,59 @@ function installStyles(source: string): void {
 
 installStyles(pagesSource);
 
+/**
+ * The computed style of one element the page view drew.
+ *
+ * It needs the stylesheet installed above: the Svelte plugin emits the component's CSS as a module this
+ * harness stubs, so without that text a geometry assertion would read the inherited value and pass over an
+ * element drawn wrong.
+ */
+function styleOf(element: Element | null): CSSStyleDeclaration {
+  if (element === null) {
+    throw new Error("the page view draws it");
+  }
+  return window.getComputedStyle(element);
+}
+
+/** One rule of the component's own stylesheet, as written. */
+interface StyleRule {
+  readonly selector: string;
+  readonly body: string;
+}
+
+/**
+ * Every rule in the component's `<style>` block whose selector names `name`.
+ *
+ * The stylesheet is read as text on purpose, for the rules no simulated browser can answer: happy-dom lays
+ * nothing out, has no user-agent outline and does not resolve `inset`, so the look of the surface would pass
+ * over the ring the webview draws and over the box the reading area claims.
+ */
+function rulesFor(source: string, name: string): StyleRule[] {
+  const block = /<style>([\s\S]*?)<\/style>/.exec(source);
+  if (block === null) {
+    throw new Error("the component's styles live in its <style> block");
+  }
+  const rules: StyleRule[] = [];
+  const text = block[1].replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const match of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = match[1].trim();
+    if (selector.includes(name)) rules.push({ selector, body: match[2].trim() });
+  }
+  return rules;
+}
+
+/** One rule's declarations, by property. */
+function declarationsOf(body: string): Record<string, string> {
+  const declarations: Record<string, string> = {};
+  for (const part of body.split(";")) {
+    const [property, ...value] = part.split(":");
+    if (property === undefined || value.length === 0) continue;
+    const name = property.trim();
+    if (name === "") continue;
+    declarations[name] = value.join(":").trim();
+  }
+  return declarations;
+}
 
 interface RenderCall {
   readonly page: number;
@@ -334,11 +387,12 @@ function scrollTo(target: HTMLElement, scrollTop: number, viewportHeight = 400):
 }
 
 /**
- * Gives the scroller the size it has on screen, then reports a scroll.
+ * Gives the reading area the size it has on screen, then reports a scroll.
  *
- * happy-dom lays nothing out, and the reading area's size is the whole input of the fit rules: the width
- * the column has and the height between the bar and the footer. Both are defined on the element itself,
- * which is also what lets the assertions read back the scale and the offset the component chose.
+ * happy-dom lays nothing out, and the reading area's size is the whole input of the fit rules: the width the
+ * reading column has (the surface is stretched over the whole area, so its own width is the window's) and the
+ * height between the bar and the footer. Both are defined on the element that owns them, which is also what
+ * lets the assertions read back the scale and the offset the component chose.
  */
 function measureColumn(
   target: HTMLElement,
@@ -348,7 +402,9 @@ function measureColumn(
 ): HTMLElement {
   const scroller = target.querySelector<HTMLElement>(".scroller");
   if (scroller === null) throw new Error("the reader has no scroller");
-  Object.defineProperty(scroller, "clientWidth", { configurable: true, value: width });
+  const column = target.querySelector<HTMLElement>(".column");
+  if (column === null) throw new Error("the reader has no reading column");
+  Object.defineProperty(column, "clientWidth", { configurable: true, value: width });
   Object.defineProperty(scroller, "clientHeight", { configurable: true, value: height });
   Object.defineProperty(scroller, "scrollTop", {
     configurable: true,
@@ -530,6 +586,66 @@ describe("the continuous page view", () => {
     await settle();
 
     expect(pagesOnScreen(target)[0]).toBe("3");
+  });
+
+  it("holds the focus once the document is on screen, so the keys page it without a click", async () => {
+    // S19, the owner's first defect: *"Inmediatamente quiero navegar por las paginas utilizando las flechas
+    // del teclado pero nada. Tengo que hacer click sobre la pagina en si y ahi si me deja navegar"*. The
+    // scroller is the element with the overflow and the keydown listener, so it has to be the one holding
+    // the focus when the document appears — otherwise the keys go to whatever held it before.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document);
+    await settle();
+
+    expect(target.querySelector(".scroller")).not.toBeNull();
+    expect(document.activeElement).toBe(target.querySelector(".scroller"));
+
+    // And the keys work where the focus is: a fitted page turns for a press at the focused element, with no
+    // click on the paper in between.
+    fit("page");
+    await settle();
+    const press = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      bubbles: true,
+      cancelable: true,
+    });
+    (document.activeElement as HTMLElement).dispatchEvent(press);
+    await settle();
+
+    expect(press.defaultPrevented).toBe(true);
+    expect(pagesOnScreen(target)[0]).toBe("2");
+  });
+
+  it("leaves the focus in the field the reader is typing in", async () => {
+    // The other half of the rule: the reading area takes the focus when it opens, not when the reader is in
+    // the middle of something. The page field is where the keys belong, and a surface that pulled the focus
+    // out of it would swallow what the reader types.
+    const field = window.document.createElement("input");
+    window.document.body.append(field);
+    field.focus();
+
+    const world = fakeDocument();
+    mountReader(world.document);
+    await settle();
+
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("leaves the focus in the zoom menu while it is open", async () => {
+    // The same rule for the menu: an open control has said the keys are its own, so the surface waits for it
+    // to close instead of taking the keys out from under the choice being made.
+    const control = window.document.createElement("button");
+    control.setAttribute("aria-haspopup", "listbox");
+    control.setAttribute("aria-expanded", "true");
+    window.document.body.append(control);
+    control.focus();
+
+    const world = fakeDocument();
+    mountReader(world.document);
+    await settle();
+
+    expect(document.activeElement).toBe(control);
   });
 
   it("names the reader region and every page for assistive technology", async () => {
@@ -793,6 +909,70 @@ describe("the continuous page view", () => {
       300 * whole,
       6,
     );
+  });
+
+  it("fits the sheet to the reading column, not to the surface stretched over the margins", async () => {
+    // The trap this view already paid for, in its second shape. The scroll surface covers the whole reading
+    // area now (S19), so its own width is the window's; a fit that read it would draw the sheet as wide as
+    // the window — margins included — and the page would grow with the surface that contains it, the fixed
+    // point that made a resize change nothing.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document);
+    await settle();
+
+    const scroller = target.querySelector<HTMLElement>(".scroller");
+    if (scroller === null) throw new Error("the reader has no scroller");
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 1600 });
+    // The surface is as wide as the window; the column is the reading measure. Only the second may be read.
+    measureColumn(target, 240, 300);
+    await settle();
+
+    expect(zooms.at(-1)).toBeCloseTo(240 / 300, 10);
+  });
+
+  it("owns the reading area's margins, so a wheel beside the page is a wheel on the surface", async () => {
+    // S19, the owner's third defect: *"si tengo el cursor por fuera de este recuadro y quiero hacer scroll,
+    // el scroll no funciona"*. The margins around the sheet belonged to an element that listens for nothing;
+    // they are the surface's own geometry now — the gutter's column as its leading padding, the sheet's
+    // margins inside the field it centres — so the box a wheel lands on anywhere in the reading area is the
+    // scroller.
+    //
+    // happy-dom lays nothing out and cannot hit-test, so the rules that make the margin part of the surface
+    // are what is pinned here, and the gesture is performed on the box they describe.
+    const world = fakeDocument();
+
+    const target = mountReader(world.document);
+    await settle();
+
+    const scroller = styleOf(target.querySelector(".scroller"));
+    const field = styleOf(target.querySelector(".field"));
+    const column = styleOf(target.querySelector(".column"));
+
+    // The sheet's margins are inside the surface, not outside it…
+    expect(column.marginInlineStart).toBe("20px");
+    expect(column.marginInlineEnd).toBe("20px");
+    // …the field the sheet sits in is capped at the reading measure, never at the surface's width…
+    expect(field.maxWidth).toBe("100%");
+    // …and the gutter's column, where the screen draws one, is the surface's own leading padding.
+    expect(scroller.paddingInlineStart).toBe("0px");
+
+    target.style.setProperty("--gutter", "56px");
+    target.style.setProperty("--measure", "1020px");
+    target.style.setProperty("--reading-pad-start", "0px");
+    expect(scroller.paddingInlineStart).toBe("56px");
+    expect(field.maxWidth).toBe("1020px");
+    expect(column.marginInlineStart).toBe("0px");
+
+    // The margin is this element's box, so a fitted page turns for a wheel anywhere on it.
+    fit("page");
+    await settle();
+    target
+      .querySelector(".scroller")
+      ?.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+    await settle();
+
+    expect(pagesOnScreen(target)[0]).toBe("2");
   });
 
   it("reports a page that could not be drawn and tries it again on request", async () => {
@@ -1061,15 +1241,36 @@ describe("the continuous page view", () => {
  * The sheet is the same paper in the four boards — three-pixel corners, one shadow, no ring — and the first
  * page starts 16 px into the scroll content, which is the band the board draws between the bar and the
  * sheet. Both decide how the page sits in the window rather than how it is drawn inside, so both are read
- * from the computed style of the slot the layout produced.
+ * from the computed style of the slot the layout produced. S19 adds the rule no simulated browser can
+ * answer — the ring the webview draws for `:focus-visible` — so that one is read from the stylesheet.
  */
 describe("the paper and the stack", () => {
-  function styleOf(element: Element | null): CSSStyleDeclaration {
-    if (element === null) {
-      throw new Error("the page view draws it");
+  it("draws no ring around the surface it reads on when it holds the focus", () => {
+    // S19, the owner's second defect: *"al navegar se dibuja un borde alrededor de la pagina renderizada, un
+    // poco mas ancho inclusive de esta pagina… ahi me doy cuenta que es ancho maximo permitido para la
+    // renderizacion"*. The scroller is the surface the reader reads on, not a control: a focus ring around
+    // it drew a rectangle at the reading column's size, wider than the sheet it surrounds. The page change
+    // is the feedback a sighted keyboard reader gets, and the live region announces the same fact.
+    //
+    // The RULE is pinned, not the look: happy-dom has no user-agent outline, so a computed style here would
+    // pass over the ring the webview draws for `:focus-visible`.
+    const rules = rulesFor(pagesSource, ".scroller");
+    expect(rules.length).toBeGreaterThan(0);
+
+    const focused = rules.filter((rule) => rule.selector.includes(":focus"));
+    expect(focused.map((rule) => rule.selector)).toEqual([".scroller:focus-visible"]);
+    expect(declarationsOf(focused[0].body)).toEqual({ outline: "none" });
+
+    // And nothing else may ring it: the theme's outline pulled inside the surface — the rule that was here —
+    // is exactly the rectangle the owner saw.
+    for (const rule of rules) {
+      const declarations = declarationsOf(rule.body);
+      expect(declarations.outline ?? "none", rule.selector).toBe("none");
+      expect(declarations["outline-offset"], rule.selector).toBeUndefined();
+      expect(declarations["box-shadow"], rule.selector).toBeUndefined();
+      expect(declarations.border, rule.selector).toBeUndefined();
     }
-    return window.getComputedStyle(element);
-  }
+  });
 
   it("draws the sheet as the board's paper: 3 px corners, the board's shadow and no ring", async () => {
     const world = fakeDocument({ pages: 2 });
