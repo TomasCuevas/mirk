@@ -1,9 +1,32 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LibraryScreen from "./LibraryScreen.svelte";
+// @ts-expect-error the component's own source text, which carries the stylesheet it ships with
+import screenSource from "./LibraryScreen.svelte?raw";
 import { translate } from "../lib/i18n";
 import type { LibraryEntry } from "../lib/library";
-import { libraryPageSize } from "../lib/window";
+import { libraryPageSize, type WindowLayout } from "../lib/window";
+
+/**
+ * The component's own stylesheet, installed where the cascade can see it.
+ *
+ * The Svelte plugin emits a component's CSS as a separate module and this project's test setup stubs CSS
+ * modules, so there is no stylesheet behind `getComputedStyle` in a `.dom.test.ts`: a geometry assertion
+ * would read the inherited value and pass over a screen drawn wrong. The stylesheet the webview loads is
+ * the one in the component file, so installing exactly that text makes the cascade answer here the way it
+ * does in the application.
+ */
+function installStyles(source: string): void {
+  const block = /<style>([\s\S]*?)<\/style>/.exec(source);
+  if (block === null) {
+    throw new Error("the component's styles live in its <style> block");
+  }
+  const sheet = window.document.createElement("style");
+  sheet.textContent = block[1];
+  window.document.head.append(sheet);
+}
+
+installStyles(screenSource);
 
 /**
  * The IPC surface, replaced so a test can answer the cover command per document.
@@ -876,5 +899,169 @@ describe("the covers of Biblioteca's opening sections (S12)", () => {
     // A cover that could not be produced is not a sentence the reader has to read (S8, S12).
     expect(window.document.querySelector(".state.error")).toBeNull();
     expect(window.document.body.textContent).not.toContain("the cover could not be rendered");
+  });
+});
+
+/**
+ * S16 of `odd/tasks/ui-0.3.0.md`: the work in progress and the recent works beside it end on one line.
+ *
+ * The owner's report was *"El elemento de continuar viendo debe tener la misma altura que los 3 elementos
+ * de recientes juntos... es un poco menor actualmente"*, with a screenshot of the card stopping just above
+ * the third recent row. The band was a grid with `align-items: start`, so each column took its OWN
+ * content's height and the shorter one simply ended early: a rule about one height was written as a rule
+ * about two.
+ *
+ * happy-dom lays nothing out — every box is zero-high and a computed `height` is only the declared one —
+ * so no test here can measure two heights and compare them. What it CAN read is the chain that decides
+ * the two heights, which is exactly where the defect lived: the band's alignment, both columns being
+ * stacks, and the card and the panel filling what their section's name line leaves. Equal pixels are a
+ * browser's answer; this pins the rule the browser applies.
+ */
+describe("one height for the band's two columns (S16)", () => {
+  const now = 1_700_000_000;
+
+  /** A document with a recorded reading: the field the two sections are selected from. */
+  function read(id: number, title: string, page: number, total: number, readAt: number): LibraryEntry {
+    return entry({
+      id,
+      path: `/library/${id}.pdf`,
+      title,
+      pages: total,
+      progress: {
+        page,
+        total,
+        source: "native",
+        confidence: "exact",
+        recordedAt: null,
+        readAt,
+      },
+    });
+  }
+
+  // The work in progress and three works opened before it: the four the owner counted, newest first.
+  const current = read(1, "Rayuela", 255, 624, now - 60);
+  const first = read(2, "Ficciones", 61, 100, now - 900);
+  const second = read(3, "El Aleph", 79, 80, now - 1_800);
+  const third = read(4, "Bestiario", 3, 90, now - 2_700);
+
+  let component: ReturnType<typeof mount> | null = null;
+
+  beforeEach(() => {
+    ipc.invoke.mockClear();
+    ipc.invoke.mockImplementation(async () => null);
+  });
+
+  afterEach(() => {
+    if (component !== null) {
+      unmount(component);
+      component = null;
+    }
+    window.document.body.innerHTML = "";
+  });
+
+  function render(works: LibraryEntry[], layout: WindowLayout = "columns-3"): void {
+    component = mount(LibraryScreen, {
+      target: window.document.body,
+      props: {
+        entries: works,
+        inFlight: false,
+        error: null,
+        locale: "en",
+        layout,
+        t: english,
+        onOpenFolder: () => {},
+        onOpenDocument: () => {},
+        onResetScroll: () => {},
+        suggestionsCount: null,
+        onOpenSuggestions: () => {},
+      },
+    });
+    flushSync();
+  }
+
+  function styleOf(selector: string): CSSStyleDeclaration {
+    const node = window.document.querySelector(selector);
+    if (node === null) {
+      throw new Error(`the screen draws ${selector}`);
+    }
+    return window.getComputedStyle(node);
+  }
+
+  /**
+   * Everything the equality rests on, asserted the same way for however many works are in the row: the
+   * band hands both columns its row's height, both columns are stacks, and the card and the panel take
+   * what the name line above them leaves.
+   */
+  function expectOneHeight(): void {
+    // The band holds the two sections THEMSELVES. A wrapper element would be the thing that stretches,
+    // and the card inside it would keep its own height again.
+    const band = window.document.querySelector(".band.wide");
+    const columns = [...(band?.children ?? [])];
+    expect(columns).toHaveLength(2);
+    expect(columns[0].matches("section.continue")).toBe(true);
+    expect(columns[1].matches("section.recent")).toBe(true);
+
+    // One row, two equal columns: `stretch` is what makes the shorter take the taller one's height
+    // instead of ending where its own content ends — which is the reported defect, exactly.
+    expect(styleOf(".band.wide").alignItems).toBe("stretch");
+    for (const column of ["section.continue", "section.recent"]) {
+      expect(styleOf(column).display, column).toBe("flex");
+      expect(styleOf(column).flexDirection, column).toBe("column");
+    }
+
+    // The card and the panel are the pieces that fill the rest of their column, and they are its own
+    // children, so nothing sits between the height and the box that has to end on the line.
+    expect(window.document.querySelector("section.continue > .hero")).not.toBeNull();
+    expect(window.document.querySelector("section.recent > .recent-list")).not.toBeNull();
+    expect(styleOf("section.continue > .hero").flexGrow).toBe("1");
+    expect(styleOf("section.recent > .recent-list").flexGrow).toBe("1");
+
+    // No number of rows is written into the rule: neither column declares a height of its own, so the
+    // height is the row's, whatever the tallest column turns out to be.
+    expect(styleOf("section.continue").height).toBe("");
+    expect(styleOf("section.recent").height).toBe("");
+    expect(styleOf("section.continue > .hero").height).toBe("");
+  }
+
+  it("gives the card and the recent column one height, with three works beside it", () => {
+    render([current, first, second, third]);
+
+    expect(window.document.querySelectorAll("section.recent li")).toHaveLength(3);
+    expectOneHeight();
+  });
+
+  it("gives the card and the recent column one height, with a single work beside it", () => {
+    render([current, first]);
+
+    // One row, not three: the rule cannot be a height for three rows, because the row beside the card is
+    // whatever `recentWorks` decided to draw.
+    expect(window.document.querySelectorAll("section.recent li")).toHaveLength(1);
+    expectOneHeight();
+  });
+
+  it("keeps the cover and the text at the card's top, and the action on its baseline", () => {
+    render([current, first, second, third]);
+
+    // The card is taller than its own content now, so where that content sits is a decision: the cover
+    // and the text keep the top they had…
+    expect(styleOf(".band.wide .hero").alignItems).toBe("flex-start");
+    // …and the one action sits on the card's baseline rather than floating in the middle of the box.
+    expect(styleOf(".band.wide .resume").alignSelf).toBe("flex-end");
+  });
+
+  it("leaves the stacked band alone: no row, no shared height", () => {
+    render([current, first, second, third], "columns-2");
+
+    // One column: the two sections are drawn one above the other, so there is no row to share and no
+    // equality to keep.
+    expect(styleOf(".band").gridTemplateColumns).toBe("minmax(0, 1fr)");
+    expect(styleOf("section.continue").display).toBe("block");
+    expect(styleOf("section.recent").display).toBe("block");
+    expect(styleOf("section.continue > .hero").flexGrow).toBe("");
+
+    // And the card itself is drawn as it was: content centred in its own height, its action beside the
+    // text rather than pushed to a baseline that no column defines.
+    expect(styleOf(".hero").alignItems).toBe("center");
+    expect(styleOf(".resume").alignSelf).toBe("center");
   });
 });

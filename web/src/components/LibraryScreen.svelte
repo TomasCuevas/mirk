@@ -461,12 +461,44 @@
      the recent row share one band instead of stacking two more blocks above the grid. */
   .band.wide {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    align-items: start;
+    /* S16: the two columns end on one line — the card exactly as tall as the recent rows beside it.
+       The row's height is the TALLER column's, and `stretch` hands that height to both; `start` was here
+       before, and it let the shorter column end where its own content ended. Written out although it is
+       the grid's own default: it is the whole rule, and it is the line the defect lived on. */
+    align-items: stretch;
   }
 
   .continue,
   .recent {
     min-width: 0;
+  }
+
+  /* A column is a stack whose last piece takes what its name line leaves, so the card and the recent
+     panel are the two boxes that share the line — the board's own composition (`design/library/
+     03-library-4.html`: `.col { display: flex; flex-direction: column }`, `.hero { flex: 1 }`, the list
+     `flex: 1` as well). It carries no number of rows: three recent works, one, or however many
+     `recentWorks` decided to draw, the taller column sets the height and the other follows it. */
+  .band.wide .continue,
+  .band.wide .recent {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .band.wide .hero,
+  .band.wide .recent-list {
+    flex: 1;
+  }
+
+  /* A stretched card is taller than its own content, so where that content sits is a decision: the cover
+     and the text keep the top, and the action sits on the card's baseline instead of floating in the
+     middle of the box. Both are wide-only — stacked, there is no row to share, so the card keeps its own
+     height with its action beside the text, exactly as before. */
+  .band.wide .hero {
+    align-items: flex-start;
+  }
+
+  .band.wide .resume {
+    align-self: flex-end;
   }
 
   /* The block's name, as an eyebrow: small caps is what tells a reader this line names the section

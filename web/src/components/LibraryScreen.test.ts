@@ -385,11 +385,29 @@ describe("Biblioteca's opening sections (S9)", () => {
     }
   });
 
+  // S16 of `odd/tasks/ui-0.3.0.md`: the two columns end on one line, and the height they share is the
+  // band's own — a grid row handed to its two items. That only reaches the card if the sections ARE
+  // those items: a wrapper element between them would be the thing that stretches, while the card
+  // inside it kept its own height again, which is the report this fixes.
+  it("draws the band's two columns as its own children, so one height can reach both", () => {
+    const { body } = render(LibraryScreen, {
+      props: libraryProps({ entries: [current, older], layout: "columns-3" }),
+    });
+
+    const bandAt = body.indexOf('class="band');
+    expect(bandAt).toBeGreaterThan(-1);
+    // From the band's opening tag to its first child: the section itself, with nothing around it. (The
+    // class list carries Svelte's scoping class after the component's own name.)
+    const inside = body
+      .slice(body.indexOf(">", bandAt) + 1)
+      .replace(/<!--[\s\S]*?-->/g, "");
+    expect(inside).toMatch(/^\s*<section[^>]*class="continue[ "]/);
+  });
+
   // S12: the two sections reserve the cover's rectangle, and a server render draws no cover at all —
   // the command is asked on mount, which a server render never runs. Filling that rectangle here would
   // mean claiming an answer nobody received, so the placeholder is what one render honestly produces.
-  it("reserves the covers' space without drawing one before the application answers", () => {
-    const { body } = render(LibraryScreen, {
+  it("reserves the covers' space without drawing one before the application answers", () => {    const { body } = render(LibraryScreen, {
       props: libraryProps({ entries: [current, older, finished] }),
     });
 
