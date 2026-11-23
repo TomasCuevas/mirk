@@ -864,6 +864,7 @@
         onOpenDocument={openDocument}
         onOpenCategory={selectCategory}
         onNavigate={selectScreen}
+        layout={windowLayout}
       />
     {:else if view.kind === "screen" && view.screen === "library"}
       <LibraryScreen

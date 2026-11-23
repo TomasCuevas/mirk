@@ -21,6 +21,10 @@ document is the contract for turning them into code, slice by slice.
 - **S10** — The reader keeps ONE bar carrying the work (back, cover, title, page chip, window controls) and holds the view controls in the footer (zoom, full screen, progress); the vertical page gutter appears only at four per row and full screen. Boards: `design/pdf-reader-responsive/01..04`. Owner: *"el lector falta pulir y aplicar los nuevos diseños que hay en los mockups"*.
 - **S11** — The zoom's three fit rules do what they name. `page` shows the whole page with no scrolling; `width` fills the reading column's width and scrolls vertically; `auto` picks the rule the window mode implies and re-evaluates when the window or the layout changes. Changing the rule never moves the reading position, a named percentage pins the scale, and returning to a fit rule clears the pin. Owner: *"el apartado del ajuste del zoom en el lector, no esta bien refinado, tanto el ajuste a la pagina, como al ancho y el automatico"*.
 
+- **S12** — The work in progress and the recent works show the document's real cover, asked for through the same command a grid card uses, with the reserved space holding the text still while it arrives and when there is none. Owner: *"no muestran las portadas la obra a seguir leyendo y las recientes"*.
+- **S13** — Inicio draws each category in the section container the board draws — one bordered panel per section, its heading, its "Lista completa" control and its tile size per width — instead of a bare list on the page. Owner: *"En la pantalla inicio falta colocar bien el contenedor de cada seccion y la UI correcta"*.
+- **S14** — At each of the four widths the reader measures what its board measures: bar height and paddings, title size, the page chip, the footer's height and furniture, the gutter's presence and width. Owner: *"Analiza bien los mockups del lector y aplica el diseño para cada viewport, actualmente hay algunos errores"*.
+
 ## Tasks
 
 | ID | Task | Specs | Route |
@@ -33,6 +37,9 @@ document is the contract for turning them into code, slice by slice.
 | T6 | Commit the slice as one work unit | — | inline |
 | T8 | Biblioteca: "Continuar leyendo" with the work in progress, and "Recientes", above the grid | S9 | delegated |
 | T9 | Reader chrome per `design/pdf-reader-responsive/`: one bar carrying the work, a footer with zoom and full screen, the page chip, the gutter only at four per row and full screen | S10 | delegated |
+| T11 | The library's two new sections show real covers, asked for the way a card asks | S12 | delegated |
+| T12 | Inicio takes the boards' section container and controls at each width | S13 | delegated |
+| T13 | The reader matches each of its four boards viewport by viewport | S14 | delegated |
 | T10 | Zoom fits: `page`, `width` and `auto` each do what they name, and keep the reading position | S11 | delegated |
 
 T1–T5 are done. Two things the boards ask for were **not** built, because the data or the decision
@@ -95,3 +102,26 @@ and full screen favour the width — and re-fits when the window changes.
 
 Boards 03 and 04 still drew the zoom and the full-screen control in the bar; they were reconciled to the
 footer, so the rule is one: the bar carries the work, the footer carries the view.
+
+L6 — The second pass the owner asked for, and what it proved.
+
+Covers: the two sections reserved the rectangle and never asked for the image. They now ask
+`document_cover` once per entry, keyed by id, and the answer lands in the same rectangle (same class,
+same width, same 9/11, `object-fit: cover`). A `null` or a rejection leaves the stand-in and says
+nothing: a missing cover is not an error the reader should read.
+
+Inicio: each category is the board's panel — surface, hairline, radius, measured padding — with the
+heading and the "Lista completa" pill in the panel's own row, and one `--tile` per width (7.75 / 8.5 /
+8.75 rem) that both the strip and the empty slot read. `<HomeScreen>` was the one screen the shell did
+not hand a layout to; it does now.
+
+Reader: the drift was measured, not guessed, and every number is pinned by a test that reads the
+computed value: the bar's compact drawing switched from a 520 px media query to the window MODE, the
+page chip is pinned in px so the 44 px strip stays 44 in full screen, the sheet is the boards' (r3, no
+ring), and the 36 px of air above the sheet became the board's 16 px because the stage padded what the
+stack already padded.
+
+Four things the boards draw that the code cannot honour without a decision, all recorded rather than
+faked: a centred 65.4 rem column at 1920 (the application has none), the strip's 12 px gap and 2 px
+bottom padding (BookGrid's are shared with the library and fixed at 0.6 rem / 0.35 rem), and the 14 px
+radius with 2.8 % / 9 % whites (off the token scale; the closest tokens are used).

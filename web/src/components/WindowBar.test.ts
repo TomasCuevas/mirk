@@ -83,6 +83,7 @@ describe("the reader's bar", () => {
     page: 256,
     total: 624,
     onJump: () => {},
+    layout: "columns-3",
     concentrating: false,
   };
 

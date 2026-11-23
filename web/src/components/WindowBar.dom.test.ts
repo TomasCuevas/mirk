@@ -1,10 +1,33 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WindowBar from "./WindowBar.svelte";
-import type { ReaderBar, WindowControl } from "../lib/window";
+import type { ReaderBar, WindowControl, WindowLayout } from "../lib/window";
+// @ts-expect-error the component's own source text, which carries the stylesheet it ships with
+import barSource from "./WindowBar.svelte?raw";
 import { translate } from "../lib/i18n";
 
 const english = translate("en");
+
+/**
+ * The component's own stylesheet, installed where the cascade can see it.
+ *
+ * The Svelte plugin emits a component's CSS as a separate module and this project's test setup stubs CSS
+ * modules, so there is no stylesheet behind `getComputedStyle` in a `.dom.test.ts`: a geometry assertion
+ * would read the inherited value and pass over a bar drawn wrong. The stylesheet the webview loads is the
+ * one in the component file, so installing exactly that text makes the cascade answer here the way it does
+ * in the application.
+ */
+function installStyles(source: string): void {
+  const block = /<style>([\s\S]*?)<\/style>/.exec(source);
+  if (block === null) {
+    throw new Error("the component's styles live in its <style> block");
+  }
+  const sheet = window.document.createElement("style");
+  sheet.textContent = block[1];
+  window.document.head.append(sheet);
+}
+
+installStyles(barSource);
 
 /**
  * R5 of `odd/tasks/desktop-chrome.md`: a press on a control must not become a window drag.
@@ -204,6 +227,7 @@ describe("the work in the window's bar", () => {
       total: 624,
       onJump: vi.fn(),
       concentrating: false,
+      layout: "columns-3",
       ...overrides,
     };
   }
@@ -352,5 +376,103 @@ describe("the work in the window's bar", () => {
     group?.querySelectorAll("button")[0]?.click();
 
     expect(mounted.actions).toEqual(["minimize"]);
+  });
+});
+
+/**
+ * S14 of `odd/tasks/ui-0.3.0.md`: the bar measures what each board measures, mode by mode.
+ *
+ * The four artboards are the SAME strip — 44 px tall, 28 px controls, a 26 px chip — and the one part that
+ * changes with the width is the title: board 01 (two per row, the 430 px window) drops the author and
+ * draws the title at 12 px over two lines; boards 02–04 keep the author under a 13 px title on one line.
+ * Full screen draws the interface on a larger root (L15), which is exactly why the reader's bar is pinned in
+ * pixels: a strip that grew with the root would stop being 44 px, and the chip inside it would stop being
+ * 26.
+ *
+ * The values are read from the computed style rather than from the stylesheet's text: what the reader sees
+ * is the cascade's answer, and a number moved into another rule is the same number only if it computes the
+ * same.
+ */
+describe("the bar at each window mode", () => {
+  /** Every bar these tests mount, so the next one starts from an empty document. */
+  const live: { destroy: () => void }[] = [];
+
+  afterEach(() => {
+    for (const mounted of live.splice(0)) {
+      mounted.destroy();
+    }
+    // The shell owns the root; the tests that change it put the shipped one back.
+    window.document.documentElement.style.fontSize = "";
+  });
+
+  /** The work's bar state for a mode, with the actions it carries stubbed. */
+  function reading(layout: WindowLayout): ReaderBar {
+    return {
+      onBack: vi.fn(),
+      cover: "asset://localhost/ficciones.png",
+      title: "Ficciones",
+      byline: "Jorge Luis Borges",
+      page: 256,
+      total: 624,
+      onJump: vi.fn(),
+      concentrating: false,
+      layout,
+    };
+  }
+
+  /** Mounts the bar for a mode, on the root the shell draws that mode on (L15). */
+  function barAt(layout: WindowLayout): void {
+    window.document.documentElement.style.fontSize = layout === "auto" ? "18px" : "16px";
+    live.push(bar.mount({ reader: reading(layout) }));
+  }
+
+  /** The computed values of one element inside the bar. */
+  function styleOf(selector: string): CSSStyleDeclaration {
+    const element = window.document.querySelector(selector);
+    if (element === null) {
+      throw new Error(`the bar draws ${selector}`);
+    }
+    return window.getComputedStyle(element);
+  }
+
+  it("draws the two-per-row title at the board's 12 px on two lines and drops the author", () => {
+    barAt("columns-2");
+
+    const title = styleOf("header .title");
+    expect(title.fontSize).toBe("12px");
+    expect(title.lineHeight).toBe("1.12");
+    expect(styleOf("header .byline").display).toBe("none");
+  });
+
+  it("keeps the three-per-row bar at the board's 44 px, 13 px title and 24 × 30 cover", () => {
+    // PRESERVE: the strip and the work's block are the same in the three roomy modes.
+    barAt("columns-3");
+
+    expect(styleOf("header").height).toBe("44px");
+    expect(styleOf("header .title").fontSize).toBe("13px");
+    expect(styleOf("header .byline").display).not.toBe("none");
+    expect(styleOf("header img.cover").width).toBe("24px");
+    expect(styleOf("header img.cover").height).toBe("30px");
+  });
+
+  it("keeps the page chip at the board's 26 px in full screen, on the larger root", () => {
+    barAt("auto");
+
+    const chip = styleOf("header .jump");
+    expect(chip.height).toBe("26px");
+    expect(chip.fontSize).toBe("12px");
+    expect(chip.paddingLeft).toBe("9px");
+    // The strip is the window's frame and does not grow with the document beside it.
+    expect(styleOf("header").height).toBe("44px");
+  });
+
+  it("keeps the page chip the same in a windowed mode, on the shipped root", () => {
+    // PRESERVE: what the chip measures in full screen it measures everywhere.
+    barAt("columns-4");
+
+    const chip = styleOf("header .jump");
+    expect(chip.height).toBe("26px");
+    expect(chip.fontSize).toBe("12px");
+    expect(chip.paddingLeft).toBe("9px");
   });
 });

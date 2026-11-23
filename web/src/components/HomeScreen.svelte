@@ -12,13 +12,36 @@
     type LibraryEntry,
   } from "../lib/library";
   import { categoryTitle } from "../lib/screens";
+  import { DEFAULT_WINDOW_LAYOUT, type WindowLayout } from "../lib/window";
   import BookGrid from "./BookGrid.svelte";
+
+  /**
+   * The tile width each Inicio board measures (S13), layout by layout.
+   *
+   * Inicio's tiles are SMALLER than Biblioteca's cards on purpose: in Biblioteca the grid owns the whole
+   * screen, while here the strip lives inside a panel and needs air on both sides. The three windowed
+   * boards state the width outright — `design/inicio/01-inicio-430.html` draws 7.75 rem (124 px),
+   * `02-inicio-634.html` 8.5 rem (136) and `03-inicio-838.html` 8.75 rem (140) — and full screen measures
+   * it against the board's own seven-column cadence: its 65.4 rem column, minus the panel's two side
+   * paddings and six gaps, over seven (`04-inicio-1920.html`).
+   *
+   * The column is inlined rather than carried as a variable because the application has no centred column
+   * at full screen. That is the one thing of that board the application cannot honour: the tiles keep the
+   * board's measured width, and more than seven of them fit in the wider column.
+   */
+  const tiles: Record<WindowLayout, string> = {
+    "columns-2": "7.75rem",
+    "columns-3": "8.5rem",
+    "columns-4": "8.75rem",
+    auto: "calc((65.4rem - 2 * 0.75rem - 6 * 0.6rem) / 7)",
+  };
 
   let {
     entries,
     inFlight,
     error,
     locale,
+    layout = DEFAULT_WINDOW_LAYOUT,
     t,
     onOpenFolder,
     onOpenDocument,
@@ -29,6 +52,14 @@
     inFlight: boolean;
     error: string | null;
     locale: string;
+    /**
+     * The window's layout, which decides each panel's rhythm and its tiles' width (S13).
+     *
+     * It is the same value Biblioteca is handed, and it is read here rather than from a breakpoint for
+     * the reason `window.ts` states: the reader chose a layout, not a viewport width. Without it the
+     * screen draws full screen's measurements, which is the layout the shell opens with.
+     */
+    layout?: WindowLayout;
     t: Translate;
     onOpenFolder: (entry: LibraryEntry) => void;
     /** Opens the document itself, in the system's own application for it (R37). */
@@ -73,9 +104,13 @@
 
 <!--
   Inicio (R2, R4). The header is only what names the screen: the explanatory prose is gone. What
-  replaces it is the summaries themselves — three carousels whose categories are stated on screen
-  (B4), each scrollable sideways (B1) and each with the button that opens its full list (B2). A
-  carousel with nothing in it says so instead of showing an empty strip (B1).
+  replaces it is the summaries themselves — three panels whose categories are stated on screen (B4),
+  each holding a strip that scrolls sideways (B1) and each carrying the control that opens its full
+  list (B2). A panel with nothing in it says so instead of showing an empty strip (B1).
+
+  S13: each category is the section container its board draws — one surface, one hairline, one radius
+  and one padding per section — with the heading and its control in the panel's own row. The tile
+  width is that layout's single `--tile` value, which the strip and the empty slot both read.
 -->
 <section class="screen">
   <h1>{t("home.heading")}</h1>
@@ -102,21 +137,28 @@
       </div>
     {/if}
     {#each sections as section (section.category)}
-      <section class="carousel" style="--tile: 13rem">
+      <section
+        class="carousel"
+        class:narrow={layout === "columns-2"}
+        class:full={layout === "auto"}
+        style="--tile: {tiles[layout]}"
+      >
         <div class="head">
           <h2>{categoryTitle(section.category, t)}</h2>
-          <!-- B2: the button is at the top of the carousel and opens the category's own screen. Its
-               accessible name names the category, so three identical-looking buttons are three
-               different destinations to a screen reader as well. -->
+          <!-- B2: the button is at the top of the panel and opens the category's own screen. Its
+               accessible name names the category, so three identical-looking controls are three
+               different destinations to a screen reader as well. S13: it is the board's pill — a
+               compact control with the arrow — and the words inside it are the catalogue's own. -->
           <button
             type="button"
+            class="more"
             aria-label={t("home.openCategoryLabel", {
               category: categoryTitle(section.category, t),
             })}
             onclick={() => onOpenCategory(section.category)}
           >
             {t("home.openCategory")}
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3.5 8h9" />
               <path d="M8.5 4l4 4-4 4" />
@@ -153,19 +195,23 @@
 </section>
 
 <style>
+  /* The screen is a column of blocks whose spacing each block states (S13): the boards measure three
+     different gaps — heading to first panel, panel to panel, and the 1 rem the first-run note and the
+     state sentences keep — so one shared `gap` cannot carry them all. */
   .screen {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
   }
 
   /* The first-run note uses the same border and muted text as the rest of the application, so it reads as
-     one more block of the screen rather than as an alert. */
+     one more block of the screen rather than as an alert. Its 1 rem below the heading is the space the
+     screen already gave it. */
   .first-run {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 0.5rem;
+    margin-top: 1rem;
     padding: 0.85rem 1rem;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -207,19 +253,94 @@
     margin: 0;
   }
 
+  /* S13: each category is the section container the board draws — its own surface, hairline, radius and
+     padding, drawn once per section — instead of a heading floating on the page. The three windows'
+     boards agree on everything but the side padding, which is why they are stated three times: the 430
+     window measures 10 px 11 px 12 px and a heading row that may wrap, 634 and 838 measure 10 px 12 px
+     12 px on one row, and full screen trades padding for the height three panels need in 1080 px. */
   .carousel {
     /* The tile width is declared inline on the element so it is a single, inspectable value; BookGrid's
        strip and the empty slot below both read it as `--tile`. */
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    /* The board's 8 px, which is what joins the heading's row to the strip it heads. */
+    gap: 0.5rem;
+    /* The screen's own 1 rem. The boards' measured gaps — 10 px from the heading to the first panel,
+       14 px between two panels — are stated by the two rules that follow. */
+    margin-top: 1rem;
+    padding: 0.625rem 0.75rem 0.75rem;
+    border: 1px solid var(--line);
+    /* 14 px, the value all four boards draw. The radius scale has no 14 (its neighbours are 12 and 16)
+       and the four panels agree with each other, so the board's number is the one stated. */
+    border-radius: 0.875rem;
+    /* The boards' 2.8 % white. The token layer's unfilled panel is the same idea at 3.5 %, and a panel
+       named by a token is what keeps this from becoming a colour of its own. */
+    background: var(--surface);
+  }
+
+  /* The board's 10 px between the screen's heading and the first panel. Later in the file than the
+     sibling rule so the first panel goes on taking it. */
+  .carousel:first-of-type {
+    margin-top: 0.625rem;
+  }
+
+  /* The owner's own correction of the first mockups: *"agregar mas separacion entre cada seccion"* —
+     14 px between two panels, so a section reads as a block and not as the next line of a list. */
+  .carousel + .carousel {
+    margin-top: 0.875rem;
+  }
+
+  /* 430: the third heading is long enough to meet the pill, so the row wraps and the pill keeps the right
+     edge of the line it lands on, instead of squeezing the heading it belongs to. */
+  .carousel.narrow .head {
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    row-gap: 0.125rem;
+  }
+
+  .carousel.narrow .head .more {
+    margin-left: auto;
+  }
+
+  /* 430's side padding is 11 px rather than 12: the strip inside the panel is smaller than Biblioteca's
+     cards, and the panel's own edge has to leave the next one visible. */
+  .carousel.narrow {
+    padding: 0.625rem 0.6875rem 0.75rem;
+  }
+
+  /* Full screen's panels are the same object drawn tighter: the heading, the three strips and the space
+     between them have to fit in 1080 px, so the padding and the row's own gap are what give way. */
+  .carousel.full {
+    gap: 0.18rem;
+    margin-top: 0.5rem;
+    padding: 0.35rem 0.75rem 0.45rem;
+  }
+
+  .carousel.full:first-of-type {
+    margin-top: 0.5rem;
+  }
+
+  .carousel.full + .carousel {
+    margin-top: 1.15rem;
   }
 
   .head {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 0.6rem;
+    gap: 0.75rem;
+  }
+
+  /* Full screen has the room for a wider gap between the heading and its pill than the windows do. */
+  .carousel.full .head {
+    gap: 1rem;
+  }
+
+  /* A panel that follows the first-run note keeps the 1 rem the screen gives that note, at every
+     layout: the note is the screen explaining itself, and the panels below it are not part of a board. */
+  .first-run + .carousel {
+    margin-top: 1rem;
   }
 
   h2 {
@@ -229,36 +350,51 @@
   .head h2 {
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
+    line-height: 1.3;
+    letter-spacing: -0.005em;
     color: var(--fg);
   }
 
-  .head button,
-  .state {
-    margin: 0;
-  }
-
-  /* The way out of a carousel is a word, not a chip: a button beside a heading would compete with the
-     heading for the same glance, so it is drawn as text that says it can be clicked. */
-  .head button {
+  /* S13: the way out of a panel is the board's pill, not a bare word — a compact control with the
+     arrow, 26 px tall so it is a finger's target at the narrowest window, and achromatic so it never
+     competes with the heading it sits beside. The words inside it are the catalogue's own. */
+  .head .more {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
     flex: none;
-    padding: 0;
-    border: 0;
-    background: none;
+    gap: 5px;
+    min-height: 26px;
+    padding: 0 9px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-full);
+    background: var(--surface-1);
+    color: var(--fg);
     font: inherit;
     font-size: var(--text-xs);
-    color: var(--fg-muted);
+    line-height: 1;
     cursor: pointer;
-    transition: color var(--fast) var(--ease);
+    transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
   }
 
-  .head button:hover {
-    color: var(--fg);
+  /* The board's one gesture on the control: the arrow steps 2 px towards what it opens. */
+  .head .more svg {
+    flex: none;
+    transition: transform var(--fast) var(--ease);
   }
 
+  .head .more:hover {
+    background: var(--surface-2);
+    border-color: var(--line-strong);
+  }
+
+  .head .more:hover svg {
+    transform: translateX(2px);
+  }
+
+  /* The loading and error sentences are the only children the screen has in those states, so their
+     1 rem below the heading is stated here rather than left to a shared gap. */
   .state {
+    margin: 1rem 0 0;
     color: var(--fg-muted);
   }
 

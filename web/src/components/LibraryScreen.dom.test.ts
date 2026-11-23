@@ -1,8 +1,25 @@
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LibraryScreen from "./LibraryScreen.svelte";
 import { translate } from "../lib/i18n";
 import type { LibraryEntry } from "../lib/library";
+import { libraryPageSize } from "../lib/window";
+
+/**
+ * The IPC surface, replaced so a test can answer the cover command per document.
+ *
+ * The sections ask for a cover through the very call a grid card makes (S12), and the cards below them
+ * ask too, so this fake has to serve both: answering `null` for everything is the library with no
+ * covers at all, which is what every other test in this file renders.
+ */
+const ipc = vi.hoisted(() => ({
+  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => null),
+}));
+
+vi.mock("../lib/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/tauri")>();
+  return { ...actual, invoke: ipc.invoke };
+});
 
 /**
  * Choosing an author, in a simulated browser (R39, S1 and S3).
@@ -633,5 +650,231 @@ describe("opening a document from Biblioteca's opening sections", () => {
     click(tile);
 
     expect(opened.map((entry) => entry.id)).toEqual([recent.id]);
+  });
+});
+
+/**
+ * S12 of `odd/tasks/ui-0.3.0.md`: the two opening sections show the document's REAL cover.
+ *
+ * The owner's report was *"Lo nuevo añadido en biblioteca no esta del todo bien, no muestran las
+ * portadas la obra a seguir leyendo y las recientes"*. Both sections reserved the cover's rectangle and
+ * never asked for the image, so the space stayed a stand-in for good. This file presses the one link
+ * that matters — the command a grid card already uses, asked once per entry — and pins both answers:
+ * the image drawn inside the rectangle that was already there, and the rectangle left exactly as it
+ * was when the application answers "none" or fails.
+ */
+describe("the covers of Biblioteca's opening sections (S12)", () => {
+  const now = 1_700_000_000;
+
+  /** A document with a recorded reading, which is the field these two sections select from. */
+  function read(
+    id: number,
+    title: string,
+    page: number,
+    total: number,
+    readAt: number,
+  ): LibraryEntry {
+    return entry({
+      id,
+      path: `/library/${id}.pdf`,
+      title,
+      pages: total,
+      progress: {
+        page,
+        total,
+        source: "native",
+        confidence: "exact",
+        recordedAt: null,
+        readAt,
+      },
+    });
+  }
+
+  // One page of documents that own neither section, then the three that do — titled so they sort AFTER
+  // the filler and fall on page two. That matters for the count below: the works the sections draw are
+  // not cards on this page, so every ask they make is the section's own.
+  const filler: LibraryEntry[] = Array.from({ length: libraryPageSize("columns-2") }, (_, index) =>
+    entry({
+      id: 600 + index,
+      path: `/library/alpha-${index + 1}.pdf`,
+      title: `Alpha ${String(index + 1).padStart(2, "0")}`,
+      progress: null,
+    }),
+  );
+  const continuing = read(501, "Zeta", 40, 100, now - 60);
+  const first = read(502, "Yankee", 20, 100, now - 900);
+  const second = read(503, "Whisper", 5, 50, now - 1_800);
+  const shelf: LibraryEntry[] = [...filler, continuing, first, second];
+
+  let component: ReturnType<typeof mount> | null = null;
+
+  beforeEach(() => {
+    ipc.invoke.mockClear();
+    ipc.invoke.mockImplementation(async () => null);
+  });
+
+  afterEach(() => {
+    if (component !== null) {
+      unmount(component);
+      component = null;
+    }
+    window.document.body.innerHTML = "";
+  });
+
+  function render(): void {
+    component = mount(LibraryScreen, {
+      target: window.document.body,
+      props: {
+        entries: shelf,
+        inFlight: false,
+        error: null,
+        locale: "en",
+        layout: "columns-2",
+        t: english,
+        onOpenFolder: () => {},
+        onOpenDocument: () => {},
+        onResetScroll: () => {},
+        suggestionsCount: null,
+        onOpenSuggestions: () => {},
+      },
+    });
+    flushSync();
+  }
+
+  /** The cover asks that reached the application, as the document ids they named. */
+  function coverAsks(): number[] {
+    return ipc.invoke.mock.calls
+      .filter((call) => call[0] === "document_cover")
+      .map((call) => (call[1] as { id: number }).id);
+  }
+
+  /** Lets every answer the application owes settle, so a test can assert that nothing appeared. */
+  async function settled(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function heroCover(): Element | null {
+    return window.document.querySelector("section.continue .hero-cover");
+  }
+
+  /** The reserved cover rectangles of the recent row, drawn or filled. */
+  function recentCovers(): Element[] {
+    return [...window.document.querySelectorAll("section.recent .thumb")];
+  }
+
+  it("asks for each section's cover once, naming that work", () => {
+    render();
+
+    // The grid is drawing page one, which holds none of these three works: what is asked below can
+    // only have come from the sections.
+    expect(titles()).not.toContain(continuing.title);
+    expect(titles()).not.toContain(first.title);
+    expect(titles()).not.toContain(second.title);
+
+    const asked = coverAsks();
+    expect(asked.filter((id) => id === continuing.id)).toHaveLength(1);
+    expect(asked.filter((id) => id === first.id)).toHaveLength(1);
+    expect(asked.filter((id) => id === second.id)).toHaveLength(1);
+    // One invocation per entry, not one per render pass: the ten cards on this page and the three
+    // works above them, each asked exactly once.
+    expect(asked).toHaveLength(shelf.length);
+  });
+
+  it("asks nothing again when an unrelated state change re-renders the screen", () => {
+    render();
+    ipc.invoke.mockClear();
+
+    // A filter that matches nothing: the band above the grid stays drawn, the grid empties.
+    type("zzz");
+
+    expect(window.document.querySelector("section.continue")).not.toBeNull();
+    expect(coverAsks()).toEqual([]);
+  });
+
+  it("draws the work in progress's cover in the space already reserved for it", async () => {
+    const hero = "data:image/png;base64,HERO";
+    ipc.invoke.mockImplementation(async (command: string, args?: unknown) =>
+      command === "document_cover" && (args as { id: number }).id === continuing.id ? hero : null,
+    );
+
+    render();
+
+    await vi.waitFor(() => {
+      const image = window.document.querySelector<HTMLImageElement>(
+        "section.continue img.hero-cover",
+      );
+      expect(image?.getAttribute("src")).toBe(hero);
+    });
+    // One rectangle, not an image beside a stand-in, and the text beside it has not moved.
+    expect(window.document.querySelectorAll("section.continue .hero-cover")).toHaveLength(1);
+    expect(window.document.querySelector("section.continue")?.textContent).toContain(
+      continuing.title,
+    );
+    // The image names nothing of its own: the title beside it already names the work.
+    expect(window.document.querySelector("section.continue img")?.getAttribute("alt")).toBe("");
+  });
+
+  it("draws each recent work's own cover in its own tile", async () => {
+    const thumbnails: Record<number, string> = {
+      [first.id]: "data:image/png;base64,YANKEE",
+      [second.id]: "data:image/png;base64,WHISPER",
+    };
+    ipc.invoke.mockImplementation(async (command: string, args?: unknown) =>
+      command === "document_cover" ? (thumbnails[(args as { id: number }).id] ?? null) : null,
+    );
+
+    render();
+
+    await vi.waitFor(() => {
+      expect(recentCovers().filter((node) => node.tagName === "IMG")).toHaveLength(2);
+    });
+    // Keyed by entry: most recently opened first, and each tile carries the cover asked for ITS work.
+    expect(recentCovers().map((node) => node.getAttribute("src"))).toEqual([
+      thumbnails[first.id],
+      thumbnails[second.id],
+    ]);
+    // Still one rectangle per tile, so a filled tile did not grow a second box beside itself.
+    expect(recentCovers()).toHaveLength(2);
+  });
+
+  it("keeps the reserved rectangle when the application answers 'no cover'", async () => {
+    render();
+    await settled();
+
+    // The ask really happened — a screen that never asked would keep the rectangle for the wrong
+    // reason — and the answer was "none" for all three.
+    expect(coverAsks()).toEqual(expect.arrayContaining([continuing.id, first.id, second.id]));
+    // "No cover" is not an error and must not look like one: nothing is drawn, nothing is said.
+    expect(window.document.querySelector("section.continue img")).toBeNull();
+    expect(heroCover()).not.toBeNull();
+    expect(window.document.querySelectorAll("section.recent img")).toHaveLength(0);
+    expect(recentCovers()).toHaveLength(2);
+    expect(window.document.querySelector(".state.error")).toBeNull();
+    // The stand-in stays hidden from assistive technology, exactly as it was before the ask.
+    expect(heroCover()?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("keeps the reserved rectangle when the command fails", async () => {
+    ipc.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      const id = (args as { id: number }).id;
+      if (command === "document_cover" && [continuing.id, first.id, second.id].includes(id)) {
+        throw new Error("the cover could not be rendered");
+      }
+      return null;
+    });
+
+    render();
+    await settled();
+
+    // The command was asked for these works and failed — which is the case that must not reach the
+    // reader as anything at all.
+    expect(coverAsks()).toEqual(expect.arrayContaining([continuing.id, first.id, second.id]));
+    expect(window.document.querySelector("section.continue img")).toBeNull();
+    expect(heroCover()).not.toBeNull();
+    expect(window.document.querySelectorAll("section.recent img")).toHaveLength(0);
+    expect(recentCovers()).toHaveLength(2);
+    // A cover that could not be produced is not a sentence the reader has to read (S8, S12).
+    expect(window.document.querySelector(".state.error")).toBeNull();
+    expect(window.document.body.textContent).not.toContain("the cover could not be rendered");
   });
 });

@@ -384,4 +384,21 @@ describe("Biblioteca's opening sections (S9)", () => {
       expect(drawn(layout), layout).toMatch(/class="band[^"]*wide/);
     }
   });
+
+  // S12: the two sections reserve the cover's rectangle, and a server render draws no cover at all —
+  // the command is asked on mount, which a server render never runs. Filling that rectangle here would
+  // mean claiming an answer nobody received, so the placeholder is what one render honestly produces.
+  it("reserves the covers' space without drawing one before the application answers", () => {
+    const { body } = render(LibraryScreen, {
+      props: libraryProps({ entries: [current, older, finished] }),
+    });
+
+    // The work in progress keeps its one rectangle, hidden from assistive technology because the title
+    // beside it already names the work…
+    expect(body).toMatch(/<div class="hero-cover[^"]*"[^>]*aria-hidden="true"><\/div>/);
+    // …and the recent row keeps one per tile: `finished` and `older`, most recent first.
+    expect(body.match(/<span class="thumb[^"]*"/g)).toHaveLength(2);
+    // Not one image anywhere on the screen: the grid's cards are placeholders too until they ask.
+    expect(body).not.toContain("<img");
+  });
 });

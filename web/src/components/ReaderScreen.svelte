@@ -199,6 +199,7 @@
       page: currentPage + 1,
       total,
       onJump: jump,
+      layout: windowLayout,
       concentrating,
     };
     untrack(() => onBar?.(bar));
@@ -601,9 +602,15 @@
 
      The reading column is deliberately NOT sized by the paper: the `width` fit measures this column, and a
      column the fit itself resized would be a ruler that grows with the thing it measures — which is why a
-     resize used to change nothing and "automático" looked broken. */
+     resize used to change nothing and "automático" looked broken.
+
+     S14: the column's readable measure lives in `--measure`, because the frame's width is the measure PLUS
+     the gutter wherever the board draws one (03 and 04 put the margin against the sheet and centre the
+     pair). A frame capped at the measure alone left the gutter 36 px adrift from the paper at full screen,
+     which is the one thing the board's own comment forbids: "el margen va pegado a la hoja". */
   .frame {
     --gutter: 0px;
+    --measure: 1020px;
     display: grid;
     grid-template-columns: var(--gutter) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -616,6 +623,7 @@
   /* S10: the gutter's column exists only where the board draws the gutter. */
   .frame.railed {
     --gutter: 56px;
+    max-width: calc(var(--gutter) + var(--measure));
   }
 
   .frame.railed.wide {
@@ -672,7 +680,9 @@
     font-size: 8px;
     letter-spacing: 0.16em;
     text-transform: uppercase;
-    color: var(--fg-subtle);
+    /* S14: the board names `--fg-muted` for it — seven to one over the field — and keeps `--fg-subtle`, four
+       to one, for marks nobody has to read. */
+    color: var(--fg-muted);
     /* In vertical writing the inline axis runs down the page, so this is the gap between the number and
        the word rather than a side margin. */
     margin-inline-start: 0.5em;
@@ -682,38 +692,46 @@
     display: inline;
   }
 
-  /* The only saturated thing on the screen, because progress is the one fact the reader is here for. */
+  /* The only saturated thing on the screen, because progress is the one fact the reader is here for. The
+     board draws the track and the fill and nothing else: two pixels of corner, no ring around the track and
+     no bright edge on the fill, so the fill's own extent is what says where the reader is. */
   .rail {
     position: relative;
-    flex: 0 0 180px;
+    flex: none;
     width: 4px;
-    border-radius: var(--r-full, 999px);
+    height: 180px;
+    border-radius: 2px;
     background: rgba(255, 255, 255, 0.09);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
     overflow: hidden;
   }
 
   .rail i {
     position: absolute;
     inset: 0 0 auto 0;
-    border-radius: var(--r-full, 999px);
     background: linear-gradient(to bottom, var(--brand), var(--brand-mid));
-    /* The bright edge is where the reader is: the one mark that has to be findable at a glance. */
-    box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.92);
   }
 
   /* THE READING COLUMN. It is as wide as the grid gives it, never wider than a readable measure, and the
      page view inside it fills it — so the paper centres with equal margins and the column's width is a
-     property of the window, not of the zoom. */
+     property of the window, not of the zoom.
+
+     S14: every board keeps ONE band of air above the sheet, and it is the stack's own (`PAGE_STACK_PADDING`,
+     16 px), so this box carries none vertically: the two paddings stacked were 36 px where the board draws
+     16. The side margins are the board's 20 px — and at four per row and in full screen the left margin is
+     the gutter's column, which the board glues to the sheet (`padding: 16px 20px 16px 0` in 03 and 04). */
   .stage {
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
     width: 100%;
-    max-width: 1020px;
+    max-width: var(--measure);
     margin: 0 auto;
-    padding: 16px 20px;
+    padding: 0 20px;
+  }
+
+  .frame.railed .stage {
+    padding-left: 0;
   }
 
   /* S10: the footer carries the view's controls and the reading progress. The board's 38 px, because this
@@ -880,13 +898,14 @@
   .meter i {
     display: block;
     height: 100%;
-    border-radius: var(--r-full, 999px);
     background: linear-gradient(to right, var(--brand), var(--brand-mid));
-    box-shadow: inset -2px 0 0 rgba(255, 255, 255, 0.9);
   }
 
   .percent {
-    font-size: var(--text-xs);
+    /* The board's footer is an 11 px strip at every width and its figures are the strip's own size. The token
+       layer's `--text-xs` is the rem the whole interface grows by at full screen (L15), which took the
+       percentage with it: a 38 px strip whose own text disagreed with its own label. */
+    font-size: 11px;
     color: var(--fg);
     font-variant-numeric: tabular-nums;
   }
@@ -895,7 +914,7 @@
      (board `04-fullscreen.html`). The three windowed layouts keep the same measurements the boards give
      them at every width — the mode decides, not a breakpoint, because the reader chose a mode. */
   .frame.wide .rail {
-    flex-basis: 300px;
+    height: 300px;
     width: 5px;
   }
 

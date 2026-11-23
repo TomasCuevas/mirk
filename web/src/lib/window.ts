@@ -280,6 +280,17 @@ export interface ReaderBar {
    */
   onJump: (typed: string | number) => void;
   /**
+   * The window's mode, as the shell has it.
+   *
+   * The bar's measurements are the boards' the same at every width, and the one piece they change with the
+   * width is the work's block: two per row — the 430 px window, board 01 — draws the title at 12 px over
+   * two lines without the author, and the three roomy modes draw it at 13 px with the author under it. The
+   * mode travels with the work because it is the reader's stored choice rather than a breakpoint the bar
+   * could measure, and a narrow browser window whose layout is three per row must not draw the narrow
+   * drawing (S14 of `odd/tasks/ui-0.3.0.md`).
+   */
+  layout: WindowLayout;
+  /**
    * Whether concentration is in force, which is what tells the SHELL to stop drawing the bar.
    *
    * The bar is the shell's, and concentration is the reader's: no chrome at all, which begins with the

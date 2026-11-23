@@ -104,12 +104,18 @@
   way back, its cover, its title and author, and the page chip — takes the wordmark's place, with the
   window's own controls after it. ONE strip, and the view's controls are NOT here: zoom and full screen
   live in the reader's footer, where they have the width a long title needs. The measurements are the
-  board's (`design/pdf-reader-responsive/01..04`): a 44 px strip, 28 px controls, a 26 px chip, a 24 × 30
-  cover, a 30 px title/author block matching it, a 13 px title and an 11 px byline.
+  boards' (`design/pdf-reader-responsive/01..04`): a 44 px strip, 28 px controls, a 26 px chip, a 24 × 30
+  cover, a 30 px title/author block matching it, a 13 px title and an 11 px byline. Board 01 changes only
+  the work's block — two per row drops the author and draws the title at 12 px over two lines — and it is
+  the mode, not a breakpoint, that chooses it (S14).
 -->
 <!-- The bar is a drag handle, not a control; its own buttons carry the interactive semantics. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<header class:reading={reader !== null} onmousedown={handleMouseDown}>
+<header
+  class:reading={reader !== null}
+  class:compact={reader !== null && reader.layout === "columns-2"}
+  onmousedown={handleMouseDown}
+>
   {#if reader === null}
     <span class="brand">{t("app.name")}</span>
   {:else}
@@ -494,6 +500,15 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* The chip and the strip are one piece, so they are measured in the same unit: the board's 26 px, 12 px
+     and 9 px stay exactly those numbers in full screen too, where the rest of the interface is drawn on an
+     18 px root (L15). In rem the chip was the one thing inside the bar that outgrew the bar it sits in. */
+  header.reading .jump {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
   .jump:hover:not(:disabled) {
     background: var(--surface-2);
     border-color: var(--line-strong);
@@ -534,23 +549,25 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* S10: the narrowest window is 430 px and the bar is ONE row there too — nothing may be pushed off it,
-     least of all the window's own controls. What gives way is the author, which is the one piece that is
-     not an action, and the title gains a second line before it is cut (the board's own rule at 430). Every
-     control stays. */
-  @media (max-width: 520px) {
-    header.reading .byline,
-    header.reading .ask-label {
-      display: none;
-    }
+  /* S14: two per row is the 430 px window, and board 01 is the only one that changes the work's block: the
+     author goes, and the title takes 12 px over two lines before it is cut, so a long one is not cut in the
+     middle of its first word. The MODE decides rather than a breakpoint, because the mode is what sized the
+     window: a narrow browser window whose layout is three per row must not draw the narrow drawing, and the
+     bar's compact form is the same fact the gutter and the zoom rules already switch on. Every control
+     stays; nothing is pushed onto a second row. */
+  header.reading.compact .byline,
+  header.reading.compact .ask-label {
+    display: none;
+  }
 
-    header.reading .title {
-      display: -webkit-box;
-      line-clamp: 2;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      white-space: normal;
-    }
+  header.reading.compact .title {
+    display: -webkit-box;
+    font-size: 12px;
+    line-height: 1.12;
+    line-clamp: 2;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
   }
 
   /* The one rule that separates the reader's controls from the window's. */

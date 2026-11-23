@@ -137,10 +137,14 @@ export const PAGE_GAP = 24;
  * It is not the scroller's padding on purpose. If the scrolling element had vertical padding, `scrollTop`
  * would start above the stack while the layout started at the stack, and every window and anchor decision
  * would be off by that padding — enough to omit a page entering the last pixels of the viewport. The
- * padding belongs to the laid-out stack, so both share one origin. It matches `--space-5` from
- * `web/src/styles/tokens.css`; the component passes it into `pageLayout` and adds no padding of its own.
+ * padding belongs to the laid-out stack, so both share one origin.
+ *
+ * It is 16 px — `--space-4` of `web/src/styles/tokens.css` — because that is the band every reader board
+ * draws between the bar and the sheet (`design/pdf-reader-responsive/01..04`), and it is the ONLY one: the
+ * screen's stage carries no vertical padding (`S14` of `odd/tasks/ui-0.3.0.md`). The two stacked bands put
+ * the page 36 px below the bar, where the board draws 16.
  */
-export const PAGE_STACK_PADDING = 20;
+export const PAGE_STACK_PADDING = 16;
 
 /** How many pages may exist as canvases at once. */
 export const DEFAULT_WINDOW_PAGES = 4;

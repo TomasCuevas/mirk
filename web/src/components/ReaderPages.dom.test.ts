@@ -1,6 +1,8 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import ReaderPages from "./ReaderPages.svelte";
+// @ts-expect-error the component's own source text, which carries the stylesheet it ships with
+import pagesSource from "./ReaderPages.svelte?raw";
 import {
   PAGE_STACK_PADDING,
   ReaderPagesError,
@@ -24,6 +26,28 @@ import type { WindowLayout } from "../lib/window";
  */
 
 const SIZE = { width: 300, height: 400 };
+
+/**
+ * The component's own stylesheet, installed where the cascade can see it.
+ *
+ * The Svelte plugin emits a component's CSS as a separate module and this project's test setup stubs CSS
+ * modules, so there is no stylesheet behind `getComputedStyle` in a `.dom.test.ts`: a geometry assertion
+ * would read the inherited value and pass over a page drawn wrong. The stylesheet the webview loads is the
+ * one in the component file, so installing exactly that text makes the cascade answer here the way it does
+ * in the application.
+ */
+function installStyles(source: string): void {
+  const block = /<style>([\s\S]*?)<\/style>/.exec(source);
+  if (block === null) {
+    throw new Error("the component's styles live in its <style> block");
+  }
+  const sheet = window.document.createElement("style");
+  sheet.textContent = block[1];
+  window.document.head.append(sheet);
+}
+
+installStyles(pagesSource);
+
 
 interface RenderCall {
   readonly page: number;
@@ -618,9 +642,9 @@ describe("the continuous page view", () => {
     zoom("in");
     await settle();
 
-    // The stack's 20 px padding is part of the layout, so page 2 runs 444–844 at 100% and 624 is 45% down
-    // it. At 125% page 2 starts at 544 and is 500 CSS pixels tall: 544 + 0.45 × 500 = 769.
-    expect(scroller.scrollTop).toBe(769);
+    // The stack's 16 px padding is part of the layout, so page 2 runs 440–840 at 100% and 624 is 46% down
+    // it. At 125% page 2 starts at 540 and is 500 CSS pixels tall: 540 + 0.46 × 500 = 770.
+    expect(scroller.scrollTop).toBe(770);
   });
 
   it("fills the reading column under Fit Width, and shows the whole page under Fit Page", async () => {
@@ -665,15 +689,15 @@ describe("the continuous page view", () => {
     expect(zooms.at(-1)).toBe(1);
 
     // The column's width arrives with the window's measurement, and the reader picks Fit Page: 240/300 is
-    // 0.8. Page 2 was at 45 % of itself at 624; at 0.8 it starts at 364 and is 320 tall, so 364 + 0.45 ×
-    // 320 = 508.
+    // 0.8. Page 2 was at 46 % of itself at 624; at 0.8 it starts at 360 and is 320 tall, so 360 + 0.46 ×
+    // 320 = 507.2.
     measureColumn(target, 240, 400, 624);
     await settle();
     fit("page");
     await settle();
 
     expect(zooms.at(-1)).toBeCloseTo(0.8, 10);
-    expect(scroller.scrollTop).toBeCloseTo(508, 6);
+    expect(scroller.scrollTop).toBeCloseTo(507.2, 6);
   });
 
   it("re-evaluates the automatic fit when the reading area changes", async () => {
@@ -757,8 +781,8 @@ describe("the continuous page view", () => {
     await settle();
     expect(target.querySelector(".estimate")?.textContent).toContain("Pages after 512");
 
-    // Page 513's estimated box: 20 px of stack padding and 512 pages of 400 px with 24 px gaps.
-    const page513Top = 20 + 512 * (400 + 24);
+    // Page 513's estimated box: the stack's padding and 512 pages of 400 px with 24 px gaps.
+    const page513Top = PAGE_STACK_PADDING + 512 * (400 + 24);
     const scroller = scrollTo(target, page513Top, 400);
     await settle();
 
@@ -911,9 +935,9 @@ describe("the continuous page view", () => {
     zoom("in");
     await settle();
 
-    // 100% → 125% → 156.25%, each anchored on page 2 at the same 45% of it. At 156.25% page 2 starts at
-    // 669 and is 625 tall, so the position is 669 + 0.45 × 625 = 950.25 — not the first zoom's 769.
-    expect(scroller.scrollTop).toBeCloseTo(950.25, 6);
+    // 100% → 125% → 156.25%, each anchored on page 2 at the same 46% of it. At 156.25% page 2 starts at
+    // 665 and is 625 tall, so the position is 665 + 0.46 × 625 = 952.5 — not the first zoom's 770.
+    expect(scroller.scrollTop).toBeCloseTo(952.5, 6);
     expect(zooms.at(-1)).toBeCloseTo(1.5625);
   });
 
@@ -969,5 +993,48 @@ describe("the continuous page view", () => {
     expect(world.cleanups).toContain(1);
     expect([...world.cleanups].sort((left, right) => left - right)).toEqual([1, 2, 3, 4]);
     expect(world.renders).toHaveLength(1);
+  });
+});
+
+/**
+ * S14 of `odd/tasks/ui-0.3.0.md`: the paper and the air around it, as the boards draw them.
+ *
+ * The sheet is the same paper in the four boards — three-pixel corners, one shadow, no ring — and the first
+ * page starts 16 px into the scroll content, which is the band the board draws between the bar and the
+ * sheet. Both decide how the page sits in the window rather than how it is drawn inside, so both are read
+ * from the computed style of the slot the layout produced.
+ */
+describe("the paper and the stack", () => {
+  function styleOf(element: Element | null): CSSStyleDeclaration {
+    if (element === null) {
+      throw new Error("the page view draws it");
+    }
+    return window.getComputedStyle(element);
+  }
+
+  it("draws the sheet as the board's paper: 3 px corners, the board's shadow and no ring", async () => {
+    const world = fakeDocument({ pages: 2 });
+    const target = mountReader(world.document);
+    await settle();
+
+    const sheet = styleOf(slotOf(target, 1));
+    expect(sheet.borderRadius).toBe("3px");
+    expect(sheet.boxShadow).toBe("0 18px 40px rgba(0, 0, 0, 0.45)");
+    expect(sheet.backgroundColor).toBe("#f7f4ef");
+  });
+
+  it("keeps the board's 16 px above the first page at every mode", async () => {
+    // The band belongs to the laid-out stack, so it is the same in every artboard: the boards draw the
+    // sheet 16 px below the bar, and each keeps its own paper size.
+    for (const layout of ["columns-2", "columns-4", "auto"] as const) {
+      const world = fakeDocument({ pages: 2 });
+      const target = mountReader(world.document, { windowLayout: layout });
+      await settle();
+
+      expect(styleOf(slotOf(target, 1)).top, layout).toBe("16px");
+
+      if (component !== null) unmount(component);
+      component = null;
+    }
   });
 });

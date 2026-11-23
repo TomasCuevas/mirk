@@ -1,8 +1,10 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ReaderScreen from "./ReaderScreen.svelte";
+// @ts-expect-error the component's own source text, which carries the stylesheet it ships with
+import screenSource from "./ReaderScreen.svelte?raw";
 import type { LibraryEntry } from "../lib/library";
-import type { ReaderBar } from "../lib/window";
+import type { ReaderBar, WindowLayout } from "../lib/window";
 
 /**
  * The screen that opens a document, mounted.
@@ -80,6 +82,27 @@ const entry: LibraryEntry = {
 /** The catalogue, replaced by the keys themselves: this file asserts which words are chosen, not what. */
 const t = (key: string, params?: Record<string, string | number>): string =>
   params === undefined ? key : `${key} ${Object.values(params).join(" ")}`;
+
+/**
+ * The component's own stylesheet, installed where the cascade can see it.
+ *
+ * The Svelte plugin emits a component's CSS as a separate module and this project's test setup stubs CSS
+ * modules, so there is no stylesheet behind `getComputedStyle` in a `.dom.test.ts`: a geometry assertion
+ * would read the inherited value and pass over a screen drawn wrong. The stylesheet the webview loads is
+ * the one in the component file, so installing exactly that text makes the cascade answer here the way it
+ * does in the application.
+ */
+function installStyles(source: string): void {
+  const block = /<style>([\s\S]*?)<\/style>/.exec(source);
+  if (block === null) {
+    throw new Error("the component's styles live in its <style> block");
+  }
+  const sheet = window.document.createElement("style");
+  sheet.textContent = block[1];
+  window.document.head.append(sheet);
+}
+
+installStyles(screenSource);
 
 let mounted: Record<string, unknown> | null = null;
 
@@ -501,5 +524,115 @@ describe("the reader screen", () => {
     settle({ document: {}, stats: { length: 1, requests: 1, bytes: 1 }, failed: () => null, destroy });
     await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
     expect(target.textContent).not.toContain("reader.opening");
+  });
+});
+
+/**
+ * S14 of `odd/tasks/ui-0.3.0.md`: the reading area and the footer measure what each board measures.
+ *
+ * The boards draw the page's margin to the window's edge once the gutter takes the left column (03 and 04
+ * draw `padding: 16px 20px 16px 0`, because the margin is glued to the sheet), and they keep the footer the
+ * same 38 px strip with the same 11 px figures at every width — full screen included, where the interface is
+ * drawn on an 18 px root (L15). Those are the values that drift back without a test.
+ */
+describe("the reading area at each window mode", () => {
+  afterEach(() => {
+    window.document.documentElement.style.fontSize = "";
+    window.document.documentElement.style.removeProperty("--fg-muted");
+    window.document.documentElement.style.removeProperty("--fg-subtle");
+  });
+
+  /** Renders a reader in one mode, with a document that opened. */
+  async function open(layout: WindowLayout): Promise<HTMLElement> {
+    ipc.invoke.mockImplementation(async (name: string) =>
+      name === "get_window_layout" ? layout : null,
+    );
+    source.openReaderDocument.mockResolvedValue({ destroy: vi.fn(), stats: {}, document: {} });
+    const { target } = render();
+    await vi.waitFor(() => expect(view.props?.windowLayout).toBe(layout));
+    return target;
+  }
+
+  /** The computed values of one element the screen drew. */
+  function styleOf(element: Element | null): CSSStyleDeclaration {
+    if (element === null) {
+      throw new Error("the reader draws it");
+    }
+    return window.getComputedStyle(element);
+  }
+
+  it("draws the page's margin per the board: 20 px without a gutter, none beside it", async () => {
+    const cases: readonly (readonly [WindowLayout, string])[] = [
+      ["columns-2", "20px"],
+      ["columns-3", "20px"],
+      ["columns-4", "0px"],
+      ["auto", "0px"],
+    ];
+
+    for (const [layout, left] of cases) {
+      const target = await open(layout);
+      const stage = styleOf(target.querySelector(".stage"));
+
+      expect(stage.paddingLeft, layout).toBe(left);
+      expect(stage.paddingRight, layout).toBe("20px");
+      // The air above the sheet is the stack's own band, not a second one here (S14).
+      expect(stage.paddingTop, layout).toBe("0px");
+
+      unmount(mounted as never);
+      mounted = null;
+    }
+  });
+
+  it("keeps the footer's strip and its figures at the board's sizes in full screen", async () => {
+    // Full screen is read from farther away, so the shell draws the interface on an 18 px root (L15) and
+    // every rem in the token layer grows with it. The footer is still the board's 38 px strip, and its
+    // percentage is the strip's own 11 px: the board keeps both the same at every width. (The simulated
+    // browser collapses a rem that arrives through a custom property, so this pins the figure rather than
+    // observing the growth it is there to prevent.)
+    window.document.documentElement.style.fontSize = "18px";
+    const target = await open("auto");
+
+    const foot = styleOf(target.querySelector(".foot"));
+    expect(foot.height).toBe("38px");
+    expect(foot.paddingLeft).toBe("14px");
+    expect(styleOf(target.querySelector(".percent")).fontSize).toBe("11px");
+  });
+
+  it("measures the margin's rail and the footer's meter at the board's numbers", async () => {
+    // Boards 03 and 04 draw the margin's rail 4 × 180 at four per row and 5 × 300 in full screen, two
+    // pixels of corner each, and the progress meter 100 × 3 and 120 × 4. They are the two things that say
+    // how far the reader is, so they grow with the mode rather than with a breakpoint.
+    const cases: readonly (readonly [WindowLayout, string, string, string, string])[] = [
+      ["columns-4", "4px", "180px", "100px", "3px"],
+      ["auto", "5px", "300px", "120px", "4px"],
+    ];
+
+    for (const [layout, railWidth, railHeight, meterWidth, meterHeight] of cases) {
+      const target = await open(layout);
+      const rail = styleOf(target.querySelector(".rail"));
+
+      expect(rail.width, layout).toBe(railWidth);
+      expect(rail.height, layout).toBe(railHeight);
+      expect(rail.borderRadius, layout).toBe("2px");
+
+      const meter = styleOf(target.querySelector(".foot .meter"));
+      expect(meter.width, layout).toBe(meterWidth);
+      expect(meter.height, layout).toBe(meterHeight);
+
+      unmount(mounted as never);
+      mounted = null;
+    }
+  });
+
+  it("draws the book's length in the muted tone the board names", async () => {
+    // Board 04 puts the word «Páginas» in `--fg-muted` — seven to one over the field — and keeps
+    // `--fg-subtle`, four to one, for marks nobody has to read. The token layer is not loaded in this
+    // harness, so the two tones are supplied where the shell supplies them and the assertion pins the
+    // choice between them.
+    window.document.documentElement.style.setProperty("--fg-muted", "#a79fbb");
+    window.document.documentElement.style.setProperty("--fg-subtle", "#7b7391");
+    const target = await open("auto");
+
+    expect(styleOf(target.querySelector(".total em")).color).toBe("#a79fbb");
   });
 });

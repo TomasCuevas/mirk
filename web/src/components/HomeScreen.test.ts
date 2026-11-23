@@ -4,15 +4,34 @@ import HomeScreen from "./HomeScreen.svelte";
 import { translate } from "../lib/i18n";
 import { homeCategories, type LibraryEntry } from "../lib/library";
 import { categoryTitle } from "../lib/screens";
+import { windowLayouts, type WindowLayout } from "../lib/window";
 
 const english = translate("en");
 
-function homeProps(overrides: { entries?: LibraryEntry[]; inFlight?: boolean } = {}) {
+/**
+ * The tile width each Inicio board measures (T12, S13), layout by layout.
+ *
+ * These are the boards' own numbers, copied from `design/inicio/`, and that is the point of pinning
+ * them here: the tiles are deliberately SMALLER than Biblioteca's cards, because a strip lives inside
+ * a panel and needs air on both sides. Full screen measures its tile against the board's seven-column
+ * cadence instead — the 65.4 rem column, minus the panel's two side paddings and six gaps, over seven.
+ */
+const boardTile: Record<WindowLayout, string> = {
+  "columns-2": "7.75rem",
+  "columns-3": "8.5rem",
+  "columns-4": "8.75rem",
+  auto: "calc((65.4rem - 2 * 0.75rem - 6 * 0.6rem) / 7)",
+};
+
+function homeProps(
+  overrides: { entries?: LibraryEntry[]; inFlight?: boolean; layout?: WindowLayout } = {},
+) {
   return {
     entries: [] as LibraryEntry[],
     inFlight: false,
     error: null as string | null,
     locale: "en",
+    layout: "columns-2" as WindowLayout,
     t: english,
     onOpenFolder: () => {},
     onOpenDocument: () => {},
@@ -189,9 +208,78 @@ describe("Inicio", () => {
     expect(styleOfClass("empty-cover")).toBe("aspect-ratio: 9 / 11");
     expect(styleOfClass("empty-body")).toBe(styleOfClass("body"));
     expect(styleOfClass("empty-body")).toBeNull();
-    // The tile width is one value, declared on each carousel and read by both the real card's strip
-    // and the empty slot.
-    expect(body.split('style="--tile: 13rem"').length - 1).toBe(homeCategories.length);
+    // The tile width is one value, declared on each panel and read by both the real card's strip and
+    // the empty slot — which is what keeps three empty categories lined up (S13).
+    expect(body.split(`style="--tile: ${boardTile["columns-2"]}"`).length - 1).toBe(
+      homeCategories.length,
+    );
+  });
+
+  it("draws every category as a panel of its own, at every layout the window can take (S13)", () => {
+    // The owner's report: *"falta colocar bien el contenedor de cada seccion y la UI correcta"*. A
+    // heading floating on the page is not the board: each category is one surface with its own border,
+    // radius, padding and tile, and the four boards measure four of them. What the render can prove is
+    // that the panel exists once per category at each layout and that it carries that layout's tile.
+    for (const layout of windowLayouts) {
+      const { body } = render(HomeScreen, { props: homeProps({ entries: [read()], layout }) });
+
+      const panels = body.match(/<section class="carousel[^"]*"/g) ?? [];
+      expect(panels, layout).toHaveLength(homeCategories.length);
+
+      // ONE tile value, declared once per panel: the strip inherits it and the empty slot reads it.
+      expect(
+        body.split(`style="--tile: ${boardTile[layout]}"`).length - 1,
+        layout,
+      ).toBe(homeCategories.length);
+      // And no second, hardcoded size is left anywhere on the screen.
+      expect(body, layout).not.toContain("13rem");
+    }
+  });
+
+  it("measures the panel in three variants: the narrow window, the wide windows and full screen (S13)", () => {
+    // The boards draw three paddings and two between-panel gaps, not four of each: 430 gives the strip
+    // 11 px of side padding and lets the heading's row wrap, 634 and 838 give it 12 px on one row, and
+    // full screen trades padding for the height three panels need in 1080 px. The modifier is what
+    // states that in the panel's own rule.
+    const panelClasses = (layout: WindowLayout): string[][] => {
+      const { body } = render(HomeScreen, { props: homeProps({ entries: [read()], layout }) });
+      return [...body.matchAll(/<section class="carousel([^"]*)"/g)].map((match) => [
+        "carousel",
+        ...match[1].split(/\s+/).filter((name) => name !== "" && !name.startsWith("svelte-")),
+      ]);
+    };
+
+    expect(panelClasses("columns-2")).toEqual(
+      Array.from({ length: homeCategories.length }, () => ["carousel", "narrow"]),
+    );
+    expect(panelClasses("columns-3")).toEqual(
+      Array.from({ length: homeCategories.length }, () => ["carousel"]),
+    );
+    expect(panelClasses("columns-4")).toEqual(
+      Array.from({ length: homeCategories.length }, () => ["carousel"]),
+    );
+    expect(panelClasses("auto")).toEqual(
+      Array.from({ length: homeCategories.length }, () => ["carousel", "full"]),
+    );
+  });
+
+  it("draws the way to a full list as the board's pill, not as a bare word (S13)", () => {
+    // The board's correction of the previous screen: the control is a compact pill with the arrow, so
+    // it reads as touchable without competing with the heading for the same glance. The catalogue's
+    // own string stays inside it — the pill is a container, not new copy.
+    const { body } = render(HomeScreen, { props: homeProps({ entries: [read()] }) });
+
+    const pills = body.match(/<button[^>]*class="more[^"]*"[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    expect(pills).toHaveLength(homeCategories.length);
+
+    for (const [index, category] of homeCategories.entries()) {
+      expect(pills[index]).toContain(english("home.openCategory"));
+      expect(pills[index]).toContain(
+        english("home.openCategoryLabel", { category: categoryTitle(category, english) }),
+      );
+      // The arrow is the board's, and it is the one gesture on the control.
+      expect(pills[index]).toContain("<svg");
+    }
   });
 
   it("puts a full-list button at the top of every carousel (B2)", () => {

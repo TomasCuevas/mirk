@@ -9,6 +9,7 @@
     describeNoMatches,
     describeProgressView,
     displayTitle,
+    fetchCover,
     filterAuthors,
     filterByAuthor,
     filterEntries,
@@ -23,6 +24,7 @@
     type SortKey,
   } from "../lib/library";
   import { libraryPageSize, type WindowLayout } from "../lib/window";
+  import { invoke } from "../lib/tauri";
   import BookGrid from "./BookGrid.svelte";
 
   let {
@@ -114,6 +116,36 @@
   // and `recentWorks` leaves the work above out of the row below it, so no document appears twice.
   const continuing = $derived(continueReading(entries, t));
   const recent = $derived(recentWorks(entries, continuing === null ? null : continuing.entry));
+
+  // S12 of `odd/tasks/ui-0.3.0.md`: the two sections draw the DOCUMENT's own cover, asked for through
+  // the same command a grid card uses and kept here keyed by entry id. Both sections read from one
+  // call site because a section is not a card: a card owns its own fetch, and these two share one
+  // screen.
+  //
+  // What is displayed is only ever an answer: a rectangle with no entry here is the stand-in, which is
+  // also what a `null` answer and a failed one leave behind — a missing cover is not an error the
+  // reader should read. The effect depends on the SELECTION, so a different work in progress (or a row
+  // that changed) is asked for on its first appearance, while `asked` — deliberately NOT reactive —
+  // records the works already asked about, so a parent handing back the same library in a new array (a
+  // rescan, a poll) re-runs the effect without asking again for a cover it already answered.
+  let covers = $state<Record<number, string | undefined>>({});
+  const asked = new Set<number>();
+  const coverWorks = $derived(continuing === null ? recent : [continuing.entry, ...recent]);
+
+  $effect(() => {
+    for (const entry of coverWorks) {
+      if (asked.has(entry.id)) {
+        continue;
+      }
+      asked.add(entry.id);
+      void fetchCover(entry, invoke).then((source) => {
+        // `fetchCover` already turns a rejection into `null` (R32), so this only has to ignore it.
+        if (source !== null) {
+          covers[entry.id] = source;
+        }
+      });
+    }
+  });
 
   // One way to turn a page, so the scroll reset cannot be forgotten on one of the two controls — the
   // pager is rendered twice (above and below the grid) and both go through here.
@@ -209,14 +241,23 @@
         {#if continuing !== null}
           {@const work = continuing}
           {@const author = describeAuthors(work.entry.authors, t)}
+          {@const heroCover = covers[work.entry.id]}
           <section class="continue" aria-labelledby="library-continue">
             <h2 class="eyebrow" id="library-continue">{t("library.continue")}</h2>
             <div class="hero">
               <div class="hero-main">
-                <!-- The cover's space, reserved the way the grid reserves it: a stand-in with the same
-                     9/11 ratio, hidden from assistive technology because it carries no text and the
-                     title beside it already names the work. -->
-                <div class="hero-cover" aria-hidden="true"></div>
+                <!-- The cover's space, reserved the way the grid reserves it: the same 9/11 ratio,
+                     so the document's real cover takes this rectangle without moving the text beside
+                     it (S12). While the cover is on its way — and when the application answers "none"
+                     or fails — the stand-in is what stays here: it carries no text, so it is hidden
+                     from assistive technology, and the title beside it already names the work. A real
+                     cover gets an empty `alt` for the same reason, and the same rectangle: the rules
+                     below size and round both, so an arriving image cannot shift the layout. -->
+                {#if heroCover !== undefined}
+                  <img class="hero-cover" src={heroCover} alt="" />
+                {:else}
+                  <div class="hero-cover" aria-hidden="true"></div>
+                {/if}
                 <div class="hero-meta">
                   <p class="hero-title">{displayTitle(work.entry)}</p>
                   {#if author !== null}
@@ -258,6 +299,7 @@
             <ul class="recent-list">
               {#each recent as item (item.id)}
                 {@const view = describeProgressView(item, t)}
+                {@const thumbnail = covers[item.id]}
                 <li>
                   <!-- The same accessible name the grid's cards use for opening a document, so the two
                        ways into one work say the same thing to a screen reader. -->
@@ -267,7 +309,13 @@
                     aria-label={t("card.openDocument", { title: displayTitle(item) })}
                     onclick={() => onOpenDocument(item)}
                   >
-                    <span class="thumb" aria-hidden="true"></span>
+                    <!-- S12: one rectangle per tile, filled with this work's own cover when the
+                         application has one and left as the stand-in when it does not. -->
+                    {#if thumbnail !== undefined}
+                      <img class="thumb" src={thumbnail} alt="" />
+                    {:else}
+                      <span class="thumb" aria-hidden="true"></span>
+                    {/if}
                     <span class="recent-meta">
                       <span class="recent-title">{displayTitle(item)}</span>
                     </span>
@@ -454,7 +502,13 @@
   /* The cover's space, reserved the way the grid reserves it: the same 9/11 ratio, so a real cover could
      take this rectangle without moving the text beside it. No text of its own — a fixed-size corner
      cannot hold the catalogue's “no cover yet” sentence, and a stand-in that pretends to be a cover is
-     exactly what the grid's placeholder refuses to be. */
+     exactly what the grid's placeholder refuses to be.
+
+     The real cover (an `img`) and the stand-in (a `div`) are drawn by this ONE rule, so the arriving
+     image occupies exactly the rectangle that was already reserved — the ratio fixes the height from
+     the width, and `object-fit` fills it without distortion or overflow. `cover`, not `contain`,
+     because the library's cards, the grid's editor and the reader's bar already crop covers the same
+     way: one object, one family. */
   .hero-cover {
     flex: none;
     width: 54px;
@@ -462,6 +516,7 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-sm);
     background-color: var(--surface-2);
+    object-fit: cover;
   }
 
   .hero-meta {
@@ -594,6 +649,8 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-xs);
     background-color: var(--surface-2);
+    /* The tile's real cover and its stand-in are one rectangle, exactly as the hero's are. */
+    object-fit: cover;
   }
 
   .recent-meta {

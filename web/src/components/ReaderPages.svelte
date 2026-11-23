@@ -865,13 +865,15 @@
   }
 
   /* The page is paper, not a card: it is the one surface in the application that is not the theme's
-     dark glass, because a PDF is a printed page and pretending otherwise would tint every drawing. */
+     dark glass, because a PDF is a printed page and pretending otherwise would tint every drawing. S14: the
+     sheet is the boards' own paper at every width — their fill, three-pixel corners and one shadow — and it
+     carries no ring: the extra outline drew an edge no board draws. */
   .slot {
     position: absolute;
     overflow: hidden;
-    border-radius: 2px;
-    background: #fdfcf9;
-    box-shadow: 0 18px 44px rgba(4, 2, 10, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    border-radius: 3px;
+    background: #f7f4ef;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
   }
 
   .slot canvas {
