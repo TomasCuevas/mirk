@@ -36,6 +36,24 @@
     auto: "calc((65.4rem - 2 * 0.75rem - 6 * 0.6rem) / 7)",
   };
 
+  /**
+   * The air between a panel's head row and what it heads (S15), layout by layout.
+   *
+   * The window boards join the row to its strip at 8 px and separate two panels at 14 px; the owner
+   * asked for more air inside the panel, so the join takes the 12 px those boards already give their
+   * head row and their side padding. Twelve stays below the 14 px between two panels, so a section
+   * still reads as one block. Full screen is the compressed board: 8 px is the smallest join any
+   * board draws, and it is still almost three times the 0.18 rem the application drew there before.
+   *
+   * It is declared inline beside `--tile` for the same reason: one inspectable value per layout.
+   */
+  const headGaps: Record<WindowLayout, string> = {
+    "columns-2": "0.75rem",
+    "columns-3": "0.75rem",
+    "columns-4": "0.75rem",
+    auto: "0.5rem",
+  };
+
   let {
     entries,
     inFlight,
@@ -141,14 +159,16 @@
         class="carousel"
         class:narrow={layout === "columns-2"}
         class:full={layout === "auto"}
-        style="--tile: {tiles[layout]}"
+        style="--tile: {tiles[layout]}; --head-gap: {headGaps[layout]}"
       >
         <div class="head">
           <h2>{categoryTitle(section.category, t)}</h2>
           <!-- B2: the button is at the top of the panel and opens the category's own screen. Its
                accessible name names the category, so three identical-looking controls are three
                different destinations to a screen reader as well. S13: it is the board's pill — a
-               compact control with the arrow — and the words inside it are the catalogue's own. -->
+               compact control with the arrow — and the words inside it are the catalogue's own.
+               S15: the words and the arrow sit in their own boxes, so the control can carry a
+               control's weight and hit area without becoming a primary action. -->
           <button
             type="button"
             class="more"
@@ -157,9 +177,10 @@
             })}
             onclick={() => onOpenCategory(section.category)}
           >
-            {t("home.openCategory")}
-            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
-              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <span class="more-label">{t("home.openCategory")}</span>
+            <svg class="more-arrow" viewBox="0 0 16 16" width="12" height="12" fill="none"
+              stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+              aria-hidden="true">
               <path d="M3.5 8h9" />
               <path d="M8.5 4l4 4-4 4" />
             </svg>
@@ -263,8 +284,10 @@
        strip and the empty slot below both read it as `--tile`. */
     display: flex;
     flex-direction: column;
-    /* The board's 8 px, which is what joins the heading's row to the strip it heads. */
-    gap: 0.5rem;
+    /* S15: the head row and the strip are two parts of one panel, not one block. The value is
+       declared inline per layout because full screen is the board's compressed variant; a strip and
+       an empty slot are both children of this panel, so both take the same gap. */
+    gap: var(--head-gap);
     /* The screen's own 1 rem. The boards' measured gaps — 10 px from the heading to the first panel,
        14 px between two panels — are stated by the two rules that follow. */
     margin-top: 1rem;
@@ -310,9 +333,9 @@
   }
 
   /* Full screen's panels are the same object drawn tighter: the heading, the three strips and the space
-     between them have to fit in 1080 px, so the padding and the row's own gap are what give way. */
+     between them have to fit in 1080 px, so the padding gives way — and the head-to-strip air is the
+     layout's own inline value (S15). */
   .carousel.full {
-    gap: 0.18rem;
     margin-top: 0.5rem;
     padding: 0.35rem 0.75rem 0.45rem;
   }
@@ -355,28 +378,41 @@
     color: var(--fg);
   }
 
-  /* S13: the way out of a panel is the board's pill, not a bare word — a compact control with the
-     arrow, 26 px tall so it is a finger's target at the narrowest window, and achromatic so it never
-     competes with the heading it sits beside. The words inside it are the catalogue's own. */
+  /* S15: the way out of a panel is a control, not a caption. The board's pill was 26 px tall on a plain
+     hairline, and beside the heading it measured as a word. It keeps the pill's shape and its
+     achromatic restraint — a section control must not compete with the category's name — and gains
+     what a control needs to be recognised: the board's 26 px target plus one `--space-1` step (30 px),
+     the control face at `--text-sm`/medium, a border that means something, a hover fill, a pressed
+     fill, and the token layer's focus ring. The arrow still steps 2 px on hover; the movement is a
+     flourish, not the affordance. */
   .head .more {
     display: inline-flex;
     align-items: center;
     flex: none;
-    gap: 5px;
-    min-height: 26px;
-    padding: 0 9px 0 10px;
-    border: 1px solid var(--line);
+    gap: var(--space-1);
+    min-height: 1.875rem;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--line-strong);
     border-radius: var(--r-full);
     background: var(--surface-1);
     color: var(--fg);
     font: inherit;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
     line-height: 1;
     cursor: pointer;
-    transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+    transition:
+      background var(--fast) var(--ease),
+      border-color var(--fast) var(--ease),
+      color var(--fast) var(--ease);
   }
 
-  /* The board's one gesture on the control: the arrow steps 2 px towards what it opens. */
+  /* The label and the arrow are one box each: the words never wrap away from the arrow, and the arrow
+     keeps its 12 px when the panel is at its narrowest. */
+  .more-label {
+    white-space: nowrap;
+  }
+
   .head .more svg {
     flex: none;
     transition: transform var(--fast) var(--ease);
@@ -384,9 +420,18 @@
 
   .head .more:hover {
     background: var(--surface-2);
-    border-color: var(--line-strong);
   }
 
+  .head .more:active {
+    background: var(--surface-3);
+  }
+
+  .head .more:focus-visible {
+    outline: 2px solid var(--line-focus);
+    outline-offset: 2px;
+  }
+
+  /* The board's one gesture on the control: the arrow steps 2 px towards what it opens. */
   .head .more:hover svg {
     transform: translateX(2px);
   }

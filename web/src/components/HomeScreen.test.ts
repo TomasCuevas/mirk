@@ -23,6 +23,27 @@ const boardTile: Record<WindowLayout, string> = {
   auto: "calc((65.4rem - 2 * 0.75rem - 6 * 0.6rem) / 7)",
 };
 
+/**
+ * The air between a panel's head row and what it heads (S15), taken from the boards' own rhythm.
+ *
+ * The window boards join the row to its strip at 8 px and separate two panels at 14 px; the owner
+ * asked for more air inside the panel, so the join becomes the 12 px those boards use for the head
+ * row and their side padding — still less than the 14 px between panels, which keeps a section one
+ * block. Full screen is the compressed board: its own 8 px join is the smallest measure any board
+ * gives this edge, and it is still almost three times the 0.18 rem the app drew before.
+ */
+const boardHeadGap: Record<WindowLayout, string> = {
+  "columns-2": "0.75rem",
+  "columns-3": "0.75rem",
+  "columns-4": "0.75rem",
+  auto: "0.5rem",
+};
+
+/** The panel's two inline measures, in the order the component declares them. */
+function panelStyle(layout: WindowLayout): string {
+  return `--tile: ${boardTile[layout]}; --head-gap: ${boardHeadGap[layout]}`;
+}
+
 function homeProps(
   overrides: { entries?: LibraryEntry[]; inFlight?: boolean; layout?: WindowLayout } = {},
 ) {
@@ -210,7 +231,7 @@ describe("Inicio", () => {
     expect(styleOfClass("empty-body")).toBeNull();
     // The tile width is one value, declared on each panel and read by both the real card's strip and
     // the empty slot — which is what keeps three empty categories lined up (S13).
-    expect(body.split(`style="--tile: ${boardTile["columns-2"]}"`).length - 1).toBe(
+    expect(body.split(`style="${panelStyle("columns-2")}"`).length - 1).toBe(
       homeCategories.length,
     );
   });
@@ -228,7 +249,7 @@ describe("Inicio", () => {
 
       // ONE tile value, declared once per panel: the strip inherits it and the empty slot reads it.
       expect(
-        body.split(`style="--tile: ${boardTile[layout]}"`).length - 1,
+        body.split(`style="${panelStyle(layout)}"`).length - 1,
         layout,
       ).toBe(homeCategories.length);
       // And no second, hardcoded size is left anywhere on the screen.
@@ -279,6 +300,52 @@ describe("Inicio", () => {
       );
       // The arrow is the board's, and it is the one gesture on the control.
       expect(pills[index]).toContain("<svg");
+    }
+  });
+
+  it("draws the way to a full list as a control with a label and an arrow (S15)", () => {
+    // S15's change of shape: the pill stops being one loose run of text and becomes a control with
+    // two boxes — the catalogue's words and the arrow — so the component can give the target a weight
+    // and a hit area of its own. The words and the accessible name do not change (S3).
+    const { body } = render(HomeScreen, { props: homeProps({ entries: [read()] }) });
+
+    const pills = body.match(/<button[^>]*class="more[^"]*"[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    expect(pills).toHaveLength(homeCategories.length);
+
+    for (const [index, category] of homeCategories.entries()) {
+      expect(pills[index], category).toMatch(
+        new RegExp(`<span class="more-label[^"]*">${english("home.openCategory")}</span>`),
+      );
+      expect(pills[index], category).toMatch(/<svg class="more-arrow[^"]*"/);
+      // The accessible name is still the category's, not the control's shape.
+      expect(pills[index], category).toContain(
+        english("home.openCategoryLabel", { category: categoryTitle(category, english) }),
+      );
+    }
+  });
+
+  it("gives the head row air before its strip, with the boards' own rhythm at every layout (S15)", () => {
+    // The owner: *"Agrega mas separacion entre los elementos del carrusel y la parte superior"*. The
+    // value is declared inline beside `--tile` so the render can pin it at each layout, and it is the
+    // panel's single gap: a strip and an empty slot are both separated from the head by the same
+    // measure, so an empty section does not fall back to the tight join.
+    for (const layout of windowLayouts) {
+      const filled = render(HomeScreen, { props: homeProps({ entries: [read()], layout }) }).body;
+      expect(
+        filled.split(`--head-gap: ${boardHeadGap[layout]}`).length - 1,
+        layout,
+      ).toBe(homeCategories.length);
+
+      const empty = render(HomeScreen, { props: homeProps({ entries: [], layout }) }).body;
+      expect(
+        empty.split(`--head-gap: ${boardHeadGap[layout]}`).length - 1,
+        layout,
+      ).toBe(homeCategories.length);
+      // And the empty slot is still what follows the head, not a second layout that could take its
+      // own gap.
+      expect((empty.match(/class="empty(?:[\s"]|$)/g) ?? []).length, layout).toBe(
+        homeCategories.length,
+      );
     }
   });
 
