@@ -32,6 +32,8 @@ document is the contract for turning them into code, slice by slice.
 
 - **S19** — Opening a document leaves the reader ready to be paged with the keyboard; the reading surface draws no ring around itself, and the wheel scrolls anywhere in the reading area, margins included. Owner, verbatim steps: *"Abro el lector · Inmediatamente quiero navegar por las paginas utilizando las flechas del teclado pero nada. · Tengo que hacer click sobre la pagina en si y ahi si me deja navegar con las flechas. · Pero al navegar se dibuja un borde alrededor de la pagina renderizada, un poco mas ancho inclusive de esta pagina... ahi me doy cuenta que es ancho maximo permitido para la renderizacion. · Tambien... si tengo el cursor por fuera de este recuadro y quiero hacer scroll, el scroll no funciona."* Cause: the scroller that listens for keys and the wheel neither takes the focus on open nor fills the reading area, and it draws a focus ring on a surface that is not a control.
 
+- **S20** — What the window says matches what it is. Opening the application must never show the maximize control pressed on a window that is a preset's size, and the interface that belongs to the full screen (the side navigation, the wide reader) must follow the real window, not the remembered layout. A maximized window on a small display is still a narrow layout. Owner, verbatim: *"La aplicacion se abre y esta en modo maximizado, osea, el boton de arriba esta como cliqueado. Pero realmente el tamaño del viewport es de 2 filas. Encima como supuestamente esta maximizado aparece el sidebar lateral. Arregla esto y todo problema relacionado con el tamaño de la pestaña."*
+
 ## Tasks
 
 | ID | Task | Specs | Route |
@@ -49,6 +51,9 @@ document is the contract for turning them into code, slice by slice.
 | T14 | Inicio: a "Lista completa" control that reads as a button, and air between the head row and its tiles | S15 | delegated |
 | T15 | Biblioteca: the work in progress stands as tall as the three recent works beside it | S16 | delegated |
 | T16 | The reader's five behaviours: view controls up on desktop, arrows turn pages under page fit, concentration renders again, 100 % default, Escape returns where it came from | S17 | delegated |
+| T20 | The catalogue: Rust labels every failure with a `reason_code` and the interface translates it, the raw text going to stderr | error-phrases.md S1-S5 | delegated |
+| T21 | The update notice is dismissed once per version, remembered as a key in `settings` — no migration | error-phrases.md, note | pending |
+| T19 | The window's state tells the truth: the maximize control and the full-screen interface follow the real window, never a stored preference | S20 | delegated |
 | T18 | The reading area owns its focus and its wheel: arrows answer on open, no ring is drawn, and the margins scroll | S19 | delegated |
 | T17 | The zoom chosen for a work is that work's zoom when it opens again | S18 | delegated |
 | T13 | The reader matches each of its four boards viewport by viewport | S14 | delegated |

@@ -126,30 +126,62 @@ pub fn preset(stored: Option<&str>) -> WindowLayout {
         .unwrap_or(RESTORE_LAYOUT)
 }
 
+/// The narrowest window that can hold the full-screen arrangement, in logical pixels (S20 of
+/// `ui-0.3.0.md`).
+///
+/// The full-screen arrangement is the left sidebar beside the screen, and the sidebar needs the room the
+/// widest preset already fills: four cards of the shipped size, 838 px. Below that line the reader is in a
+/// mode the presets themselves call narrow — two or three per row — so there is no column to put the
+/// navigation in, whatever the window manager calls the window.
+///
+/// It is derived from [`WindowLayout::window_size`] rather than declared again, so the number the interface
+/// measures its own width against (`SIDEBAR_MIN_WIDTH` in `web/src/lib/window.ts`) and this one are the same
+/// fact: the two halves draw the same arrangement, and a rule that corrected the store while the interface
+/// disagreed about the line would fight it forever.
+pub fn full_screen_width() -> f64 {
+    WindowLayout::Columns4
+        .window_size()
+        .expect("four per row is a windowed layout")
+        .0
+}
+
 /// What the stored layout must become when the window's real shape disagrees with it, if anything.
 ///
 /// The window manager's own drag gesture changes the window behind the application's back (S2): a
 /// maximised window dragged by its bar is unmaximised by the compositor while the stored layout still
 /// says `auto`, so the interface goes on drawing the sidebar, the pressed maximise control and the
 /// auto-filling grid over a window that is no longer full screen. The rule is that the window's shape
-/// wins — when the window is not maximised and the store still says full screen, the layout becomes the
-/// reader's `preset` — and `None` says the two already agree, so the caller does nothing.
+/// wins — when the window is not the full-screen arrangement and the store still says full screen, the
+/// layout becomes the reader's `preset` — and `None` says the two already agree, so the caller does nothing.
+///
+/// **The shape is the maximise flag AND the width** (S20 of `ui-0.3.0.md`). Comparing the flag alone left a
+/// second way to be wrong, and it is the one the owner reported: a window the manager calls maximized over a
+/// surface a preset sized — where the interface has no room for the sidebar and no business claiming to be
+/// full screen. A maximised window narrower than [`full_screen_width`] is therefore a narrow layout, and it
+/// takes the preset exactly as a window that was never maximised does.
 ///
 /// `preset` is an argument rather than something read here, so the rule is a comparison and nothing else:
-/// its four cases can be asserted without a store or a window. Only the `auto` direction moves. A
-/// maximised window whose store names a preset is not corrected, because the window manager is allowed to
-/// be briefly out of step while a layout is being applied, and a rule that fought that would turn every
-/// apply into a loop.
+/// its cases can be asserted without a store or a window. Only the `auto` direction moves. A maximised
+/// window whose store names a preset is not corrected, because the window manager is allowed to be briefly
+/// out of step while a layout is being applied, and a rule that fought that would turn every apply into a
+/// loop.
+///
+/// `width` is the window's own width in logical pixels, which is the unit its layout is measured in. The
+/// caller reads it from the window rather than from the store, for the same reason the flag comes from the
+/// window.
 pub fn reconcile(
     stored: WindowLayout,
     maximised: bool,
     preset: WindowLayout,
+    width: f64,
 ) -> Option<WindowLayout> {
-    if stored == WindowLayout::Auto && !maximised {
-        Some(preset)
-    } else {
-        None
+    if stored != WindowLayout::Auto {
+        return None;
     }
+    if maximised && width >= full_screen_width() {
+        return None;
+    }
+    Some(preset)
 }
 
 #[cfg(test)]
@@ -256,12 +288,12 @@ mod tests {
     #[test]
     fn a_preset_that_the_window_agrees_with_is_not_reconciled() {
         assert_eq!(
-            reconcile(WindowLayout::Columns4, true, RESTORE_LAYOUT),
+            reconcile(WindowLayout::Columns4, true, RESTORE_LAYOUT, 1920.0),
             None,
             "a maximised window over a stored preset is the window manager settling, not a drag"
         );
         assert_eq!(
-            reconcile(WindowLayout::Columns4, false, RESTORE_LAYOUT),
+            reconcile(WindowLayout::Columns4, false, RESTORE_LAYOUT, 838.0),
             None,
             "a windowed window over a stored preset already agrees with itself"
         );
@@ -270,23 +302,62 @@ mod tests {
     #[test]
     fn full_screen_that_the_window_still_fills_is_not_reconciled() {
         assert_eq!(
-            reconcile(WindowLayout::Auto, true, RESTORE_LAYOUT),
+            reconcile(WindowLayout::Auto, true, RESTORE_LAYOUT, 1920.0),
             None,
             "full screen over a maximised window is exactly what was asked for"
+        );
+        assert_eq!(
+            reconcile(
+                WindowLayout::Auto,
+                true,
+                RESTORE_LAYOUT,
+                full_screen_width()
+            ),
+            None,
+            "the widest preset's own width is the last one that still holds the sidebar"
         );
     }
 
     #[test]
     fn a_window_that_left_full_screen_takes_the_preset_that_was_passed_in() {
         assert_eq!(
-            reconcile(WindowLayout::Auto, false, WindowLayout::Columns4),
+            reconcile(WindowLayout::Auto, false, WindowLayout::Columns4, 430.0),
             Some(WindowLayout::Columns4),
             "the reader's last windowed choice is what the store must become"
         );
         assert_eq!(
-            reconcile(WindowLayout::Auto, false, RESTORE_LAYOUT),
+            reconcile(WindowLayout::Auto, false, RESTORE_LAYOUT, 430.0),
             Some(RESTORE_LAYOUT),
             "with no preset stored, three per row is the answer"
+        );
+    }
+
+    // S20 of `ui-0.3.0.md`: the owner's window was one the manager called maximized while its surface was
+    // a preset's size, and nothing ever corrected it because only the flag was compared. A maximized window
+    // on a display that cannot hold the full-screen arrangement is a narrow layout.
+    #[test]
+    fn a_maximized_window_too_narrow_for_the_full_screen_arrangement_takes_the_preset() {
+        for width in [430.0, 634.0, full_screen_width() - 1.0] {
+            assert_eq!(
+                reconcile(WindowLayout::Auto, true, WindowLayout::Columns3, width),
+                Some(WindowLayout::Columns3),
+                "a maximized window {width} px wide cannot hold the sidebar, so it is not full screen"
+            );
+        }
+    }
+
+    // The line is the widest preset's own width, and it is derived rather than declared, so the number the
+    // interface measures against (`SIDEBAR_MIN_WIDTH` in `web/src/lib/window.ts`) and this one are one fact.
+    #[test]
+    fn the_full_screen_arrangement_needs_the_widest_presets_width() {
+        assert_eq!(full_screen_width(), 838.0);
+        assert_eq!(
+            full_screen_width(),
+            WindowLayout::Columns4
+                .window_size()
+                .expect("four per row is a windowed layout")
+                .0,
+            "the threshold is the four-per-row window itself, not a number of its own"
         );
     }
 

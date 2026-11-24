@@ -11,12 +11,15 @@ import {
   isWindowLayout,
   layoutLabelKey,
   libraryPageSize,
+  fullScreen,
+  loadWindowMaximized,
   loadWindowPreset,
   navMode,
   parseReaderZoom,
   readerWideMode,
   readerZoom,
   RESTORE_WINDOW_LAYOUT,
+  SIDEBAR_MIN_WIDTH,
   setWindowFullscreen,
   WINDOW_LAYOUT_CHANGED_EVENT,
   windowControls,
@@ -170,13 +173,14 @@ describe("the window layouts", () => {
     expect(libraryPageSize("auto")).toBe(14);
   });
 
-  // S3 of `odd/tasks/navigation.md`: the navigation follows the window's layout. Full screen moves it to
-  // the left sidebar; every windowed layout keeps the bottom bar, however wide it is.
+  // S3 of `odd/tasks/navigation.md`: the navigation follows the window's layout. Full screen is the only
+  // layout with the room for the left sidebar; every windowed layout keeps the bottom bar, however wide
+  // the window is.
   it("puts the navigation in a sidebar only in full screen", () => {
-    expect(navMode("auto")).toBe("side");
-    expect(navMode("columns-2")).toBe("bottom");
-    expect(navMode("columns-3")).toBe("bottom");
-    expect(navMode("columns-4")).toBe("bottom");
+    for (const layout of ["columns-2", "columns-3", "columns-4"] as const) {
+      expect(navMode(layout, 1920)).toBe("bottom");
+    }
+    expect(navMode("auto", 1920)).toBe("side");
   });
 
   it("recognises only the layouts it offers", () => {
@@ -194,6 +198,107 @@ describe("the window layouts", () => {
   // here — the two halves live in different languages and a rename on one side would be silent.
   it("names the event the desktop process emits when it changes the layout", () => {
     expect(WINDOW_LAYOUT_CHANGED_EVENT).toBe("window-layout-changed");
+  });
+});
+
+/**
+ * S20 of `odd/tasks/ui-0.3.0.md`: the stored layout is what the reader ASKED for, and it is not evidence
+ * of what the window is.
+ *
+ * The owner opened the application on a window the window manager called maximized while the surface was
+ * a preset's size, and the shell drew the pressed maximize control and the full-screen sidebar over it.
+ * These are the two measurements that answer the question instead: how wide the shell's own window is, and
+ * what the desktop process says the window's maximize state is.
+ *
+ * "Wide enough" is the width the presets already imply. Four per row — the widest preset, the one the
+ * desktop process sizes to 838 px — is the last window that calls itself narrow, so the sidebar (which
+ * takes its own width out of the screen) appears from 838 px up and nowhere below it.
+ */
+describe("the window's own size", () => {
+  it("draws the sidebar from the widest preset's width up, and not below it", () => {
+    expect(SIDEBAR_MIN_WIDTH).toBe(838);
+    expect(navMode("auto", SIDEBAR_MIN_WIDTH)).toBe("side");
+    expect(navMode("auto", SIDEBAR_MIN_WIDTH - 1)).toBe("bottom");
+  });
+
+  // The reported defect, as a rule: full screen stored over a window that is a preset's size is a narrow
+  // window, and the sidebar belongs to the arrangement the window can actually hold.
+  it("keeps the bottom bar when full screen is stored over a narrow window", () => {
+    expect(navMode("auto", 430)).toBe("bottom");
+    expect(navMode("auto", 634)).toBe("bottom");
+  });
+
+  // Unmeasured is not wide: a shell that has not measured its window yet must not draw a sidebar it
+  // cannot justify, because removing it is a visible rearrangement.
+  it("keeps the bottom bar rather than guessing a width it has not measured", () => {
+    expect(navMode("auto", null)).toBe("bottom");
+  });
+
+  it("calls the window full screen only when it is maximized AND wide enough", () => {
+    expect(fullScreen(true, 1920)).toBe(true);
+    expect(fullScreen(true, SIDEBAR_MIN_WIDTH)).toBe(true);
+    expect(fullScreen(false, 1920)).toBe(false);
+  });
+
+  // The owner's case, and the third rule of the task: a window the manager calls maximized on a display
+  // that cannot hold the full-screen arrangement is not full screen for the interface's purposes.
+  it("does not call a maximized window on a narrow surface full screen", () => {
+    expect(fullScreen(true, 430)).toBe(false);
+    expect(fullScreen(true, SIDEBAR_MIN_WIDTH - 1)).toBe(false);
+  });
+
+  // S20: "until the answer arrives, draw it neither pressed nor guessed" — `null` is that state, and it
+  // is not the same answer as a window known to be windowed.
+  it("draws neither pressed nor guessed before the process answers", () => {
+    expect(fullScreen(null, 1920)).toBeNull();
+    expect(fullScreen(null, 430)).toBeNull();
+    expect(fullScreen(true, null)).toBeNull();
+  });
+});
+
+/**
+ * S20: the maximize state is the window's, so it is asked for rather than remembered.
+ *
+ * The store holds the reader's choice; only the process knows what the window manager did with it. The
+ * read is validated like every other read of this kind: a value that is not a boolean is not an answer,
+ * and a failed read is handed on so the caller can report it instead of drawing a state nobody claimed.
+ */
+describe("the window's real maximize state", () => {
+  function stateInvoke(answer: unknown): { invoke: PresetInvoke; commands: string[] } {
+    const commands: string[] = [];
+    const invoke = (async <T,>(command: string): Promise<T> => {
+      commands.push(command);
+      return answer as T;
+    }) as PresetInvoke;
+    return { invoke, commands };
+  }
+
+  it("asks the desktop process for the window's state, once", async () => {
+    const { invoke, commands } = stateInvoke(true);
+
+    expect(await loadWindowMaximized(invoke)).toBe(true);
+
+    expect(commands).toEqual(["window_maximized"]);
+  });
+
+  it("reads both states through", async () => {
+    expect(await loadWindowMaximized(stateInvoke(true).invoke)).toBe(true);
+    expect(await loadWindowMaximized(stateInvoke(false).invoke)).toBe(false);
+  });
+
+  it("takes nothing but a boolean for an answer", async () => {
+    for (const answer of ["true", 1, null, undefined, {}]) {
+      const { invoke } = stateInvoke(answer);
+      expect(await loadWindowMaximized(invoke), String(answer)).toBeNull();
+    }
+  });
+
+  it("lets a failed read fail instead of passing it off as a state", async () => {
+    const invoke = (async () => {
+      throw new Error("the window could not be read");
+    }) as PresetInvoke;
+
+    await expect(loadWindowMaximized(invoke)).rejects.toThrow("the window could not be read");
   });
 });
 

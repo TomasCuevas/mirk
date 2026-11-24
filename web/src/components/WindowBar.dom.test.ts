@@ -46,7 +46,7 @@ installStyles(barSource);
 
 const bar = {
   mount(props: {
-    maximized?: boolean;
+    maximized?: boolean | null;
     inTauri?: boolean;
     reader?: ReaderBar | null;
     onAction?: (control: WindowControl) => void;
@@ -60,7 +60,7 @@ const bar = {
       props: {
         t: english,
         inTauri: props.inTauri ?? true,
-        maximized: props.maximized ?? false,
+        maximized: props.maximized === undefined ? false : props.maximized,
         reader: props.reader ?? null,
         onAction: (control: WindowControl) => {
           actions.push(control.action);
@@ -111,6 +111,25 @@ function press(
 }
 
 describe("pressing a window control", () => {
+  // S20 of `odd/tasks/ui-0.3.0.md`: the state is the WINDOW's, and until the desktop process says what
+  // the window is, the control says neither. It is still the control — pressing it reports the action —
+  // and it is not pressed, nor announced as a toggle whose state is "false", which would be the same
+  // offline guess in the other direction.
+  it("draws itself neither pressed nor guessed while the window's state is unknown", () => {
+    const mounted = bar.mount({ maximized: null });
+
+    const maximize = controls()[2];
+    expect(maximize.getAttribute("aria-pressed")).toBeNull();
+    expect(maximize.getAttribute("aria-label")).toBe(english("window.maximize"));
+    expect(maximize.className).not.toContain("pressed");
+
+    maximize.click();
+    flushSync();
+
+    expect(mounted.actions).toEqual(["maximize"]);
+    mounted.destroy();
+  });
+
   it("acts on the control and never starts a drag, even on the drawing itself", () => {
     const mounted = bar.mount();
     // R6: the tray control moved beside minimise, so it is the second button.

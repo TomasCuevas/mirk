@@ -551,6 +551,24 @@ fn get_window_preset() -> Result<String, String> {
     stored_preset().map(|preset| preset.key().to_string())
 }
 
+/// Whether the window manager has the window maximized (S20 of `ui-0.3.0.md`).
+///
+/// The maximize control is drawn from the WINDOW, and this is the one fact about it that only this process
+/// can read: the interface can measure how big it is, but not what the window manager did with it. It is a
+/// question rather than a state pushed at the interface, because the answer is needed in moments the
+/// interface already knows about — its own launch, a layout it applied, a resize of its webview — and a
+/// second event would be a second description of the window to keep in step with this one.
+///
+/// A window that cannot be read is an error, never a `false`: the interface draws “neither pressed nor
+/// guessed” from a failed or missing answer, and a guess here would be exactly the defect this command
+/// exists to remove.
+#[tauri::command]
+fn window_maximized(window: WebviewWindow) -> Result<bool, String> {
+    window
+        .is_maximized()
+        .map_err(|error| format!("the window's maximize state could not be read: {error}"))
+}
+
 /// Stores the chosen layout, remembers it as the preset when it is a windowed one, and sizes the window
 /// from it.
 ///
@@ -948,6 +966,22 @@ fn setup_tray(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The window's own width in logical pixels, which is the unit [`layout`] is written in (S20).
+///
+/// `inner_size` answers physical pixels, so the scale factor is what turns it into the unit the layout
+/// table and the remediation rule are expressed in. A window that cannot be measured is an error rather
+/// than a default: the reconciliation rule compares this number with the full-screen line, and a made-up
+/// width would correct a window nobody measured.
+fn window_width(window: &WebviewWindow) -> Result<f64, String> {
+    let scale = window
+        .scale_factor()
+        .map_err(|error| format!("the window's scale factor could not be read: {error}"))?;
+    let size = window
+        .inner_size()
+        .map_err(|error| format!("the window's size could not be read: {error}"))?;
+    Ok(size.to_logical::<f64>(scale).width)
+}
+
 /// Sizes the window from `layout`: a pinned logical size, or full screen.
 ///
 /// `tauri.conf.json` declares the window non-resizable, and on this Wayland/GTK host that value does not
@@ -1175,10 +1209,12 @@ fn start_watching() {
 /// the sidebar, the pressed maximise control and the auto-filling grid over a window that is no longer
 /// full screen. This host tells the process nothing reliable about that — `set_fullscreen` is accepted and
 /// ignored here and `is_minimized` never becomes true — so the question is asked once a second instead:
-/// the window's real maximise state against what the store says, compared by [`layout::reconcile`]. When
-/// the rule fires, the reader's preset becomes the stored layout, the window takes it through
-/// [`apply_window_layout`], and [`WINDOW_LAYOUT_EVENT`] tells the interface to redraw now rather than at
-/// its next read.
+/// the window's real shape against what the store says, compared by [`layout::reconcile`]. "Shape" is the
+/// maximise state AND the width (S20 of `ui-0.3.0.md`): the owner's window was one the manager called
+/// maximized over a surface a preset sized, and a rule that read only the flag had nothing to correct — so
+/// the width is measured from the window, in the layout's own units, on every tick. When the rule fires,
+/// the reader's preset becomes the stored layout, the window takes it through [`apply_window_layout`], and
+/// [`WINDOW_LAYOUT_EVENT`] tells the interface to redraw now rather than at its next read.
 ///
 /// **Two consecutive disagreeing ticks, not one.** A single disagreement can be a state in flight: the
 /// maximize `setup` asks for, or a layout being applied, is a moment when the window and the store are
@@ -1222,6 +1258,17 @@ fn start_reconciling(app: AppHandle) {
                     continue;
                 }
             };
+            // S20 of `ui-0.3.0.md`: the flag alone is not the shape. The width is the other half of it — a
+            // window the manager calls maximized over a surface a preset sized is a narrow layout — and it
+            // is read from the window, in the same units the layout table is written in.
+            let width = match window_width(&window) {
+                Ok(width) => width,
+                Err(error) => {
+                    eprintln!("{error}");
+                    disagreed = false;
+                    continue;
+                }
+            };
             let preset = match stored_preset() {
                 Ok(preset) => preset,
                 Err(error) => {
@@ -1231,7 +1278,7 @@ fn start_reconciling(app: AppHandle) {
                 }
             };
 
-            let Some(reconciled) = layout::reconcile(stored, maximised, preset) else {
+            let Some(reconciled) = layout::reconcile(stored, maximised, preset, width) else {
                 disagreed = false;
                 continue;
             };
@@ -1420,6 +1467,7 @@ fn main() {
             set_language,
             get_window_layout,
             get_window_preset,
+            window_maximized,
             set_window_layout,
             open_containing_folder,
             open_folder,

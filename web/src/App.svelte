@@ -48,10 +48,12 @@
   } from "./lib/suggestions";
   import {
     DEFAULT_WINDOW_LAYOUT,
+    fullScreen,
     gridCardMinimum,
     gridColumns,
     interfaceFontSize,
     isWindowLayout,
+    loadWindowMaximized,
     loadWindowPreset,
     navMode,
     RESTORE_WINDOW_LAYOUT,
@@ -83,15 +85,33 @@
   // sizes the window from the same stored value, which is what keeps "three per row" from meaning a
   // narrow window with three squeezed cards.
   let windowLayout = $state<WindowLayout>(DEFAULT_WINDOW_LAYOUT);
-  // S3 of `odd/tasks/navigation.md`: full screen has the room for a left sidebar, so the navigation
-  // changes place with the layout. A windowed layout — however wide — keeps the bottom bar.
-  const sidebar = $derived(navMode(windowLayout) === "side");
+
+  // S20 of `odd/tasks/ui-0.3.0.md`: the stored layout is what the reader ASKED for, and it is not evidence
+  // of what the window is. These two are the measurements that are. The width is the shell's own — the
+  // webview fills the window, so its viewport IS the window in CSS pixels — and the maximize state is the
+  // desktop process's, because only it can ask the window manager. `null` means not measured / not answered
+  // yet, which is a state of its own: it is what keeps the control from guessing.
+  let windowWidth = $state<number | null>(measureWindowWidth());
+  let windowMaximized = $state<boolean | null>(null);
+
+  // S3 of `odd/tasks/navigation.md` and S20: the sidebar is the full screen's arrangement, so it takes the
+  // two facts — the mode the reader asked for, and a window measured wide enough to hold the navigation
+  // column. An `auto` store over a preset's window used to draw it anyway, which is the owner's report.
+  const sidebar = $derived(navMode(windowLayout, windowWidth) === "side");
   // R7 of `odd/tasks/desktop-chrome.md`: full screen is the layout a store that has never chosen
   // opens with, so "restore" cannot fall back to the default — it returns to three per row, which
   // the user named. A reader who chose a preset still gets that preset back while the application
   // runs, because the choice is remembered below.
   let lastPreset = $state<WindowLayout>(RESTORE_WINDOW_LAYOUT);
-  const maximized = $derived(windowLayout === "auto");
+  /**
+   * Whether the window really is in the full-screen arrangement, which is what the maximize control draws
+   * (S20).
+   *
+   * It is not `windowLayout === "auto"`: that read the store, so the button reported the reader's
+   * preference rather than the window, and it showed pressed over a preset-sized viewport. `null` while the
+   * process has not said what the window is — the bar draws that state neither pressed nor guessed.
+   */
+  const maximized = $derived(fullScreen(windowMaximized, windowWidth));
 
   // Navigation is a hash so a reload keeps the reader on the screen they were looking at. The
   // initial value is Inicio; `onMount` reads the real hash and a `hashchange` listener keeps
@@ -211,6 +231,26 @@
     }
   }
 
+  /** The shell's own width in CSS pixels, or `null` where there is no viewport to measure. */
+  function measureWindowWidth(): number | null {
+    return typeof window === "undefined" ? null : window.innerWidth;
+  }
+
+  // S20: the window's own state, asked for instead of inferred from the store.
+  //
+  // The interface cannot see the window manager, and the store only holds what the reader asked for, so
+  // "is the window maximized" is a question for the process that owns the window. `null` — no answer yet, or
+  // an answer this build cannot read — stays `null` rather than becoming `false`: the bar draws that as
+  // neither pressed nor guessed. A failed read is reported and the shell keeps drawing the layout the store
+  // gives it, the same way a failed layout read does; the next resize or layout change asks again.
+  async function refreshWindowMaximized(): Promise<void> {
+    try {
+      windowMaximized = await loadWindowMaximized(invoke);
+    } catch (error) {
+      console.error("the window's maximize state could not be read", error);
+    }
+  }
+
   // S3: the stored layout is read at startup so the grid matches the window the desktop process already
   // sized. A failed read is reported and the default stands, the same way a failed language read is.
   async function loadStoredWindowLayout(): Promise<void> {
@@ -259,6 +299,10 @@
       console.error("the window layout could not be applied", error);
       await loadStoredWindowLayout();
     }
+    // S20: the window has taken — or refused — the choice, so what it is now is asked of the WINDOW. Writing
+    // it above is what the reader asked for, and the two are only the same thing when the window manager
+    // and the display agree, which is exactly what the report could not take for granted.
+    await refreshWindowMaximized();
   }
 
   async function loadLibrary(): Promise<void> {
@@ -648,9 +692,12 @@
 
   // S4: the double click on the top bar and the maximise control are one gesture with two triggers, so
   // both call this. It switches the stored layout rather than a geometry of its own, which is what keeps
-  // the gesture, the button and the option selected in Ajustes → Ventana from disagreeing.
+  // the gesture, the button and the option selected in Ajustes → Ventana from disagreeing. Which way it
+  // toggles is the WINDOW's state (S20): a window that is really full screen comes back to the preset, and
+  // anything else — including a state that has not arrived — asks for full screen, which is the only thing
+  // the unpressed drawing can mean.
   async function toggleWindowLayout(): Promise<void> {
-    await chooseWindowLayout(maximized ? lastPreset : "auto");
+    await chooseWindowLayout(maximized === true ? lastPreset : "auto");
   }
 
   // Window chrome actions are fire-and-forget: the top bar has nowhere to render an error, and a
@@ -731,6 +778,19 @@
     };
     window.addEventListener("hashchange", sync);
 
+    // S20: the window can change size under the interface — the compositor maximizing or unmaximizing it, a
+    // preset being applied — so the measurement is kept current rather than taken once at launch. Every
+    // resize re-asks the process too, because the gestures that change the maximize state are exactly the
+    // ones that resize the webview; a window whose width changed and whose state was not re-asked would go on
+    // drawing the arrangement the old facts allowed.
+    const onWindowResize = (): void => {
+      windowWidth = measureWindowWidth();
+      if (inTauri) {
+        void refreshWindowMaximized();
+      }
+    };
+    window.addEventListener("resize", onWindowResize);
+
     // R12: the tray's settings entry is native and cannot reach a screen by itself, so the desktop
     // process asks the interface to navigate. The request names a screen and the interface answers by
     // writing the same hash the navbar writes, so a tray click and a navbar click land on the same
@@ -754,6 +814,10 @@
       void loadStoredLanguage();
       void loadStoredWindowLayout();
       void loadStoredWindowPreset();
+      // S20: and the window's own state, which is the fact the maximize control is drawn from. It is asked
+      // here rather than derived from the layout just read, because the two can disagree — that disagreement
+      // is the defect this read exists to make visible.
+      void refreshWindowMaximized();
       void loadLibrary();
       void loadFolders();
       // S7: the update check runs once, when the window opens, and it is started here rather than by a
@@ -805,6 +869,10 @@
           lastPreset = layout;
         }
         void loadStoredWindowLayout();
+        // S20: the layout and the window's own state moved together, so both are re-read. The event is the
+        // process saying it corrected the window, and the control must not go on reporting the state the
+        // correction replaced.
+        void refreshWindowMaximized();
       })
         .then((stop) => {
           if (cancelled) {
@@ -826,6 +894,7 @@
     return () => {
       cancelled = true;
       window.removeEventListener("hashchange", sync);
+      window.removeEventListener("resize", onWindowResize);
       window.removeEventListener(LIBRARY_CHANGED_EVENT, onLibraryChanged);
       stopListening?.();
       stopLayoutChanges?.();

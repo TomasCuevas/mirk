@@ -13,8 +13,12 @@
   }: {
     t: Translate;
     inTauri: boolean;
-    /** Whether the full-screen layout is in force, which flips the maximise control to restore. */
-    maximized: boolean;
+    /**
+     * Whether the window really is in the full-screen arrangement (S20 of `odd/tasks/ui-0.3.0.md`), which
+     * flips the maximise control to restore. `null` is "not known yet" — the desktop process has not said
+     * what the window is — and the control is then drawn neither pressed nor guessed.
+     */
+    maximized: boolean | null;
     /**
      * The work, when a reader has the window (S7–S9); `null` on every other screen, where the bar is
      * exactly what it always was.
@@ -99,6 +103,8 @@
   `odd/tasks/desktop-chrome.md`). Maximise is not a second size authority: it chooses the same stored
   layout Ajustes → Ventana does, which keeps the button, the double click and the selected option in
   agreement, and the bar stays visible in full screen so closing and hiding remain reachable there.
+  S20 of `ui-0.3.0.md` adds which of its two drawings it shows: the WINDOW's state, as the shell measured
+  it, and `null` — neither pressed nor guessed — while nobody has said what the window is.
 
   S10 of `odd/tasks/ui-0.3.0.md` makes it the reader's bar too: while a document is open, the work — the
   way back, its cover, its title and author, and the page chip — takes the wordmark's place, with the
@@ -216,7 +222,10 @@
 
   <div class="controls" role="group" aria-label={t("window.controls")}>
     {#each windowControls as control (control.action)}
-      {@const restore = control.action === "maximize" && maximized}
+      <!-- S20: the state is the WINDOW's, and `true` is the only value that means "pressed". `null` — no
+           answer yet — is drawn as the unpressed control with its toggle state unsaid, rather than as
+           `false`: claiming the window is windowed would be the same offline guess in the other direction. -->
+      {@const restore = control.action === "maximize" && maximized === true}
       {@const labelKey = restore ? "window.restore" : control.labelKey}
       {@const icon = restore ? "restore" : control.icon}
       <button
@@ -225,7 +234,7 @@
         class:pressed={restore}
         title={t(labelKey)}
         aria-label={t(labelKey)}
-        aria-pressed={control.action === "maximize" ? maximized : undefined}
+        aria-pressed={control.action === "maximize" && maximized !== null ? maximized : undefined}
         disabled={!inTauri}
         onclick={() => onAction(control)}
       >

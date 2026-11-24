@@ -7,7 +7,7 @@ import type { ReaderBar } from "../lib/window";
 const english = translate("en");
 const spanish = translate("es");
 
-function barProps(maximized: boolean, locale: "en" | "es" = "en") {
+function barProps(maximized: boolean | null, locale: "en" | "es" = "en") {
   return {
     t: translate(locale),
     inTauri: true,
@@ -64,6 +64,19 @@ describe("the top bar's controls", () => {
     expect(body).toContain(spanish("window.restore"));
     expect(body).toContain(spanish("window.minimize"));
     expect(body).not.toContain(english("window.restore"));
+  });
+
+  // S20 of `odd/tasks/ui-0.3.0.md`: the control is drawn from the WINDOW, and while nobody has said what
+  // the window is, it is drawn neither pressed nor guessed. Its words and its drawing stay the unpressed
+  // pair rather than claiming the window is windowed, and the toggle state is left unsaid instead of
+  // being reported as `false`.
+  it("draws it neither pressed nor guessed before the window's state is known", () => {
+    const { body } = render(WindowBar, { props: barProps(null) });
+
+    expect(body).toContain(english("window.maximize"));
+    expect(body).not.toContain(english("window.restore"));
+    expect(body).not.toMatch(/aria-pressed/);
+    expect(body).not.toMatch(/class="[^"]*\bpressed\b/);
   });
 });
 

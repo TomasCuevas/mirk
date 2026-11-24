@@ -50,7 +50,8 @@ export interface WindowControl {
  * Exactly minimise, hide, maximise/restore and close — in that order (S4, R6).
  *
  * The maximise entry is the one whose label and drawing depend on the window's state: it names
- * "maximise" while a windowed layout is in force and "restore" while the full-screen layout is. It does
+ * "maximise" while the window is not full screen and "restore" while it is. That state is the WINDOW's
+ * and not the store's (S20 of `ui-0.3.0.md`) — see [`fullScreen`] for what "is" means here. It does
  * not carry a window command of its own: it chooses the same stored layout Ajustes → Ventana does, which
  * is what keeps the button and the selected option in agreement.
  */
@@ -139,6 +140,23 @@ export async function loadWindowPreset(invoke: PresetInvoke): Promise<WindowLayo
 export const WINDOW_LAYOUT_CHANGED_EVENT = "window-layout-changed";
 
 /**
+ * The window's real maximize state, as the desktop process reports it (S20 of `ui-0.3.0.md`).
+ *
+ * This is the WINDOW, not the reader's choice: the store says what was asked for, and the window manager
+ * is free to disagree with it — which is exactly the state the owner found the application in. `true` is a
+ * window the manager has maximized, `false` is one it has not, and `null` is no answer this build can
+ * trust: the process has not replied yet, or what it replied was not a boolean. `null` is deliberately not
+ * `false`, because "windowed" is a claim about the window and "nobody has said" is not one.
+ *
+ * It is a boolean rather than a copy of the layout for the same reason: a state read that named a layout
+ * would be the store again, wearing the window's authority.
+ */
+export async function loadWindowMaximized(invoke: PresetInvoke): Promise<boolean | null> {
+  const reported = await invoke<unknown>("window_maximized");
+  return typeof reported === "boolean" ? reported : null;
+}
+
+/**
  * The `grid-template-columns` count a layout asks the document grid for (S4).
  *
  * A preset states its count, so "three per row" is guaranteed instead of being an outcome of a `minmax`
@@ -209,18 +227,69 @@ export function gridCardMinimum(layout: WindowLayout): number {
 }
 
 /**
- * Where the navigation sits for a layout: the bottom bar, or the full screen's left sidebar (S3 of
- * `odd/tasks/navigation.md`).
+ * Where the navigation sits for a layout, measured against the window that holds it (S3 of
+ * `odd/tasks/navigation.md`, S20 of `odd/tasks/ui-0.3.0.md`).
  *
- * It is derived from the stored layout rather than from the viewport's width, because the reader chose
- * a layout and not a breakpoint: a three- or four-per-row window is still a window, and keeps the bar it
- * had. Only full screen, which fills the work area, has the room a sidebar needs.
+ * Two facts decide it, and neither of them is a stored preference on its own. The stored layout says which
+ * arrangement the reader asked for — a windowed mode keeps the bottom bar it had, however wide the window
+ * is — and the MEASURED width says whether the window can hold the other one: the sidebar takes its own
+ * width out of the screen, so it is drawn from [`SIDEBAR_MIN_WIDTH`] up and nowhere below it. The first
+ * version read the store alone, which drew the sidebar over a preset's window whenever the store still said
+ * `auto` — the owner's report.
+ *
+ * `windowWidth` is the shell's own measurement in CSS pixels, or `null` before it has one. An unmeasured
+ * window gets the bottom bar: the sidebar is the rearrangement of the two, so it is the one that must be
+ * justified by a number rather than assumed where no number exists.
  */
 export type NavMode = "bottom" | "side";
 
-/** The navigation's mode for `layout`. */
-export function navMode(layout: WindowLayout): NavMode {
-  return layout === "auto" ? "side" : "bottom";
+/**
+ * The narrowest window that can hold the full-screen arrangement, in CSS pixels (S20).
+ *
+ * The width is not a new number: it is the widest preset's own window — four documents per row at the
+ * shipped card size, 838 px, which `crates/mirk-desktop/src/layout.rs` pins and sizes the window to. Up to
+ * that width the reader is in a mode the presets call narrow, and the mode keeps its bottom bar; from it
+ * up there is room for a navigation column beside the screen, which is what full screen has. Deriving it
+ * from the presets instead of choosing a breakpoint is what lets the two halves agree: the process
+ * reconciles the stored layout against the same line.
+ */
+export const SIDEBAR_MIN_WIDTH = 838;
+
+/** Whether a window measured `windowWidth` CSS pixels has the room the sidebar needs. */
+function wideEnough(windowWidth: number | null): boolean {
+  return windowWidth !== null && windowWidth >= SIDEBAR_MIN_WIDTH;
+}
+
+/** The navigation's mode for `layout`, over a window measured `windowWidth` pixels. */
+export function navMode(layout: WindowLayout, windowWidth: number | null): NavMode {
+  return layout === "auto" && wideEnough(windowWidth) ? "side" : "bottom";
+}
+
+/**
+ * Whether the window really is in the full-screen arrangement (S20): maximized, AND wide enough for it.
+ *
+ * This is what the maximize control is drawn from, and it is deliberately not `layout === "auto"`: the
+ * stored layout is what the reader asked for, so drawing the control from it made the button report a
+ * preference instead of the window. Both halves of the answer are measurements. A window the manager calls
+ * maximized over a surface that cannot hold the arrangement is exactly the case the owner found — a preset's
+ * viewport with the full-screen chrome drawn over it — so it is not full screen for the interface's
+ * purposes, and the same line [`SIDEBAR_MIN_WIDTH`] draws it.
+ *
+ * `null` is "not known yet": the process has not answered, or the window has not been measured. It is what
+ * the control is drawn from while that is true — neither pressed nor guessed — and it is why this returns
+ * a tri-state rather than a boolean.
+ */
+export function fullScreen(
+  windowMaximized: boolean | null,
+  windowWidth: number | null,
+): boolean | null {
+  if (windowMaximized === null) {
+    return null;
+  }
+  if (!windowMaximized) {
+    return false;
+  }
+  return windowWidth === null ? null : wideEnough(windowWidth);
 }
 
 export function layoutLabelKey(layout: WindowLayout): string {

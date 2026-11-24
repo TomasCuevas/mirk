@@ -206,6 +206,9 @@ describe("the navigation follows the window layout", () => {
       get_language: null,
       get_window_layout: layout,
       get_window_preset: null,
+      // The window the process itself opened: full screen is carried by `maximize()` and the presets
+      // leave the window windowed, so the maximize state the shell is told is the layout's own.
+      window_maximized: layout === "auto",
       list_library: [],
       progress_providers: [],
       watched_folders: [],
@@ -288,6 +291,8 @@ describe("the window controls", () => {
   let component: ReturnType<typeof mount> | null = null;
   const invoked: string[] = [];
   const calls: { command: string; args?: unknown }[] = [];
+  /** The store and the window the fake process keeps, exactly as the real one does. */
+  const stored: { layout: string | null; maximized: boolean } = { layout: null, maximized: true };
 
   afterEach(() => {
     if (component !== null) {
@@ -296,6 +301,9 @@ describe("the window controls", () => {
     }
     invoked.length = 0;
     calls.length = 0;
+    // R7: nothing stored means full screen, and the process maximizes the window it opens.
+    stored.layout = null;
+    stored.maximized = true;
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     delete (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__;
     window.document.body.innerHTML = "";
@@ -303,9 +311,15 @@ describe("the window controls", () => {
   });
 
   function fakeDesktop(extra: Record<string, unknown> = {}): void {
+    // `extra` may name the stored layout the way the old fake did; it is the fake's store, which the
+    // command then reads, so a caller cannot set an answer that disagrees with the state.
+    if ("get_window_layout" in extra) {
+      stored.layout = extra.get_window_layout as string | null;
+    }
+    // R7: nothing stored means full screen, and the process maximizes the window for it.
+    stored.maximized = (stored.layout ?? "auto") === "auto";
     const answers: Record<string, unknown> = {
       get_language: null,
-      get_window_layout: null,
       get_window_preset: null,
       list_library: [],
       progress_providers: [],
@@ -317,9 +331,24 @@ describe("the window controls", () => {
       ...extra,
     };
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-      invoke: (command: string, args?: unknown) => {
+      invoke: (command: string, args?: Record<string, unknown>) => {
         invoked.push(command);
         calls.push({ command, args });
+        // The store and the window are the fake's state, not fixed answers, because the shell re-reads
+        // both: `set_window_layout` stores the choice and the window then is what that choice makes it,
+        // which is the sequence the real process goes through.
+        if (command === "get_window_layout") {
+          return Promise.resolve(stored.layout);
+        }
+        if (command === "window_maximized") {
+          return Promise.resolve(stored.maximized);
+        }
+        if (command === "set_window_layout") {
+          const chosen = String(args?.layout);
+          stored.layout = chosen;
+          stored.maximized = chosen === "auto";
+          return Promise.resolve(null);
+        }
         return Promise.resolve(command in answers ? answers[command] : null);
       },
       transformCallback: () => 1,
@@ -401,6 +430,188 @@ describe("the window controls", () => {
 });
 
 /**
+ * S20 of `odd/tasks/ui-0.3.0.md`: the window's state tells the truth.
+ *
+ * The owner's report, in their words: *"La aplicacion se abre y esta en modo maximizado, osea, el boton de
+ * arriba esta como cliqueado. Pero realmente el tamaño del viewport es de 2 filas. Encima como supuestamente
+ * esta maximizado aparece el sidebar lateral."* Both drawings came from the STORE — `layout === "auto"` —
+ * and the store is what the reader asked for, not evidence of what the window is. The two measurements that
+ * answer the question are the shell's own width and the maximize state the desktop process reports.
+ *
+ * What only this file can see is the shell joining them: a pure rule that is right and a shell that never
+ * asks the process looks exactly like this defect. The viewport is faked on the window itself, which is
+ * what the shell measures, and a test that resizes it is a test that the measurement is kept current
+ * rather than read once.
+ */
+describe("the window's state tells the truth", () => {
+  let component: ReturnType<typeof mount> | null = null;
+
+  afterEach(() => {
+    if (component !== null) {
+      unmount(component);
+      component = null;
+    }
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__;
+    window.document.body.innerHTML = "";
+    window.location.hash = "";
+    setWidth(1024);
+  });
+
+  /** The shell's own viewport, which is what it measures — a browser's, not the store's. */
+  function setWidth(width: number): void {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
+  }
+
+  /** A resize the compositor would cause, which the shell is expected to follow. */
+  function resizeTo(width: number): void {
+    setWidth(width);
+    window.dispatchEvent(new Event("resize"));
+    flushSync();
+  }
+
+  function fakeDesktop(state: {
+    layout?: string | null;
+    /** What the process answers; a promise is an answer that has not arrived yet. */
+    maximized?: boolean | Promise<boolean>;
+  } = {}): void {
+    const answers: Record<string, unknown> = {
+      get_language: null,
+      get_window_preset: null,
+      list_library: [],
+      progress_providers: [],
+      watched_folders: [],
+      list_suggestions: [],
+      suggestion_detector: { id: "none", availability: "unsupported" },
+      "plugin:event|listen": 1,
+      "plugin:event|unlisten": null,
+    };
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: (command: string) => {
+        if (command === "get_window_layout") {
+          return Promise.resolve(state.layout ?? null);
+        }
+        if (command === "window_maximized") {
+          return Promise.resolve(state.maximized ?? false);
+        }
+        return Promise.resolve(command in answers ? answers[command] : null);
+      },
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      unregisterListener: () => {},
+      convertFileSrc: (path: string) => path,
+    };
+    (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: () => {},
+    };
+  }
+
+  async function settle(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    flushSync();
+  }
+
+  /** The maximise control: R6 puts it third — minimise, hide, maximise, close. */
+  function maximize(): HTMLButtonElement {
+    const control = Array.from(window.document.querySelectorAll("header button"))[2];
+    if (control === undefined) {
+      throw new Error("the bar draws the four window controls");
+    }
+    return control as HTMLButtonElement;
+  }
+
+  function nav(): Element | null {
+    return window.document.querySelector("nav");
+  }
+
+  it("follows the window, not the store: a maximized flag over a preset's surface is not pressed", async () => {
+    setWidth(430);
+    fakeDesktop({ layout: "auto", maximized: true });
+    component = shell.mount();
+    await settle();
+
+    // S20: the control reports the window. A window the manager calls maximized over a surface that holds
+    // two per row is the owner's report, and it is not full screen here.
+    expect(maximize().getAttribute("aria-pressed")).toBe("false");
+    expect(maximize().getAttribute("aria-label")).toBe(english("window.maximize"));
+
+    // And the full-screen interface is not drawn for it either: no sidebar over a preset's window.
+    expect(nav()?.className).toContain("bottom");
+    expect(nav()?.className).not.toContain("side");
+    expect(window.document.querySelector("main")?.parentElement?.className).not.toContain("side");
+    // The stored layout is still what it was: the grid keeps the mode the reader asked for.
+    const app = window.document.querySelector(".app") as HTMLElement;
+    expect(app.style.getPropertyValue("--grid-columns")).toBe(gridColumns("auto"));
+  });
+
+  it("presses it when the window really is maximized and wide enough", async () => {
+    setWidth(1280);
+    fakeDesktop({ layout: "auto", maximized: true });
+    component = shell.mount();
+    await settle();
+
+    expect(maximize().getAttribute("aria-pressed")).toBe("true");
+    expect(maximize().getAttribute("aria-label")).toBe(english("window.restore"));
+    expect(nav()?.className).toContain("side");
+  });
+
+  // S20: the control is drawn from the WINDOW, so a store that says a preset while the window manager
+  // says maximized reads as maximized. Drawing it from the store is what the defect was.
+  it("draws the control from the window even when the store names a preset", async () => {
+    setWidth(1280);
+    fakeDesktop({ layout: "columns-4", maximized: true });
+    component = shell.mount();
+    await settle();
+
+    expect(maximize().getAttribute("aria-pressed")).toBe("true");
+    // ...while the grid keeps the mode the store names: the two facts are not one.
+    const app = window.document.querySelector(".app") as HTMLElement;
+    expect(app.style.getPropertyValue("--grid-columns")).toBe("4");
+  });
+
+  // S20: "until the answer arrives, draw it neither pressed nor guessed". A late answer wins.
+  it("waits unpressed for the process and follows the state when it lands", async () => {
+    setWidth(1280);
+    let answer: (maximized: boolean) => void = () => {};
+    const late = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    fakeDesktop({ layout: "auto", maximized: late });
+    component = shell.mount();
+    await settle();
+
+    // Nothing is claimed yet: not pressed, not guessed into "restore", and the toggle state is unsaid.
+    expect(maximize().getAttribute("aria-pressed")).toBeNull();
+    expect(maximize().getAttribute("aria-label")).toBe(english("window.maximize"));
+
+    answer(true);
+    await settle();
+
+    expect(maximize().getAttribute("aria-pressed")).toBe("true");
+    expect(maximize().getAttribute("aria-label")).toBe(english("window.restore"));
+  });
+
+  // S20: "keep it current". The window can change size under the interface — the compositor maximizing or
+  // unmaximizing it — and the arrangement has to follow the measurement, not the one taken at launch.
+  it("follows a window the compositor resized", async () => {
+    setWidth(1280);
+    fakeDesktop({ layout: "auto", maximized: true });
+    component = shell.mount();
+    await settle();
+    expect(nav()?.className).toContain("side");
+
+    resizeTo(430);
+
+    expect(nav()?.className).toContain("bottom");
+    expect(maximize().getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+/**
  * S2 and S4: the window's own gestures change the layout, and the interface follows.
  *
  * Two gestures live outside the interface's buttons. A double click on the top bar is the reader asking
@@ -456,6 +667,16 @@ describe("the layout the window's own gestures change", () => {
         // The store is read on every ask, so a test can change it the way the desktop process does.
         if (command === "get_window_layout") {
           return Promise.resolve(stored.layout);
+        }
+        // S20: the window's own state, which follows the store here because this fake behaves like the
+        // process it stands for — full screen is carried by `maximize()` and a preset leaves the window
+        // windowed. The shell must not assume that; it must ask.
+        if (command === "window_maximized") {
+          return Promise.resolve((stored.layout ?? "auto") === "auto");
+        }
+        if (command === "set_window_layout") {
+          stored.layout = String(args?.layout);
+          return Promise.resolve(null);
         }
         // The preset is a second stored fact, resolved by the process: it never answers `auto`.
         if (command === "get_window_preset") {
