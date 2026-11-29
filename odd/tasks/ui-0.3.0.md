@@ -34,6 +34,8 @@ document is the contract for turning them into code, slice by slice.
 
 - **S20** — What the window says matches what it is. Opening the application must never show the maximize control pressed on a window that is a preset's size, and the interface that belongs to the full screen (the side navigation, the wide reader) must follow the real window, not the remembered layout. A maximized window on a small display is still a narrow layout. Owner, verbatim: *"La aplicacion se abre y esta en modo maximizado, osea, el boton de arriba esta como cliqueado. Pero realmente el tamaño del viewport es de 2 filas. Encima como supuestamente esta maximizado aparece el sidebar lateral. Arregla esto y todo problema relacionado con el tamaño de la pestaña."*
 
+- **S21** — Three faults the owner photographed. **One**: outside "Ajustar al ancho" the page marker stands a quarter of the window away from the sheet (his capture: the marker at the far left, the sheet starting past x=280) — the marker belongs to the sheet, at every fit, not to the frame's edge. **Two**: choosing "Ajustar a la página" changes the scale but not the scroll, so the reader has to scroll to make it snap; the page being read must stay where it was. **Three**: clicking the page selector opens it without focusing its field, so the reader clicks twice to type a page number. Verbatim: *"Cuando no se esta con la opcion "Ajustar al ancho", el marcado de la pagina laderal quera muy lejos de la hoja"*, *"deberia ajustarse el scroll automaticamente"*, *"cuando hago click en el selector de pagina no se coloca el foco automaticamente"*.
+
 ## Tasks
 
 | ID | Task | Specs | Route |
@@ -51,6 +53,7 @@ document is the contract for turning them into code, slice by slice.
 | T14 | Inicio: a "Lista completa" control that reads as a button, and air between the head row and its tiles | S15 | delegated |
 | T15 | Biblioteca: the work in progress stands as tall as the three recent works beside it | S16 | delegated |
 | T16 | The reader's five behaviours: view controls up on desktop, arrows turn pages under page fit, concentration renders again, 100 % default, Escape returns where it came from | S17 | delegated |
+| T22 | Reader: the page marker sits beside the sheet at every fit, a fit change keeps the reading position, and the page selector takes the focus | S21 | delegated |
 | T20 | The catalogue: Rust labels every failure with a `reason_code` and the interface translates it, the raw text going to stderr | error-phrases.md S1-S5 | delegated |
 | T21 | The update notice is dismissed once per version, remembered as a key in `settings` — no migration | error-phrases.md, note | pending |
 | T19 | The window's state tells the truth: the maximize control and the full-screen interface follow the real window, never a stored preference | S20 | delegated |

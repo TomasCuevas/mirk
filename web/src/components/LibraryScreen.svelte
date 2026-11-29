@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Translate } from "../lib/i18n";
+  import { errorSentence, type Translate } from "../lib/i18n";
   import {
     ALL_AUTHORS,
     authorFilter,
@@ -20,6 +20,7 @@
     recentWorks,
     sortEntries,
     sortKeys,
+    type FailureReason,
     type LibraryEntry,
     type SortKey,
   } from "../lib/library";
@@ -42,7 +43,8 @@
   }: {
     entries: LibraryEntry[];
     inFlight: boolean;
-    error: string | null;
+    /** The listing's failure, with the cause the store classified (S2). */
+    error: FailureReason | null;
     locale: string;
     /** The window's layout, which decides the page size, the pager's place and the filters' row (L11). */
     layout: WindowLayout;
@@ -194,7 +196,7 @@
   {#if view === "loading"}
     <p class="state">{t("library.loading")}</p>
   {:else if error !== null}
-    <p class="state error">{t("library.error", { message: error })}</p>
+    <p class="state error">{t("library.error", { message: errorSentence(error.reasonCode, t) })}</p>
   {:else if view === "empty"}
     <p class="state">{emptyMessage}</p>
   {:else}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { translate } from "./i18n";
+import { catalogues, errorSentence, LOCALES, translate, UNKNOWN_ERROR_CODE } from "./i18n";
 import {
   addAuthorChip,
   ALL_AUTHORS,
@@ -25,6 +25,7 @@ import {
   describeScanSummary,
   displayTitle,
   documentActionOutcome,
+  failureReason,
   editorEntry,
   editorRefreshesLibrary,
   fetchCover,
@@ -39,10 +40,14 @@ import {
   paginate,
   progressColor,
   progressFraction,
+  readerFailureLine,
+  readerReasonCode,
   recentWorks,
   RECENT_LIMIT,
   removeAuthorChip,
   sameCoverPage,
+  scanErrorLine,
+  scanFailureLine,
   sortEntries,
   STALE_AFTER_SECONDS,
   startCategoryRefresh,
@@ -2037,3 +2042,132 @@ describe("the recently opened row (S9)", () => {
     expect(recentWorks([apple, zebra], null).map((e) => e.id)).toEqual([2, 1]);
   });
 });
+
+
+/**
+ * S1–S5 of `odd/tasks/error-phrases.md`: the frontend translates by CODE, never by text.
+ *
+ * The codes are read from the catalogue itself rather than retyped here, so this drives every code the
+ * closed list holds — all twenty-three plus the fallback — and the day somebody adds a new
+ * `error.<code>` without a producer it still has to resolve to its own sentence.
+ */
+describe("the error phrases by code", () => {
+  const codes = Object.keys(catalogues.en)
+    .filter((key) => key.startsWith("error."))
+    .map((key) => key.slice("error.".length));
+
+  it("translates every code in the catalogue to its own sentence, in both languages", () => {
+    expect(codes.length).toBe(24);
+    for (const locale of LOCALES) {
+      const t = translate(locale);
+      for (const code of codes) {
+        expect(errorSentence(code, t), `${locale} ${code}`).toBe(t(`error.${code}`));
+        if (code !== UNKNOWN_ERROR_CODE) {
+          expect(errorSentence(code, t), `${locale} ${code}`).not.toBe(t("error.unknown"));
+        }
+      }
+    }
+  });
+
+  // S3: arriving unmapped is not silence, and it is never the raw text. The generic phrase is what a
+  // person sees, and the code is not shown either — a reader cannot act on `folder-imaginary`.
+  it("says the unknown sentence for a code the catalogue does not hold", () => {
+    for (const locale of LOCALES) {
+      const t = translate(locale);
+      expect(errorSentence("folder-imaginary", t)).toBe(t("error.unknown"));
+      expect(errorSentence("", t)).toBe(t("error.unknown"));
+      expect(errorSentence(undefined, t)).toBe(t("error.unknown"));
+      expect(errorSentence(null, t)).toBe(t("error.unknown"));
+      expect(errorSentence("folder-imaginary", t)).not.toContain("folder-imaginary");
+    }
+  });
+
+  it("names the fallback the backend and the desk agree on", () => {
+    expect(UNKNOWN_ERROR_CODE).toBe("unknown");
+  });
+
+  // S2: the code arrives beside the human sentence, and the human sentence is for the log — never for
+  // the screen. A rejection in any other shape (an older backend, a JavaScript throw) degrades instead
+  // of being stringified into the interface.
+  it("reads a labelled failure, and degrades anything else to the unknown code", () => {
+    expect(failureReason({ reason: "storage error: database is locked", reasonCode: "store-locked" })).toEqual({
+      reason: "storage error: database is locked",
+      reasonCode: "store-locked",
+    });
+    expect(failureReason({ reason: "i/o error: permission denied (os error 13)" })).toEqual({
+      reason: "i/o error: permission denied (os error 13)",
+      reasonCode: "unknown",
+    });
+    expect(failureReason("the command is not available")).toEqual({
+      reason: "the command is not available",
+      reasonCode: "unknown",
+    });
+    expect(failureReason(undefined)).toEqual({ reason: "unknown", reasonCode: "unknown" });
+    expect(failureReason({ odd: true })).toEqual({ reason: "unknown", reasonCode: "unknown" });
+  });
+
+  it("builds the scan failure line from the code, never from the reason", () => {
+    const failure = {
+      path: "/library/pdfs/c.pdf",
+      reason: "cannot parse the PDF: encryption is not supported",
+      reasonCode: "document-encrypted",
+    };
+
+    expect(scanFailureLine(failure, english)).toBe(
+      english("scan.failure", { path: "/library/pdfs/c.pdf", reason: english("error.document-encrypted") }),
+    );
+    expect(scanFailureLine(failure, spanish)).toContain(spanish("error.document-encrypted"));
+    expect(scanFailureLine(failure, english)).not.toContain("cannot parse");
+  });
+
+  it("says the unknown sentence in a scan failure whose code never arrived", () => {
+    const failure = { path: "/library/pdfs/c.pdf", reason: "cannot read the directory: EACCES" };
+
+    expect(scanFailureLine(failure, english)).toBe(
+      english("scan.failure", { path: "/library/pdfs/c.pdf", reason: english("error.unknown") }),
+    );
+    expect(scanFailureLine(failure, english)).not.toContain("EACCES");
+  });
+
+  // The scan's own envelope, quoted by the spec's context: the banner speaks Spanish too.
+  it("builds the scan error banner from the code, never from the reason", () => {
+    const failure = { reason: "i/o error: permission denied (os error 13)", reasonCode: "folder-permission" };
+
+    expect(scanErrorLine(failure, spanish)).toBe(
+      spanish("scan.error", { message: spanish("error.folder-permission") }),
+    );
+    expect(scanErrorLine(failure, spanish)).not.toContain("permission denied");
+    expect(scanErrorLine({ reason: "x", reasonCode: "folder-invented" }, english)).toContain(
+      english("error.unknown"),
+    );
+  });
+
+  // The reader's causes are pdf.js exception TYPES, not its messages: a reworded message must not
+  // change which sentence the person reads.
+  it("names the reader's causes by pdf.js exception type", () => {
+    expect(readerReasonCode(named("PasswordException"))).toBe("document-encrypted");
+    expect(readerReasonCode(named("InvalidPDFException"))).toBe("document-corrupt");
+    expect(readerReasonCode({ ...named("ResponseException"), missing: true })).toBe("document-missing");
+    expect(readerReasonCode(new Error("the asset protocol answered 200"))).toBe("unknown");
+    expect(readerReasonCode("boom")).toBe("unknown");
+  });
+
+  it("keeps the raw reader failure out of the sentence", () => {
+    const corrupt = named("InvalidPDFException", "Invalid PDF structure.");
+
+    expect(readerFailureLine(corrupt, english)).toBe(
+      english("reader.failed", { message: english("error.document-corrupt") }),
+    );
+    expect(readerFailureLine(corrupt, english)).not.toContain("Invalid PDF structure");
+    expect(readerFailureLine(new Error("the asset protocol answered 200"), english)).toBe(
+      english("reader.failed", { message: english("error.unknown") }),
+    );
+  });
+});
+
+/** An exception shaped the way pdf.js throws its own: a message and a stable `name`. */
+function named(name: string, message = "message"): Error {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}

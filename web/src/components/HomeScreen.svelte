@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Translate } from "../lib/i18n";
+  import { errorSentence, type Translate } from "../lib/i18n";
   import {
     categoryEntries,
     currentUnixSeconds,
@@ -8,6 +8,7 @@
     libraryAuthors,
     libraryView,
     startCategoryRefresh,
+    type FailureReason,
     type HomeCategory,
     type LibraryEntry,
   } from "../lib/library";
@@ -68,7 +69,8 @@
   }: {
     entries: LibraryEntry[];
     inFlight: boolean;
-    error: string | null;
+    /** The listing's failure, with the cause the store classified (S2). */
+    error: FailureReason | null;
     locale: string;
     /**
      * The window's layout, which decides each panel's rhythm and its tiles' width (S13).
@@ -136,7 +138,7 @@
   {#if view === "loading"}
     <p class="state">{t("library.loading")}</p>
   {:else if error !== null}
-    <p class="state error">{t("library.error", { message: error })}</p>
+    <p class="state error">{t("library.error", { message: errorSentence(error.reasonCode, t) })}</p>
   {:else}
     {#if !inFlight && nothingToShow}
       <!-- R34. Only when there is nothing to show, so R2 still holds: the header names the screen, and a

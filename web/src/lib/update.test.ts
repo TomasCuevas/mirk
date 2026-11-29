@@ -60,11 +60,27 @@ describe("the update check's states", () => {
     expect(failed(new Error("the endpoint answered 404"))).toEqual({
       kind: "failed",
       reason: "the endpoint answered 404",
+      reasonCode: "unknown",
     });
-    expect(failed("offline")).toEqual({ kind: "failed", reason: "offline" });
+    expect(failed("offline")).toEqual({ kind: "failed", reason: "offline", reasonCode: "unknown" });
     // Anything else is named as unknown rather than stringified into "[object Object]".
-    expect(failed({ odd: true })).toEqual({ kind: "failed", reason: "unknown" });
-    expect(failed(undefined)).toEqual({ kind: "failed", reason: "unknown" });
+    expect(failed({ odd: true })).toEqual({ kind: "failed", reason: "unknown", reasonCode: "unknown" });
+    expect(failed(undefined)).toEqual({ kind: "failed", reason: "unknown", reasonCode: "unknown" });
+  });
+
+  /**
+   * S1–S3 of `odd/tasks/error-phrases.md`: the update channel cannot name a cause, and it does not
+   * pretend to. The updater plugin serializes every failure as a string, so matching it would be the
+   * text parsing S2 forbids; the state says the generic phrase and the raw text stays for the log.
+   * This is asserted as a fact of the channel — a test that started returning a code here would mean
+   * the desktop grew a typed update error, and the sentence would change with it.
+   */
+  it("labels a failed check with no cause, because the channel exposes none", () => {
+    expect(failed("could not fetch a valid release JSON from the remote")).toEqual({
+      kind: "failed",
+      reason: "could not fetch a valid release JSON from the remote",
+      reasonCode: "unknown",
+    });
   });
 
   it("gives the install its own state, carrying the percentage when it is known", () => {
@@ -121,19 +137,34 @@ describe("the update check's words", () => {
       english("settings.update.installingUnknown"),
     );
     expect(updateLine({ kind: "failed", reason: "offline" }, english)).toBe(
-      english("settings.update.failed", { reason: "offline" }),
+      english("settings.update.failed", { reason: english("error.unknown") }),
     );
+    // The raw text is the log's, never the sentence's. S1: the interface declines to show it.
+    expect(updateLine({ kind: "failed", reason: "offline" }, english)).not.toContain("offline");
   });
 
-  it("names the version and the reason in Spanish too, instead of leaking the key", () => {
+  it("names the version and the failure in Spanish too, instead of leaking the key", () => {
     const available = updateLine({ kind: "available", offer }, spanish);
     const failure = updateLine({ kind: "failed", reason: "sin conexión" }, spanish);
 
     expect(available).toContain("0.2.0");
-    expect(failure).toContain("sin conexión");
+    expect(failure).toContain(spanish("error.unknown"));
+    expect(failure).not.toContain("sin conexión");
     for (const line of [available, failure]) {
       expect(line.startsWith("settings.")).toBe(false);
     }
+  });
+
+  // The plumbing accepts a code the day the channel can name one: a failed state that carries a
+  // catalogue code says that code's sentence, and an unlisted one falls back (S3).
+  it("translates a failure that does carry a code, and degrades one that does not", () => {
+    expect(updateLine({ kind: "failed", reason: "raw", reasonCode: "update-refused" }, english)).toBe(
+      english("settings.update.failed", { reason: english("error.update-refused") }),
+    );
+    expect(updateLine({ kind: "failed", reason: "raw", reasonCode: "update-invented" }, english)).toBe(
+      english("settings.update.failed", { reason: english("error.unknown") }),
+    );
+    expect(updateLine({ kind: "failed", reason: "raw" }, english)).not.toContain("raw");
   });
 
   // Every state must have words. A missing key comes back as the key itself, and this is the check

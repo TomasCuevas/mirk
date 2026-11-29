@@ -80,13 +80,107 @@ use std::path::{Path, PathBuf};
 
 use mirk_core::{Document, FileIdentity, MirkError};
 use mirk_store::Store;
-use pdfium_render::prelude::{PdfDocumentMetadataTagType, Pdfium};
+use pdfium_render::prelude::{
+    PdfDocumentMetadataTagType, Pdfium, PdfiumError, PdfiumInternalError,
+};
 
 mod cover;
 mod watch;
 
 pub use cover::{cover_for, CoverOutcome, COVER_WIDTH};
 pub use watch::{WatchBridge, WatchOutcome};
+
+/// The closed catalogue of causes the interface translates (`odd/tasks/error-phrases.md`).
+///
+/// **S2: a failure is labelled by its cause, never by parsing text.** Rust writes the code beside the
+/// human reason, and the interface looks the sentence up; the day a dependency rewords its message,
+/// the code is what keeps the sentence right. **S1:** the human reason is for the log and is never
+/// rendered. **S3:** a cause none of these names is [`UNKNOWN`] — never silent.
+///
+/// The names are the spec's, verbatim, and the list is closed. Two of its rows have no producer here
+/// and are deliberately absent: `folder-covered` and `folder-contains-covered` are decisions about
+/// *watching* a folder, made in the desktop layer before a scan starts.
+pub mod reason {
+    /// `io::ErrorKind::PermissionDenied` while walking a folder.
+    pub const FOLDER_PERMISSION: &str = "folder-permission";
+    /// `io::ErrorKind::NotFound` on a folder the walk reached.
+    pub const FOLDER_MISSING: &str = "folder-missing";
+    /// The path the scan was asked for is a file.
+    pub const FOLDER_NOT_A_DIRECTORY: &str = "folder-not-a-directory";
+    /// A directory, a directory entry, or an entry's type could not be read.
+    pub const FOLDER_UNREADABLE: &str = "folder-unreadable";
+    /// `io::ErrorKind::StorageFull`.
+    pub const DISK_FULL: &str = "disk-full";
+    /// `io::ErrorKind::ReadOnlyFilesystem`.
+    pub const DISK_READ_ONLY: &str = "disk-read-only";
+    /// `io::ErrorKind::NotFound` when opening a document.
+    pub const DOCUMENT_MISSING: &str = "document-missing";
+    /// `io::ErrorKind::PermissionDenied` when opening a document.
+    pub const DOCUMENT_PERMISSION: &str = "document-permission";
+    /// pdfium refused the file: it is damaged or is not a PDF.
+    pub const DOCUMENT_CORRUPT: &str = "document-corrupt";
+    /// pdfium refused the file because it needs a password.
+    pub const DOCUMENT_ENCRYPTED: &str = "document-encrypted";
+    /// The document parsed, but there is no page to render a cover from.
+    pub const DOCUMENT_NO_PREVIEW: &str = "document-no-preview";
+    /// `MirkError::ComponentUnavailable`: a native component is missing or could not be loaded.
+    pub const COMPONENT_MISSING: &str = "component-missing";
+    /// A write to the store failed.
+    pub const STORE_WRITE: &str = "store-write";
+    /// A reader adapter could not read a viewer's saved state.
+    pub const PROVIDER_UNREADABLE: &str = "provider-unreadable";
+    /// The catalogue names no cause, so the interface says the generic phrase.
+    pub const UNKNOWN: &str = "unknown";
+}
+
+/// The code for an I/O cause met while walking a folder.
+///
+/// The four kinds the catalogue names are read from `ErrorKind`, which is the cause itself; everything
+/// else is the folder's own “could not be read” row. Public so the desktop's scan command reuses this
+/// rule instead of restating it.
+pub fn folder_reason_code(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::PermissionDenied => reason::FOLDER_PERMISSION,
+        std::io::ErrorKind::NotFound => reason::FOLDER_MISSING,
+        std::io::ErrorKind::StorageFull => reason::DISK_FULL,
+        std::io::ErrorKind::ReadOnlyFilesystem => reason::DISK_READ_ONLY,
+        _ => reason::FOLDER_UNREADABLE,
+    }
+}
+
+/// The code for an I/O cause met while opening one document.
+///
+/// A missing or unreadable *file* is its own pair of rows: “the folder is gone” would be a false
+/// statement about a folder that is right there, which is why the two mappings are separate.
+pub fn document_reason_code(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::NotFound => reason::DOCUMENT_MISSING,
+        std::io::ErrorKind::PermissionDenied => reason::DOCUMENT_PERMISSION,
+        std::io::ErrorKind::StorageFull => reason::DISK_FULL,
+        std::io::ErrorKind::ReadOnlyFilesystem => reason::DISK_READ_ONLY,
+        _ => reason::UNKNOWN,
+    }
+}
+
+/// The code for a [`MirkError`] a scan reports as a whole, chosen by variant and never by text.
+///
+/// Two variants are read through the shape the scanner produces and not through their message:
+/// `Storage` is a failed write of the watch row or of a document (`store-write`), and `InvalidPath`
+/// is this crate's “the watched folder is not a directory” refusal — the only `InvalidPath`
+/// [`Scanner::discover`] raises. `PathCoveredByWatchedFolder` is included because the desktop's scan
+/// command produces it before scanning; the catalogue's other watch-shape row
+/// (`folder-contains-covered`) has no producer in this build and is not invented here.
+pub fn error_reason_code(error: &MirkError) -> &'static str {
+    match error {
+        MirkError::Io(error) => folder_reason_code(error.kind()),
+        MirkError::ComponentUnavailable { .. } => reason::COMPONENT_MISSING,
+        MirkError::PathCoveredByWatchedFolder { .. } => "folder-covered",
+        MirkError::InvalidPath(_) => reason::FOLDER_NOT_A_DIRECTORY,
+        MirkError::Storage(_) => reason::STORE_WRITE,
+        MirkError::Adapter { .. } => reason::PROVIDER_UNREADABLE,
+        _ => reason::UNKNOWN,
+    }
+}
 
 /// The remedies named by every pdfium failure, so the error is actionable on its own and a caller
 /// never has to guess what to install.
@@ -313,8 +407,11 @@ pub struct CountedDocument {
 pub struct ScanFailure {
     /// The path that failed. For a directory this is the directory that could not be read.
     pub path: PathBuf,
-    /// A human-readable, non-fatal description.
+    /// A human-readable, non-fatal description. **The log's, not the interface's** (S1).
     pub reason: String,
+    /// The catalogue code for the cause (S2), from the `reason` module. The interface renders the
+    /// sentence for this and never `reason`.
+    pub reason_code: &'static str,
 }
 
 /// The counted documents and failures produced by inspecting a set of paths.
@@ -495,6 +592,7 @@ impl<'a> Scanner<'a> {
                     failures.push(ScanFailure {
                         path: directory,
                         reason: format!("cannot read the directory: {error}"),
+                        reason_code: folder_reason_code(error.kind()),
                     });
                     continue;
                 }
@@ -504,9 +602,13 @@ impl<'a> Scanner<'a> {
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
+                        // The operation is “read one entry of a directory that exists”, so a vanished
+                        // path here is a folder whose contents could not be read — not a folder that
+                        // is no longer at its own path.
                         failures.push(ScanFailure {
                             path: directory.clone(),
                             reason: format!("cannot read a directory entry: {error}"),
+                            reason_code: reason::FOLDER_UNREADABLE,
                         });
                         continue;
                     }
@@ -518,6 +620,7 @@ impl<'a> Scanner<'a> {
                         failures.push(ScanFailure {
                             path: entry.path(),
                             reason: format!("cannot read the entry's type: {error}"),
+                            reason_code: reason::FOLDER_UNREADABLE,
                         });
                         continue;
                     }
@@ -547,6 +650,9 @@ impl<'a> Scanner<'a> {
                             reason:
                                 "the file name is not valid UTF-8, so its path cannot be stored"
                                     .to_string(),
+                            // The catalogue names no cause for a name this build cannot represent;
+                            // the interface says the generic phrase rather than the raw sentence.
+                            reason_code: reason::UNKNOWN,
                         }),
                         Extension::Other => {}
                     }
@@ -607,10 +713,12 @@ impl<'a> Scanner<'a> {
                         Err(error) => outcome.failures.push(ScanFailure {
                             path: path.clone(),
                             reason: format!("cannot persist the document: {error}"),
+                            // The cause is the store's write, whatever the driver said inside it.
+                            reason_code: reason::STORE_WRITE,
                         }),
                     }
                 }
-                Err(reason) => {
+                Err(failure) => {
                     // The document exists but cannot be counted. Store it with an unknown page
                     // count so the library still knows about it — and never with 0.
                     let mut document = Document::new(path.clone());
@@ -619,12 +727,14 @@ impl<'a> Scanner<'a> {
                         outcome.failures.push(ScanFailure {
                             path: path.clone(),
                             reason: format!("cannot persist the document: {error}"),
+                            reason_code: reason::STORE_WRITE,
                         });
                         continue;
                     }
                     outcome.failures.push(ScanFailure {
                         path: path.clone(),
-                        reason,
+                        reason: failure.reason,
+                        reason_code: failure.reason_code,
                     });
                 }
             }
@@ -641,20 +751,59 @@ struct Inspection {
     author: Option<String>,
 }
 
+/// A failure with the catalogue code for its cause, before it becomes a [`ScanFailure`] or a
+/// [`CoverOutcome::Unavailable`].
+///
+/// One shape for the whole crate, so “the reason is for the log and the code is for the interface” is
+/// stated once (S1, S2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cause {
+    pub(crate) reason: String,
+    pub(crate) reason_code: &'static str,
+}
+
+impl Cause {
+    pub(crate) fn new(reason: impl Into<String>, reason_code: &'static str) -> Self {
+        Self {
+            reason: reason.into(),
+            reason_code,
+        }
+    }
+}
+
+/// The catalogue code for a pdfium load failure, chosen from what pdfium reports.
+///
+/// `IoError` carries the [`std::io::Error`] itself, so a missing file and a permission denial are read
+/// from `ErrorKind` rather than from the rendered message. A password or security refusal is its own
+/// row; every other refusal — a format error, a damaged document — is the damaged-PDF sentence.
+pub(crate) fn pdfium_reason_code(error: &PdfiumError) -> &'static str {
+    match error {
+        PdfiumError::IoError(error) => document_reason_code(error.kind()),
+        PdfiumError::PdfiumLibraryInternalError(
+            PdfiumInternalError::PasswordError | PdfiumInternalError::SecurityError,
+        ) => reason::DOCUMENT_ENCRYPTED,
+        _ => reason::DOCUMENT_CORRUPT,
+    }
+}
+
 /// Reads the page count and metadata of one PDF, or explains why it cannot.
 ///
 /// pdfium refuses a document that is encrypted and given no password, so an encrypted PDF never
 /// reaches the page count: it is reported as a failure instead. A document that loads but reports
-/// no pages is a failure too, never a `0`-page book.
-fn inspect(pdfium: &Pdfium, path: &Path) -> Result<Inspection, String> {
-    let document = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|error| format!("cannot parse the PDF: {error}"))?;
+/// no pages is a failure too, never a `0`-page book — and the catalogue has no row for it, so it says
+/// the generic phrase.
+fn inspect(pdfium: &Pdfium, path: &Path) -> Result<Inspection, Cause> {
+    let document = pdfium.load_pdf_from_file(path, None).map_err(|error| {
+        Cause::new(
+            format!("cannot parse the PDF: {error}"),
+            pdfium_reason_code(&error),
+        )
+    })?;
 
     let pages = document.pages().len();
     if pages == 0 {
         // A "PDF" that parses but has no pages cannot be read; it is a failure, not a 0-page book.
-        return Err("the PDF contains no pages".to_string());
+        return Err(Cause::new("the PDF contains no pages", reason::UNKNOWN));
     }
 
     let metadata = document.metadata();
@@ -849,6 +998,214 @@ mod tests {
         )
         .expect("the system library is always the last resort");
         assert_eq!(resolved, PdfiumLibrary::System);
+    }
+
+    // --- S1/S2 of `odd/tasks/error-phrases.md`: every cause has its catalogue code -------------
+
+    /// The names are the spec's, verbatim: the interface looks up `error.<code>`, so a typo here is a
+    /// sentence nobody ever sees.
+    #[test]
+    fn every_code_this_crate_can_name_is_spelled_the_way_the_catalogue_spells_it() {
+        use crate::reason;
+        let table: [(&str, &str); 14] = [
+            (reason::FOLDER_PERMISSION, "folder-permission"),
+            (reason::FOLDER_MISSING, "folder-missing"),
+            (reason::FOLDER_NOT_A_DIRECTORY, "folder-not-a-directory"),
+            (reason::FOLDER_UNREADABLE, "folder-unreadable"),
+            (reason::DISK_FULL, "disk-full"),
+            (reason::DISK_READ_ONLY, "disk-read-only"),
+            (reason::DOCUMENT_MISSING, "document-missing"),
+            (reason::DOCUMENT_PERMISSION, "document-permission"),
+            (reason::DOCUMENT_CORRUPT, "document-corrupt"),
+            (reason::DOCUMENT_ENCRYPTED, "document-encrypted"),
+            (reason::DOCUMENT_NO_PREVIEW, "document-no-preview"),
+            (reason::COMPONENT_MISSING, "component-missing"),
+            (reason::STORE_WRITE, "store-write"),
+            (reason::UNKNOWN, "unknown"),
+        ];
+        for (code, expected) in table {
+            assert_eq!(code, expected);
+        }
+    }
+
+    /// The four `ErrorKind`s the catalogue names, plus the fallbacks, for the two contexts that read
+    /// them. Nothing here looks at a rendered message.
+    #[test]
+    fn io_causes_map_to_the_catalogue_rows_by_kind() {
+        use crate::reason;
+        use std::io::ErrorKind;
+
+        assert_eq!(
+            crate::folder_reason_code(ErrorKind::PermissionDenied),
+            reason::FOLDER_PERMISSION
+        );
+        assert_eq!(
+            crate::folder_reason_code(ErrorKind::NotFound),
+            reason::FOLDER_MISSING
+        );
+        assert_eq!(
+            crate::folder_reason_code(ErrorKind::StorageFull),
+            reason::DISK_FULL
+        );
+        assert_eq!(
+            crate::folder_reason_code(ErrorKind::ReadOnlyFilesystem),
+            reason::DISK_READ_ONLY
+        );
+        assert_eq!(
+            crate::folder_reason_code(ErrorKind::InvalidData),
+            reason::FOLDER_UNREADABLE
+        );
+
+        assert_eq!(
+            crate::document_reason_code(ErrorKind::NotFound),
+            reason::DOCUMENT_MISSING
+        );
+        assert_eq!(
+            crate::document_reason_code(ErrorKind::PermissionDenied),
+            reason::DOCUMENT_PERMISSION
+        );
+        assert_eq!(
+            crate::document_reason_code(ErrorKind::StorageFull),
+            reason::DISK_FULL
+        );
+        assert_eq!(
+            crate::document_reason_code(ErrorKind::ReadOnlyFilesystem),
+            reason::DISK_READ_ONLY
+        );
+        // The catalogue has no “a document could not be opened for another reason” row, and inventing
+        // one from an I/O kind would tell the reader something this build does not know.
+        assert_eq!(
+            crate::document_reason_code(ErrorKind::InvalidData),
+            reason::UNKNOWN
+        );
+    }
+
+    /// `MirkError` variants, by shape — never by the sentence inside them.
+    #[test]
+    fn a_mirk_error_is_labelled_by_its_variant() {
+        use crate::reason;
+        use mirk_core::domain::Platform;
+
+        assert_eq!(
+            crate::error_reason_code(&MirkError::Io(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied
+            ))),
+            reason::FOLDER_PERMISSION
+        );
+        assert_eq!(
+            crate::error_reason_code(&MirkError::ComponentUnavailable {
+                component: "pdfium",
+                message: "the library is missing".to_string(),
+            }),
+            reason::COMPONENT_MISSING
+        );
+        assert_eq!(
+            crate::error_reason_code(&MirkError::PathCoveredByWatchedFolder {
+                path: "/library/pdfs".to_string(),
+                covering: "/library".to_string(),
+            }),
+            "folder-covered"
+        );
+        assert_eq!(
+            crate::error_reason_code(&MirkError::InvalidPath(
+                "the watched folder is not a directory: /library/a.pdf".to_string()
+            )),
+            reason::FOLDER_NOT_A_DIRECTORY
+        );
+        assert_eq!(
+            crate::error_reason_code(&MirkError::Storage(
+                "database is locked".to_string()
+            )),
+            reason::STORE_WRITE
+        );
+        assert_eq!(
+            crate::error_reason_code(&MirkError::Adapter {
+                provider: "evince-gvfs",
+                message: "unexpected end of file".to_string(),
+            }),
+            reason::PROVIDER_UNREADABLE
+        );
+        assert_eq!(
+            crate::error_reason_code(&MirkError::NotSupported {
+                capability: "open-document detection",
+                platform: Platform::Other,
+            }),
+            reason::UNKNOWN
+        );
+    }
+
+    /// pdfium's own refusals: the password and security errors are the encrypted row, an I/O error
+    /// keeps the `ErrorKind`'s row, and every other refusal is a damaged PDF.
+    #[test]
+    fn pdfium_refusals_map_to_the_document_rows() {
+        use crate::reason;
+        use pdfium_render::prelude::{PdfiumError, PdfiumInternalError};
+        use std::io::ErrorKind;
+
+        let password = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError);
+        assert_eq!(crate::pdfium_reason_code(&password), reason::DOCUMENT_ENCRYPTED);
+        let security = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError);
+        assert_eq!(crate::pdfium_reason_code(&security), reason::DOCUMENT_ENCRYPTED);
+
+        let format = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError);
+        assert_eq!(crate::pdfium_reason_code(&format), reason::DOCUMENT_CORRUPT);
+
+        let denied = PdfiumError::IoError(std::io::Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(crate::pdfium_reason_code(&denied), reason::DOCUMENT_PERMISSION);
+        let missing = PdfiumError::IoError(std::io::Error::from(ErrorKind::NotFound));
+        assert_eq!(crate::pdfium_reason_code(&missing), reason::DOCUMENT_MISSING);
+
+        // StorageFull and ReadOnlyFilesystem reach a document through the same `IoError`.
+        let full = PdfiumError::IoError(std::io::Error::from(ErrorKind::StorageFull));
+        assert_eq!(crate::pdfium_reason_code(&full), reason::DISK_FULL);
+        let read_only = PdfiumError::IoError(std::io::Error::from(ErrorKind::ReadOnlyFilesystem));
+        assert_eq!(crate::pdfium_reason_code(&read_only), reason::DISK_READ_ONLY);
+    }
+
+    /// A document that is not there, and one that is not a PDF, met through the real scan loop: the
+    /// code survives `count_and_persist` into [`ScanFailure`] — which is what the webview receives.
+    #[test]
+    fn a_scan_failure_carries_the_code_of_the_cause_that_produced_it() {
+        use crate::reason;
+        use mirk_core::domain::Platform;
+        use mirk_core::FileId;
+
+        struct NoIdentity;
+
+        impl crate::FileIdentity for NoIdentity {
+            fn id(&self) -> &'static str {
+                "none"
+            }
+
+            fn identity(&self, _path: &std::path::Path) -> Result<FileId, MirkError> {
+                Err(MirkError::NotSupported {
+                    capability: "file identity",
+                    platform: Platform::Other,
+                })
+            }
+        }
+
+        let store = mirk_store::Store::open_in_memory().expect("an in-memory store");
+        let scanner = crate::Scanner::with_pdfium_library(&store, &NoIdentity, None);
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let missing = directory.path().join("gone.pdf");
+        let damaged = directory.path().join("damaged.pdf");
+        std::fs::write(&damaged, b"not a PDF at all").expect("write the damaged fixture");
+
+        let outcome = scanner
+            .count_and_persist(&[missing, damaged])
+            .expect("binding pdfium is the only failure of the batch");
+
+        let codes: Vec<&str> = outcome
+            .failures
+            .iter()
+            .map(|failure| failure.reason_code)
+            .collect();
+        assert_eq!(codes, vec![reason::DOCUMENT_MISSING, reason::DOCUMENT_CORRUPT]);
+        // The raw cause still travels for the log; it is simply not what the interface renders.
+        for failure in &outcome.failures {
+            assert!(!failure.reason.is_empty(), "the log keeps a reason");
+        }
     }
 
     /// `None` is what a caller outside an installed application passes, and it must behave exactly

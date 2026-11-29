@@ -40,7 +40,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use mirk_core::MirkError;
-use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
+use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
+
+use crate::Cause;
 
 /// The width every cover is rendered at, in pixels (R32).
 pub const COVER_WIDTH: u32 = 400;
@@ -59,8 +61,11 @@ pub enum CoverOutcome {
     /// application error. It travels as an outcome so the caller can keep the placeholder and report
     /// the reason where the application reports such things, instead of raising it at a screen.
     Unavailable {
-        /// Why the document could not be rendered, for the log.
+        /// Why the document could not be rendered, for the log (S1).
         reason: String,
+        /// The catalogue code for the cause (S2), from [`crate::reason`]. The interface translates
+        /// this and never sees `reason`.
+        reason_code: &'static str,
     },
 }
 
@@ -101,7 +106,12 @@ pub fn cover_for(
 
     let png = match render_cover(pdfium, document, page) {
         Ok(png) => png,
-        Err(reason) => return Ok(CoverOutcome::Unavailable { reason }),
+        Err(cause) => {
+            return Ok(CoverOutcome::Unavailable {
+                reason: cause.reason,
+                reason_code: cause.reason_code,
+            })
+        }
     };
 
     write_atomically(cover_path, &png)?;
@@ -115,41 +125,65 @@ pub fn cover_for(
 ///
 /// Kept private: the only supported way to obtain a cover is [`cover_for`], which owns the cache and
 /// the serialisation. A caller who needs just the bytes can be added when one exists.
-fn render_cover(pdfium: &Pdfium, document: &Path, page: u32) -> Result<Vec<u8>, String> {
-    let pdf = pdfium
-        .load_pdf_from_file(document, None)
-        .map_err(|error| format!("cannot parse the PDF: {error}"))?;
+fn render_cover(pdfium: &Pdfium, document: &Path, page: u32) -> Result<Vec<u8>, Cause> {
+    let pdf = pdfium.load_pdf_from_file(document, None).map_err(|error| {
+        Cause::new(
+            format!("cannot parse the PDF: {error}"),
+            crate::pdfium_reason_code(&error),
+        )
+    })?;
 
     let pages = pdf.pages();
     if pages.is_empty() {
-        return Err("the PDF contains no pages".to_string());
+        // A document with no page has no cover to show, which is its own catalogue sentence.
+        return Err(Cause::new(
+            "the PDF contains no pages",
+            crate::reason::DOCUMENT_NO_PREVIEW,
+        ));
     }
 
     // A page number the PDF does not have is a normal answer for a reader's choice, and pdfium's
     // refusal is the honest reason; it names the page rather than reporting a generic failure. The
     // index type is pdfium's own `u16`, so a value past its range is refused here by name instead of
     // panicking inside the binding.
-    let index =
-        u16::try_from(page).map_err(|_| format!("page {page} is beyond the supported range"))?;
+    let index = u16::try_from(page).map_err(|_| {
+        Cause::new(
+            format!("page {page} is beyond the supported range"),
+            crate::reason::UNKNOWN,
+        )
+    })?;
 
     // R32's borrow trap, recorded so it is not discovered a second time: `pages.get(i)` returns a
     // page that borrows a temporary of its own, so the page is bound to a name before it is used.
-    let page_handle = pages
-        .get(index)
-        .map_err(|error| format!("cannot read page {page}: {error}"))?;
+    let page_handle = pages.get(index).map_err(|error| {
+        // A page this document does not have is the reader's choice, not damage: pdfium answers it
+        // with `PageIndexOutOfBounds`, and the catalogue names no row for it. Anything else is a page
+        // that is there and cannot be read, which is the damaged-PDF sentence.
+        let reason_code = match error {
+            PdfiumError::PageIndexOutOfBounds => crate::reason::UNKNOWN,
+            _ => crate::reason::DOCUMENT_CORRUPT,
+        };
+        Cause::new(format!("cannot read page {page}: {error}"), reason_code)
+    })?;
 
     // R32's other trap: `PdfRenderConfig`'s setters CONSUME the config and return it. Setting only
     // the width keeps the page's aspect ratio, so the height follows from it.
     let config = PdfRenderConfig::new().set_target_width(COVER_WIDTH as i32);
 
-    let bitmap = page_handle
-        .render_with_config(&config)
-        .map_err(|error| format!("cannot render page {page}: {error}"))?;
+    let bitmap = page_handle.render_with_config(&config).map_err(|error| {
+        Cause::new(
+            format!("cannot render page {page}: {error}"),
+            crate::reason::DOCUMENT_CORRUPT,
+        )
+    })?;
 
     // RGBA whatever the bitmap's own format is, then released with the bitmap: R32's measurement is
     // ~875 KiB per 400 px bitmap, so a cover is rendered, encoded and dropped rather than collected.
     let rgba = bitmap.as_rgba_bytes();
     encode_png(bitmap.width() as u32, bitmap.height() as u32, &rgba)
+        // Encoding is this application's own work, not the document's: the catalogue names no cause
+        // for it, so the interface says the generic phrase and the log keeps the encoder's words.
+        .map_err(|reason| Cause::new(reason, crate::reason::UNKNOWN))
 }
 
 /// Encodes 8-bit RGBA pixels as a PNG.
@@ -242,7 +276,7 @@ mod tests {
         let first = cover_for(&pdfium, &cover_path, &document, 0).expect("obtain a cover");
         match first {
             CoverOutcome::Ready { path } => assert_eq!(path, cover_path),
-            CoverOutcome::Unavailable { reason } => {
+            CoverOutcome::Unavailable { reason, .. } => {
                 panic!("a readable document must produce a cover, but got: {reason}")
             }
         }
@@ -259,7 +293,7 @@ mod tests {
         let second = cover_for(&pdfium, &cover_path, &document, 0).expect("serve from the cache");
         match second {
             CoverOutcome::Ready { path } => assert_eq!(path, cover_path),
-            CoverOutcome::Unavailable { reason } => {
+            CoverOutcome::Unavailable { reason, .. } => {
                 panic!("the cached cover must be served, but the renderer ran: {reason}")
             }
         }
@@ -280,8 +314,14 @@ mod tests {
         // The name is the contract: an unreadable document is "no cover", never an error and never a
         // broken image. `Err` here would surface as a failed request the screen would have to explain.
         match cover_for(&pdfium, &cover_path, &missing, 0) {
-            Ok(CoverOutcome::Unavailable { reason }) => {
-                assert!(!reason.is_empty(), "the reason is what the log reports")
+            Ok(CoverOutcome::Unavailable {
+                reason,
+                reason_code,
+            }) => {
+                assert!(!reason.is_empty(), "the reason is what the log reports");
+                // S2: the cause is read from the `ErrorKind`, so the interface says “the file is no
+                // longer in that folder” rather than pasting pdfium's words.
+                assert_eq!(reason_code, crate::reason::DOCUMENT_MISSING)
             }
             Ok(CoverOutcome::Ready { .. }) => panic!("a missing document cannot have a cover"),
             Err(error) => panic!("a missing document is no-cover, not an error: {error}"),
@@ -303,7 +343,13 @@ mod tests {
         let pdfium = bind_pdfium_library().expect("bind the repository's pdfium");
 
         match cover_for(&pdfium, &cover_path, &corrupt, 0) {
-            Ok(CoverOutcome::Unavailable { reason }) => assert!(!reason.is_empty()),
+            Ok(CoverOutcome::Unavailable {
+                reason,
+                reason_code,
+            }) => {
+                assert!(!reason.is_empty());
+                assert_eq!(reason_code, crate::reason::DOCUMENT_CORRUPT);
+            }
             Ok(CoverOutcome::Ready { .. }) => panic!("a corrupt document cannot have a cover"),
             Err(error) => panic!("an unparseable document is no-cover, not an error: {error}"),
         }
@@ -332,7 +378,7 @@ mod tests {
                 Ok(CoverOutcome::Ready { path: ready }) => {
                     assert_eq!(&ready, path, "the cover is written where it was asked for")
                 }
-                Ok(CoverOutcome::Unavailable { reason }) => {
+                Ok(CoverOutcome::Unavailable { reason, .. }) => {
                     panic!("a readable page must produce a cover, but got: {reason}")
                 }
                 Err(error) => panic!("rendering a readable page must not fail: {error}"),
@@ -398,6 +444,38 @@ mod tests {
         out
     }
 
+    /// A document that parses and has no page: there is nothing to render a cover from, which is the
+    /// catalogue's own “no cover to show” row rather than a damaged-file sentence.
+    #[test]
+    fn a_pdf_with_no_pages_says_there_is_no_cover_to_show() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        // The smallest valid document with no pages: a catalog whose `/Pages` has no children, with
+        // a real cross-reference table so the parser accepts it and only then finds nothing to show.
+        let empty = fixture(
+            directory.path(),
+            "empty.pdf",
+            b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+              2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+              xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n\
+              trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n110\n%%EOF\n",
+        );
+        let cover_path = directory.path().join("covers").join("empty.png");
+        let pdfium = bind_pdfium_library().expect("bind the repository's pdfium");
+
+        match cover_for(&pdfium, &cover_path, &empty, 0) {
+            Ok(CoverOutcome::Unavailable {
+                reason_code,
+                reason,
+            }) => {
+                assert_eq!(reason_code, crate::reason::DOCUMENT_NO_PREVIEW);
+                assert!(!reason.is_empty());
+            }
+            Ok(CoverOutcome::Ready { .. }) => panic!("a document with no page has no cover"),
+            Err(error) => panic!("no page is no-cover, not an error: {error}"),
+        }
+        assert!(!cover_path.exists());
+    }
+
     #[test]
     fn a_page_the_pdf_does_not_have_is_no_cover_rather_than_an_error() {
         // A reader can choose a page beyond the end by hand-editing or from a PDF whose count moved.
@@ -409,7 +487,15 @@ mod tests {
         let pdfium = bind_pdfium_library().expect("bind the repository's pdfium");
 
         match cover_for(&pdfium, &cover_path, &document, 99) {
-            Ok(CoverOutcome::Unavailable { reason }) => assert!(!reason.is_empty()),
+            Ok(CoverOutcome::Unavailable {
+                reason,
+                reason_code,
+            }) => {
+                assert!(!reason.is_empty());
+                // No catalogue row names “that page is not in this document”, and inventing one here
+                // would be the text-matching this design removed.
+                assert_eq!(reason_code, crate::reason::UNKNOWN);
+            }
             Ok(CoverOutcome::Ready { .. }) => panic!("a missing page cannot have a cover"),
             Err(error) => panic!("a missing page is no-cover, not an error: {error}"),
         }

@@ -326,6 +326,38 @@ recorded is not claimed here.",
   "scan.none": "No PDFs were found in {root}.",
   "scan.failure": "{path}: {reason}",
   "scan.error": "The scan failed: {message}",
+
+  // S1–S5 of `odd/tasks/error-phrases.md`: the interface's own sentences for the causes the backend
+  // labels with a `reason_code`. The catalogue is CLOSED — the table in that spec is the list, each
+  // code has one sentence here, and `error.unknown` is what an unmapped or missing code says. Never
+  // translate a raw backend message: it is English, it names an errno, and it goes to stderr.
+  "error.folder-permission": "Mirk does not have permission to read that folder.",
+  "error.folder-missing": "That folder is no longer at its path.",
+  "error.folder-covered": "Another watched folder already covers it.",
+  "error.folder-contains-covered":
+    "It contains a folder that is already watched. Remove that one first.",
+  "error.folder-not-a-directory": "That is a file, not a folder.",
+  "error.folder-unreadable": "The folder's contents could not be read.",
+  "error.disk-full": "The disk is full.",
+  "error.disk-read-only": "The disk is read-only.",
+  "error.document-missing": "The file is no longer in that folder.",
+  "error.document-permission": "You don't have permission to open the file.",
+  "error.document-corrupt": "The PDF is damaged and could not be opened.",
+  "error.document-encrypted": "The PDF is password-protected.",
+  "error.document-no-preview": "The PDF has no cover to show.",
+  "error.component-missing": "A Mirk component is missing and could not be loaded.",
+  "error.store-locked":
+    "Another Mirk window is using the data. Close it and try again.",
+  "error.store-corrupt": "Mirk's data could not be read.",
+  "error.store-newer": "This Mirk is older than its data. Update Mirk.",
+  "error.store-write": "It could not be saved. The change was not applied.",
+  "error.provider-unreadable":
+    "A reading position saved by another reader could not be read.",
+  "error.update-offline": "There is no connection.",
+  "error.update-refused": "GitHub did not answer. Mirk retries on the next start.",
+  "error.update-rejected": "The update failed verification and was discarded.",
+  "error.update-write": "The update downloaded but could not be installed.",
+  "error.unknown": "Something failed and Mirk could not name the cause.",
 };
 
 const spanish: Catalogue = {
@@ -590,7 +622,69 @@ fuente registró nunca no se listan acá.",
   "scan.none": "No se encontraron PDF en {root}.",
   "scan.failure": "{path}: {reason}",
   "scan.error": "El escaneo falló: {message}",
+
+  // S1–S5: las frases propias de Mirk para las causas que el backend etiqueta con un `reason_code`.
+  // La lista es cerrada — la tabla de esa especificación es la lista — y `error.unknown` es lo que se
+  // dice cuando el código falta o no está mapeado. El texto crudo del backend nunca se muestra acá:
+  // está en inglés, nombra un errno y ya va a stderr.
+  "error.folder-permission": "Mirk no tiene permiso para leer esa carpeta.",
+  "error.folder-missing": "Esa carpeta ya no está en su ruta.",
+  "error.folder-covered": "Ya la cubre otra carpeta vigilada: no hace falta agregarla.",
+  "error.folder-contains-covered":
+    "Adentro hay una carpeta que ya se vigila: hay que quitarla primero.",
+  "error.folder-not-a-directory": "Eso es un archivo, no una carpeta.",
+  "error.folder-unreadable": "No se pudo leer el contenido de la carpeta.",
+  "error.disk-full": "No queda espacio en el disco.",
+  "error.disk-read-only": "El disco está en sólo lectura.",
+  "error.document-missing": "El archivo ya no está en esa carpeta.",
+  "error.document-permission": "No tiene permiso para abrir el archivo.",
+  "error.document-corrupt": "El PDF está dañado y no se pudo abrir.",
+  "error.document-encrypted": "El PDF está protegido con contraseña.",
+  "error.document-no-preview": "El PDF no tiene portada que mostrar.",
+  "error.component-missing": "Falta un componente de Mirk y no se pudo cargar.",
+  "error.store-locked":
+    "Otra ventana de Mirk está usando los datos: hay que cerrarla y volver a intentar.",
+  "error.store-corrupt": "Los datos de Mirk no se pudieron leer.",
+  "error.store-newer": "Esta versión de Mirk es más vieja que sus datos: hay que actualizar Mirk.",
+  "error.store-write": "No se pudo guardar: el cambio no se aplicó.",
+  "error.provider-unreadable":
+    "No se pudo leer la posición que guarda otro lector.",
+  "error.update-offline": "No hay conexión.",
+  "error.update-refused": "GitHub no atendió el pedido: se reintenta al abrir.",
+  "error.update-rejected": "La actualización no pasó la verificación y se descartó.",
+  "error.update-write": "La actualización se descargó pero no se pudo instalar.",
+  "error.unknown": "Algo falló y Mirk no pudo identificar la causa.",
 };
+
+/**
+ * The catalogue's code for a failure nobody named (S3 of `odd/tasks/error-phrases.md`).
+ *
+ * It is `unknown` rather than a sentence because the code is what travels: the backend may use it too,
+ * and the closed list in the spec names this one as the fallback.
+ */
+export const UNKNOWN_ERROR_CODE = "unknown";
+
+/**
+ * The sentence the catalogue holds for `code`, or the generic phrase (S3).
+ *
+ * A missing, empty or unlisted code says `error.unknown` instead of showing the code or the raw text: a
+ * person cannot act on `folder-imaginary`, and an English errno in the middle of a Spanish sentence is
+ * exactly what this translation removes.
+ *
+ * "Listed" is asked of the shipping catalogue, never of the translator's output: a translator is allowed
+ * to return the key (the shell's own components take one like that in their tests), and inferring
+ * "unmapped" from that identity would turn every code into the generic phrase wherever a translator is
+ * not the real one. Both catalogues hold the same keys — `i18n.test.ts` pins that — so English is enough
+ * to decide membership.
+ */
+export function errorSentence(code: string | null | undefined, t: Translate): string {
+  const fallback = `error.${UNKNOWN_ERROR_CODE}`;
+  if (code === null || code === undefined || code === "") {
+    return t(fallback);
+  }
+  const key = `error.${code}`;
+  return key in english ? t(key) : t(fallback);
+}
 
 /** Every catalogue, indexed by locale. */
 export const catalogues: Record<Locale, Catalogue> = { en: english, es: spanish };

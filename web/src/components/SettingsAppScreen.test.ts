@@ -181,17 +181,41 @@ describe("the Aplicación screen's update row", () => {
     expect(body).not.toContain("%");
   });
 
-  // The distinction the whole row exists for: "could not ask" is not "up to date".
-  it("says a failed check failed, with its reason, and offers to try again", () => {
+  // The distinction the whole row exists for: "could not ask" is not "up to date". S1 of
+  // `odd/tasks/error-phrases.md` adds the other half: the plugin's own words stay in the log, and the
+  // person reads the catalogue's sentence for the cause.
+  it("says a failed check failed, and never shows the plugin's own words", () => {
+    const raw = "the endpoint answered 404";
     const { body } = render(SettingsAppScreen, {
-      props: screenProps("en", { kind: "failed", reason: "the endpoint answered 404" }),
+      props: screenProps("en", { kind: "failed", reason: raw }),
     });
 
     expect(body).toContain(
-      english("settings.update.failed", { reason: "the endpoint answered 404" }),
+      english("settings.update.failed", { reason: english("error.unknown") }),
     );
+    expect(body).not.toContain(raw);
     expect(body).not.toContain(english("settings.update.current"));
     expect(body).toContain(english("settings.update.check"));
+  });
+
+  // The channel exposes no cause today, so this is the plumbing a typed failure would land on: a state
+  // that carries a code says that code's sentence, and an unlisted one degrades (S3).
+  it("translates a failure that carries a code, in both languages", () => {
+    const offline = render(SettingsAppScreen, {
+      props: screenProps("es", { kind: "failed", reason: "network unreachable", reasonCode: "update-offline" }),
+    });
+    expect(offline.body).toContain(
+      spanish("settings.update.failed", { reason: spanish("error.update-offline") }),
+    );
+    expect(offline.body).not.toContain("network unreachable");
+
+    const unlisted = render(SettingsAppScreen, {
+      props: screenProps("en", { kind: "failed", reason: "raw", reasonCode: "update-invented" }),
+    });
+    expect(unlisted.body).toContain(
+      english("settings.update.failed", { reason: english("error.unknown") }),
+    );
+    expect(unlisted.body).not.toContain("raw");
   });
 
   it("says the state in Spanish too", () => {

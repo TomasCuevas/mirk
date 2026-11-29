@@ -1155,6 +1155,97 @@ pub fn covering_folder<'a>(folders: &'a [WatchedFolder], path: &Path) -> Option<
         .max_by_key(|folder| folder.path.components().count())
 }
 
+/// The closed catalogue's codes for the causes this crate can name (S2 of
+/// `odd/tasks/error-phrases.md`).
+///
+/// The names are the spec's, verbatim, and the list is closed. The four `update-*` codes and the
+/// folder/document rows are other layers' business; a store failure is one of these, and a cause none
+/// of them names is not invented here.
+pub mod reason {
+    /// SQLite reports the file busy or locked: another process is writing it.
+    pub const STORE_LOCKED: &str = "store-locked";
+    /// SQLite reports the file unreadable, or the data is not what this build can read.
+    pub const STORE_CORRUPT: &str = "store-corrupt";
+    /// The file was written by a newer build.
+    pub const STORE_NEWER: &str = "store-newer";
+    /// A write did not land.
+    pub const STORE_WRITE: &str = "store-write";
+    /// SQLite reports the disk is full.
+    pub const DISK_FULL: &str = "disk-full";
+    /// SQLite reports the file is read-only.
+    pub const DISK_READ_ONLY: &str = "disk-read-only";
+}
+
+/// Why opening the store failed: the human reason for the log, and the catalogue code for the
+/// interface (S1, S2 of `odd/tasks/error-phrases.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFailure {
+    /// The cause in this build's own English words. **The log's, not the interface's.**
+    pub reason: String,
+    /// One of the codes in [`reason`].
+    pub reason_code: &'static str,
+}
+
+impl OpenFailure {
+    /// Builds a failure from its two halves.
+    pub fn new(reason: impl Into<String>, reason_code: &'static str) -> Self {
+        Self {
+            reason: reason.into(),
+            reason_code,
+        }
+    }
+
+    /// The failure an I/O cause met while opening the database.
+    ///
+    /// A full or read-only disk keeps the catalogue's own sentence; every other I/O cause is the
+    /// write this open was doing, because classifying “we could not create the directory” as
+    /// unreadable data would point the reader at the wrong thing.
+    pub fn from_io(error: std::io::Error, reason_code: &'static str) -> Self {
+        let reason_code = match error.kind() {
+            std::io::ErrorKind::StorageFull => reason::DISK_FULL,
+            std::io::ErrorKind::ReadOnlyFilesystem => reason::DISK_READ_ONLY,
+            _ => reason_code,
+        };
+        Self::new(error.to_string(), reason_code)
+    }
+
+    /// The failure a `MirkError` raised at this stage stands for, with `reason_code` already chosen
+    /// by the caller that knows which step failed.
+    pub fn from_mirk(error: MirkError, reason_code: &'static str) -> Self {
+        Self::new(error.to_string(), reason_code)
+    }
+
+    /// The `MirkError` this failure would have been before it carried a code.
+    ///
+    /// [`Store::open`] keeps its published signature, so its callers see exactly the message they saw
+    /// before; only the shaped open names the cause.
+    pub fn into_mirk_error(self) -> MirkError {
+        MirkError::Storage(self.reason)
+    }
+}
+
+/// The open path's `storage_error`: the same message, with the SQLite cause read from its code.
+fn open_storage(error: rusqlite::Error) -> OpenFailure {
+    OpenFailure::new(error.to_string(), sqlite_reason_code(&error))
+}
+
+/// The catalogue code for a SQLite failure, from `ErrorCode` and never from the message.
+fn sqlite_reason_code(error: &rusqlite::Error) -> &'static str {
+    match error {
+        rusqlite::Error::SqliteFailure(code, _) => match code.code {
+            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked => {
+                reason::STORE_LOCKED
+            }
+            rusqlite::ErrorCode::DiskFull => reason::DISK_FULL,
+            rusqlite::ErrorCode::ReadOnly => reason::DISK_READ_ONLY,
+            // Everything else SQLite can report while opening is a file this build cannot read:
+            // not a database, corrupt, unopenable, or an I/O failure it could not classify.
+            _ => reason::STORE_CORRUPT,
+        },
+        _ => reason::STORE_CORRUPT,
+    }
+}
+
 impl Store {
     /// The schema version this build creates and migrates to.
     pub const CURRENT_SCHEMA_VERSION: u32 = 14;
@@ -1164,15 +1255,53 @@ impl Store {
     ///
     /// Pass [`database_path`] for the production location; tests pass a temporary file.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, MirkError> {
+        Self::open_reported(path).map_err(OpenFailure::into_mirk_error)
+    }
+
+    /// [`Store::open`] with the cause named, for the interface to translate (S2 of
+    /// `odd/tasks/error-phrases.md`).
+    ///
+    /// The cause is read from **structure**, never from a rendered message: the SQLite result code
+    /// says whether the file is locked, unreadable, full or read-only, and the version this open
+    /// reads says whether the database was written by a newer build. What cannot be seen structurally
+    /// — a migration that failed — is decided by the step this open was about to take, so a write
+    /// failure during an upgrade is not reported as unreadable data.
+    pub fn open_reported(path: impl AsRef<Path>) -> Result<Self, OpenFailure> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(MirkError::Io)?;
+                // Creating the data directory is the application's own write, so its failures are
+                // reported as one; a full or read-only disk keeps its own catalogue sentence.
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| OpenFailure::from_io(error, reason::STORE_WRITE))?;
             }
         }
 
-        let mut connection = Connection::open(path).map_err(storage_error)?;
-        Self::prepare(&mut connection, Some(path))?;
+        let mut connection = Connection::open(path).map_err(open_storage)?;
+
+        // Read before `prepare` so the two causes that are only visible here are named: a file SQLite
+        // cannot read, and a database a newer build wrote. `migrate` reads it again under its own
+        // lock; this read is what classifies the failure, and it changes nothing.
+        let raw = read_schema_version_number(&connection).map_err(open_storage)?;
+        let version = version_from_number(raw)
+            .map_err(|raw| OpenFailure::new(invalid_version_message(raw), reason::STORE_CORRUPT))?;
+        refuse_newer_version(version)
+            .map_err(|error| OpenFailure::from_mirk(error, reason::STORE_NEWER))?;
+
+        // An older database is about to be written by the upgrade; a current one is only validated.
+        // That is the difference between “the change was not applied” and “the data could not be
+        // read”, and it is a fact of this open rather than of the message underneath it.
+        let upgrading = version < Self::CURRENT_SCHEMA_VERSION;
+        Self::prepare(&mut connection, Some(path)).map_err(|error| {
+            OpenFailure::from_mirk(
+                error,
+                if upgrading {
+                    reason::STORE_WRITE
+                } else {
+                    reason::STORE_CORRUPT
+                },
+            )
+        })?;
         Ok(Self { connection })
     }
 
@@ -3899,12 +4028,26 @@ fn upsert_author(connection: &Connection, name: &str) -> Result<i64, MirkError> 
 }
 
 fn read_schema_version(connection: &Connection) -> Result<u32, MirkError> {
-    let raw: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(storage_error)?;
-    u32::try_from(raw).map_err(|_| {
-        MirkError::Storage(format!("database reports an invalid schema version {raw}"))
-    })
+    let raw = read_schema_version_number(connection).map_err(storage_error)?;
+    version_from_number(raw).map_err(|raw| MirkError::Storage(invalid_version_message(raw)))
+}
+
+/// The recorded schema version as the number SQLite holds, before it is interpreted.
+///
+/// Split from [`read_schema_version`] so the open path can classify a failed read by its SQLite cause
+/// (S2 of `odd/tasks/error-phrases.md`) while every other caller keeps the `MirkError` shape.
+fn read_schema_version_number(connection: &Connection) -> Result<i64, rusqlite::Error> {
+    connection.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+/// The version number this build can act on, or the raw value SQLite reported.
+fn version_from_number(raw: i64) -> Result<u32, i64> {
+    u32::try_from(raw).map_err(|_| raw)
+}
+
+/// The one sentence for a `user_version` that is not a version, shared by both readers.
+fn invalid_version_message(raw: i64) -> String {
+    format!("database reports an invalid schema version {raw}")
 }
 
 /// Splits a [`FileId`] into its storage columns: `(kind, volume_id, file_index, content_hash)`.
@@ -6203,5 +6346,158 @@ mod tests {
             )
             .expect("the visit survived the reopen");
         assert_eq!(visit, (1, 4, 1_700_000_100, 90_000));
+    }
+
+    // --- S1/S2 of `odd/tasks/error-phrases.md`: the open names its cause ------------------------
+
+    /// The names are the spec's, verbatim: the interface looks up `error.<code>`.
+    #[test]
+    fn every_code_this_crate_can_name_is_spelled_the_way_the_catalogue_spells_it() {
+        let table: [(&str, &str); 6] = [
+            (reason::STORE_LOCKED, "store-locked"),
+            (reason::STORE_CORRUPT, "store-corrupt"),
+            (reason::STORE_NEWER, "store-newer"),
+            (reason::STORE_WRITE, "store-write"),
+            (reason::DISK_FULL, "disk-full"),
+            (reason::DISK_READ_ONLY, "disk-read-only"),
+        ];
+        for (code, expected) in table {
+            assert_eq!(code, expected);
+        }
+    }
+
+    /// SQLite's own result codes, which are what the open reads — never the message it renders.
+    #[test]
+    fn sqlite_result_codes_map_to_the_catalogue_rows() {
+        fn code(c: rusqlite::ffi::ErrorCode) -> &'static str {
+            sqlite_reason_code(&rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code: c,
+                    extended_code: 0,
+                },
+                None,
+            ))
+        }
+
+        for busy in [
+            rusqlite::ffi::ErrorCode::DatabaseBusy,
+            rusqlite::ffi::ErrorCode::DatabaseLocked,
+        ] {
+            assert_eq!(code(busy), reason::STORE_LOCKED);
+        }
+        assert_eq!(code(rusqlite::ffi::ErrorCode::DiskFull), reason::DISK_FULL);
+        assert_eq!(code(rusqlite::ffi::ErrorCode::ReadOnly), reason::DISK_READ_ONLY);
+        for unreadable in [
+            rusqlite::ffi::ErrorCode::NotADatabase,
+            rusqlite::ffi::ErrorCode::DatabaseCorrupt,
+            rusqlite::ffi::ErrorCode::CannotOpen,
+            rusqlite::ffi::ErrorCode::SystemIoFailure,
+        ] {
+            assert_eq!(code(unreadable), reason::STORE_CORRUPT);
+        }
+    }
+
+    /// A file that is not a database: the failure the reader sees is “the data could not be read”,
+    /// and the plain `open` still reports the same sentence it always did.
+    #[test]
+    fn opening_a_file_that_is_not_a_database_names_reading() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let path = dir.path().join("mirk.sqlite3");
+        std::fs::write(&path, b"this is not a database").expect("write the impostor");
+
+        let failure = Store::open_reported(&path).expect_err("garbage is not a database");
+        assert_eq!(failure.reason_code, reason::STORE_CORRUPT);
+        assert!(!failure.reason.is_empty(), "the log keeps a reason");
+
+        // The published shape is unchanged: a caller that never needed the code sees `Storage`.
+        let error = Store::open(&path).expect_err("still not a database");
+        assert!(
+            matches!(error, MirkError::Storage(_)),
+            "a failed open is still a storage error: {error:?}"
+        );
+    }
+
+    /// A database written by a newer build is refused, and the code says “update Mirk” rather than
+    /// leaving the interface to quote the version numbers.
+    #[test]
+    fn opening_a_database_written_by_a_newer_build_names_the_version() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let path = dir.path().join("mirk.sqlite3");
+        drop(Store::open(&path).expect("create a current database"));
+        {
+            let raw = Connection::open(&path).expect("open raw");
+            raw.pragma_update(None, "user_version", i64::from(Store::CURRENT_SCHEMA_VERSION) + 1)
+                .expect("claim a future version");
+        }
+
+        let failure = Store::open_reported(&path).expect_err("a newer database is refused");
+        assert_eq!(failure.reason_code, reason::STORE_NEWER);
+        assert!(
+            failure.reason.contains("newer"),
+            "the reason says what happened: {failure:?}"
+        );
+    }
+
+    /// An upgrade this build refuses to apply — a table in the way — is a change that was not
+    /// applied, which is the catalogue's write row, not “the data could not be read”.
+    #[test]
+    fn a_refused_upgrade_names_the_write_that_did_not_land() {
+        let (_dir, path) = a_genuine_version_11_database(Some(
+            "CREATE TABLE reading_sessions (id INTEGER PRIMARY KEY, doc_id INTEGER, started_at INTEGER);",
+        ));
+
+        let failure = Store::open_reported(&path).expect_err("the upgrade is refused");
+        assert_eq!(failure.reason_code, reason::STORE_WRITE);
+        assert!(
+            failure.reason.contains("version 11"),
+            "the reason still names the versions: {failure:?}"
+        );
+    }
+
+    /// Another process holding the database: SQLite reports busy after its busy timeout, and the
+    /// code says “another Mirk window” instead of the errno. The wait is SQLite's own five seconds.
+    #[test]
+    fn opening_a_locked_database_names_the_other_writer() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let path = dir.path().join("mirk.sqlite3");
+        drop(Store::open(&path).expect("create a current database"));
+
+        let holder = Connection::open(&path).expect("open the competing writer");
+        holder
+            .execute_batch("BEGIN EXCLUSIVE")
+            .expect("take the write lock");
+
+        let failure = Store::open_reported(&path).expect_err("a locked database cannot be read");
+        assert_eq!(failure.reason_code, reason::STORE_LOCKED);
+        assert!(
+            failure.reason.contains("locked") || failure.reason.contains("busy"),
+            "the reason keeps SQLite's own words: {failure:?}"
+        );
+
+        holder.execute_batch("ROLLBACK").expect("release the lock");
+        Store::open_reported(&path).expect("the database opens once the writer is gone");
+    }
+
+    /// Creating the data directory is this application's own write, and a full or read-only disk
+    /// keeps its own catalogue sentence rather than being reported as a write that did not land.
+    #[test]
+    fn a_full_or_read_only_disk_keeps_its_own_sentence_when_opening() {
+        let full = OpenFailure::from_io(
+            std::io::Error::from(std::io::ErrorKind::StorageFull),
+            reason::STORE_WRITE,
+        );
+        assert_eq!(full.reason_code, reason::DISK_FULL);
+
+        let read_only = OpenFailure::from_io(
+            std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem),
+            reason::STORE_WRITE,
+        );
+        assert_eq!(read_only.reason_code, reason::DISK_READ_ONLY);
+
+        let denied = OpenFailure::from_io(
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            reason::STORE_WRITE,
+        );
+        assert_eq!(denied.reason_code, reason::STORE_WRITE);
     }
 }

@@ -212,19 +212,35 @@ describe("the reader screen", () => {
     await vi.waitFor(() => expect(publishedBar(bar).cover).toBe("asset://localhost/cover.png"));
   });
 
-  it("offers the system viewer, with the reason, when the document cannot be opened", async () => {
+  it("offers the system viewer, with the catalogue's sentence, when the document cannot be opened", async () => {
     // The failure has to be readable and the reader has to be escapable: a document this reader cannot
-    // lay out is not a document the reader may be trapped in.
+    // lay out is not a document the reader may be trapped in. S1 of `odd/tasks/error-phrases.md`: the
+    // thrown message is the log's, and the screen shows the sentence for the cause the code names.
     source.openReaderDocument.mockRejectedValue(new Error("the asset protocol answered 200"));
     const { target, onFallback } = render();
 
     await vi.waitFor(() => expect(target.textContent).toContain("reader.failed"));
-    expect(target.textContent).toContain("the asset protocol answered 200");
+    expect(target.textContent).toContain("error.unknown");
+    expect(target.textContent).not.toContain("the asset protocol answered 200");
 
     const fallback = target.querySelector<HTMLButtonElement>(".state button");
     expect(fallback?.textContent).toBe("reader.fallback");
     fallback?.click();
     expect(onFallback).toHaveBeenCalledTimes(1);
+  });
+
+  // S2: the reader's causes are pdf.js exception TYPES. A password-protected document is its own
+  // sentence, and the library's `PasswordException` text never reaches the screen.
+  it("names a password-protected document instead of pasting the parser's message", async () => {
+    const locked = new Error("No password given");
+    locked.name = "PasswordException";
+    source.openReaderDocument.mockRejectedValue(locked);
+    const { target } = render();
+
+    await vi.waitFor(() => expect(target.textContent).toContain("reader.failed"));
+    expect(target.textContent).toContain("error.document-encrypted");
+    expect(target.textContent).not.toContain("No password given");
+    expect(target.textContent).not.toContain("error.unknown");
   });
 
   it("draws the reading position in the margin, with the share of the book beside it", async () => {

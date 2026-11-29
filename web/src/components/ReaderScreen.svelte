@@ -35,7 +35,7 @@
     type ReaderZoom,
     type WindowLayout,
   } from "../lib/window";
-  import type { LibraryEntry } from "../lib/library";
+  import { readerFailureLine, type LibraryEntry } from "../lib/library";
   import type { ReaderOrigin } from "../lib/screens";
   import type { Translate } from "../lib/i18n";
 
@@ -76,8 +76,14 @@
 
   /** The loaded document, or `null` while it is still being opened. */
   let source = $state<ReaderSource | null>(null);
-  /** Why the document could not be opened at all, if it could not. */
-  let failure = $state<string | null>(null);
+  /**
+   * Why the document could not be opened at all, if it could not.
+   *
+   * It keeps the THROWN value, not its text: the cause is pdf.js's exception type, and the sentence is
+   * looked up from it by code (S2 of `odd/tasks/error-phrases.md`). The raw message never reaches the
+   * screen (S1); it goes to the log where the open failed.
+   */
+  let failure = $state<unknown | null>(null);
   /** The page the store remembers for this document, zero-based; `null` when it has never heard of one. */
   let position = $state<number | null>(null);
 
@@ -484,7 +490,11 @@
         source = opened;
       },
       (error: unknown) => {
-        if (live) failure = String(error);
+        if (!live) return;
+        // The cause is logged where it happens: the screen shows the catalogue's sentence for the
+        // code, and S1 leaves the raw text to stderr/console.
+        console.error("the document could not be opened", error);
+        failure = error;
       },
     );
 
@@ -631,7 +641,7 @@
 
   {#if failure !== null}
     <div class="state">
-      <p>{t("reader.failed", { message: failure })}</p>
+      <p>{readerFailureLine(failure, t)}</p>
       <button type="button" onclick={onFallback}>{t("reader.fallback")}</button>
     </div>
   {:else if source === null}

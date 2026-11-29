@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use commands::{
     FolderRemovalView, LibraryEntryView, OpenedDocumentView, OpenedFolderView, ProviderView,
-    ScanReportView, SuggestionView, WatchedFolderView,
+    ReasonView, ScanReportView, SuggestionView, WatchedFolderView,
 };
 use mirk_core::MirkError;
 use mirk_store::{database_path, Store};
@@ -184,10 +184,14 @@ fn start_drag(window: WebviewWindow) -> Result<(), String> {
 }
 
 /// Lists every document in the library with its latest reading position and provenance.
+///
+/// The rejection is labelled with the cause (S2 of `odd/tasks/error-phrases.md`): the interface
+/// translates the code and keeps the reason for its log, instead of pasting this process's English
+/// into a Spanish sentence.
 #[tauri::command]
-fn list_library() -> Result<Vec<LibraryEntryView>, String> {
-    let store = open_store()?;
-    commands::library_entries(&store).map_err(error_message)
+fn list_library() -> Result<Vec<LibraryEntryView>, ReasonView> {
+    let store = open_store_reported()?;
+    commands::library_entries(&store).map_err(commands::library_failure).map_err(log_failure)
 }
 
 /// The page `mirk`'s own reader should open the document with `id` at (S4).
@@ -439,11 +443,14 @@ async fn observe_recent_documents() -> Result<usize, String> {
 }
 
 /// Scans `folder` into the library and returns the report, including any per-file failure.
+///
+/// A scan that fails as a whole rejects with the catalogue code for its cause, the same way the
+/// per-file failures inside a successful report carry theirs.
 #[tauri::command]
-fn scan_folder(folder: String) -> Result<ScanReportView, String> {
-    let store = open_store()?;
+fn scan_folder(folder: String) -> Result<ScanReportView, ReasonView> {
+    let store = open_store_reported()?;
     let identity = mirk_platform::backends().file_identity;
-    commands::scan_path(&store, identity.as_ref(), Path::new(&folder)).map_err(error_message)
+    commands::scan_path(&store, identity.as_ref(), Path::new(&folder)).map_err(log_failure)
 }
 
 /// Reports every progress provider with its capability and whether this machine can use it.
@@ -699,8 +706,18 @@ fn chosen_file(chosen: Option<FilePath>) -> Result<Option<String>, String> {
 /// Each command opens its own connection; the store is cheap to open and `mirk` currently runs one
 /// process, so this is simpler and safer than sharing a connection behind a lock.
 fn open_store() -> Result<Store, String> {
-    let path = database_path().map_err(error_message)?;
-    Store::open(path).map_err(error_message)
+    open_store_reported().map_err(|failure| failure.reason)
+}
+
+/// Opens the production database with the cause named, for the commands whose failure is translated.
+///
+/// The two openers are one: the plain one keeps the shape every other command was written against,
+/// and this one carries the code the interface needs. A command that is not translated still gets the
+/// same message it always did.
+fn open_store_reported() -> Result<Store, ReasonView> {
+    let path = database_path()
+        .map_err(|error| commands::ReasonView::from_mirk(error, mirk_store::reason::STORE_CORRUPT))?;
+    Store::open_reported(path).map_err(commands::ReasonView::from_open_failure)
 }
 
 /// The application's data directory: the directory the database lives in (L20).
@@ -777,6 +794,17 @@ fn remember_layout(store: &Store, chosen: layout::WindowLayout) -> Result<(), Mi
 /// screen only needs to display the message, so the conversion happens at the IPC boundary.
 fn error_message(error: MirkError) -> String {
     error.to_string()
+}
+
+/// Writes a labelled failure's raw reason to stderr before handing it to the interface.
+///
+/// S1 of `odd/tasks/error-phrases.md`: the screen renders the catalogue's sentence for the code, so
+/// the backend's own English is not dropped — it goes where this application already reports what the
+/// interface declines to show. The code is written beside it so a log line can be read against the
+/// sentence a person saw.
+fn log_failure(failure: ReasonView) -> ReasonView {
+    eprintln!("{}: {}", failure.reason_code, failure.reason);
+    failure
 }
 
 /// Builds a tray menu from `items`, in order, using the builder's own separator for a divider (R15).

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Translate } from "../lib/i18n";
+  import { errorSentence, type Translate } from "../lib/i18n";
   import {
     categoryEntries,
     currentUnixSeconds,
     libraryAuthors,
     libraryView,
     startCategoryRefresh,
+    type FailureReason,
     type HomeCategory,
     type LibraryEntry,
   } from "../lib/library";
@@ -27,7 +28,8 @@
     category: HomeCategory;
     entries: LibraryEntry[];
     inFlight: boolean;
-    error: string | null;
+    /** The listing's failure, with the cause the store classified (S2). */
+    error: FailureReason | null;
     locale: string;
     t: Translate;
     onOpenFolder: (entry: LibraryEntry) => void;
@@ -83,7 +85,7 @@
   {#if view === "loading"}
     <p class="state">{t("library.loading")}</p>
   {:else if error !== null}
-    <p class="state error">{t("library.error", { message: error })}</p>
+    <p class="state error">{t("library.error", { message: errorSentence(error.reasonCode, t) })}</p>
   {:else if view === "empty"}
     <p class="state">{t("home.categoryEmpty")}</p>
   {:else}

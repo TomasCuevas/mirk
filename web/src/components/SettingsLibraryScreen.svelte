@@ -1,6 +1,12 @@
 <script lang="ts">
   import type { Translate } from "../lib/i18n";
-  import { describeScanSummary, type ScanReport } from "../lib/library";
+  import {
+    describeScanSummary,
+    scanErrorLine,
+    scanFailureLine,
+    type FailureReason,
+    type ScanReport,
+  } from "../lib/library";
   import {
     describeCoveredFolder,
     describeRemoval,
@@ -36,7 +42,8 @@
     t: Translate;
     scanning: boolean;
     scanReport: ScanReport | null;
-    scanError: string | null;
+    /** The scan's own failure, with the cause the folder walk or the store produced (S2). */
+    scanError: FailureReason | null;
     onScan: (folder: string) => Promise<void>;
     onOpenFolder: (path: string) => void;
     removal: FolderRemoval | null;
@@ -225,7 +232,7 @@
         </form>
 
         {#if scanError !== null}
-          <p class="state error">{t("scan.error", { message: scanError })}</p>
+          <p class="state error">{scanErrorLine(scanError, t)}</p>
         {/if}
 
         {#if scanReport !== null}
@@ -233,7 +240,7 @@
           {#if scanReport.failures.length > 0}
             <ul class="failures">
               {#each scanReport.failures as failure}
-                <li>{t("scan.failure", { path: failure.path, reason: failure.reason })}</li>
+                <li>{scanFailureLine(failure, t)}</li>
               {/each}
             </ul>
           {/if}

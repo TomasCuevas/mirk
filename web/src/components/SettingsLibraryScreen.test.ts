@@ -19,6 +19,7 @@ interface Overrides {
   folders?: WatchedFolder[] | null;
   scanning?: boolean;
   scanReport?: ScanReport | null;
+  scanError?: { reason: string; reasonCode?: string } | null;
   removal?: FolderRemoval | null;
   refusal?: FolderRefusal | null;
 }
@@ -37,7 +38,7 @@ function screenProps(overrides: Overrides = {}) {
     t: translate(isSpanish ? "es" : "en"),
     scanning: overrides.scanning ?? false,
     scanReport: overrides.scanReport ?? null,
-    scanError: null,
+    scanError: overrides.scanError ?? null,
     onScan: async () => {},
     onOpenFolder: () => {},
     removal: overrides.removal ?? null,
@@ -160,7 +161,13 @@ describe("the scan card", () => {
         { path: "/lib/pdfs/b.pdf", pages: 20, title: null, author: null },
       ],
       skipped: [],
-      failures: [{ path: "/lib/pdfs/c.pdf", reason: "encrypted" }],
+      failures: [
+        {
+          path: "/lib/pdfs/c.pdf",
+          reason: "cannot parse the PDF: password required",
+          reasonCode: "document-encrypted",
+        },
+      ],
     };
 
     const running = render(SettingsLibraryScreen, {
@@ -175,8 +182,65 @@ describe("the scan card", () => {
       english("scan.summary", { counted: 2, discovered: 2, root: "/lib/pdfs" }),
     );
     expect(last.body).toContain(
-      english("scan.failure", { path: "/lib/pdfs/c.pdf", reason: "encrypted" }),
+      english("scan.failure", {
+        path: "/lib/pdfs/c.pdf",
+        reason: english("error.document-encrypted"),
+      }),
     );
+    // S1: the backend's own sentence is for the log, not for this list.
+    expect(last.body).not.toContain("cannot parse the PDF: password required");
+  });
+
+  // S2/S3: the code decides the sentence; a failure that never carried one says the generic phrase
+  // instead of showing the raw text, which is what the list did before this change.
+  it("translates a scan failure by its code, and degrades one that has none", () => {
+    const coded: ScanReport = {
+      root: "/lib/pdfs",
+      discovered: ["/lib/pdfs/a.pdf"],
+      counted: [],
+      skipped: [],
+      failures: [
+        { path: "/lib/pdfs/a.pdf", reason: "i/o error: permission denied (os error 13)", reasonCode: "document-permission" },
+        { path: "/lib/pdfs/b.pdf", reason: "cannot read the directory: EACCES" },
+      ],
+    };
+    const { body } = render(SettingsLibraryScreen, {
+      props: screenProps({ scanReport: coded, spanish: true }),
+    });
+
+    expect(body).toContain(
+      spanish("scan.failure", { path: "/lib/pdfs/a.pdf", reason: spanish("error.document-permission") }),
+    );
+    expect(body).toContain(
+      spanish("scan.failure", { path: "/lib/pdfs/b.pdf", reason: spanish("error.unknown") }),
+    );
+    expect(body).not.toContain("permission denied");
+    expect(body).not.toContain("EACCES");
+  });
+
+  // The banner above the list is the sentence the spec's own context quotes. It is not a new envelope:
+  // it already existed, and translating it is what stops it speaking English over a Spanish list.
+  it("translates the scan's own banner by code, and never shows the raw text", () => {
+    const englishBanner = render(SettingsLibraryScreen, {
+      props: screenProps({
+        scanError: { reason: "i/o error: permission denied (os error 13)", reasonCode: "folder-permission" },
+      }),
+    });
+    expect(englishBanner.body).toContain(
+      english("scan.error", { message: english("error.folder-permission") }),
+    );
+    expect(englishBanner.body).not.toContain("permission denied");
+
+    const spanishBanner = render(SettingsLibraryScreen, {
+      props: screenProps({
+        spanish: true,
+        scanError: { reason: "storage error: database is locked", reasonCode: "store-locked" },
+      }),
+    });
+    expect(spanishBanner.body).toContain(
+      spanish("scan.error", { message: spanish("error.store-locked") }),
+    );
+    expect(spanishBanner.body).not.toContain("database is locked");
   });
 
   it("states the reach in exactly one line", () => {

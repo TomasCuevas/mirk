@@ -200,3 +200,169 @@ describe("the update check's words", () => {
     }
   });
 });
+
+/**
+ * S1–S5 of `odd/tasks/error-phrases.md`: Mirk translates a failure's cause into its own sentence.
+ *
+ * The table below is the catalogue's closed list, copied literally from the spec — the owner approved
+ * these sentences word for word, so a reworded string is a defect, not a translation choice. Driving
+ * the WHOLE table (not a sample) is the point: a code whose Spanish was dropped, or whose sentence was
+ * paraphrased, fails here rather than in front of the person reading an error.
+ */
+describe("the error phrases", () => {
+  const table = [
+    {
+      code: "folder-permission",
+      es: "Mirk no tiene permiso para leer esa carpeta.",
+      en: "Mirk does not have permission to read that folder.",
+    },
+    {
+      code: "folder-missing",
+      es: "Esa carpeta ya no está en su ruta.",
+      en: "That folder is no longer at its path.",
+    },
+    {
+      code: "folder-covered",
+      es: "Ya la cubre otra carpeta vigilada: no hace falta agregarla.",
+      en: "Another watched folder already covers it.",
+    },
+    {
+      code: "folder-contains-covered",
+      es: "Adentro hay una carpeta que ya se vigila: hay que quitarla primero.",
+      en: "It contains a folder that is already watched. Remove that one first.",
+    },
+    {
+      code: "folder-not-a-directory",
+      es: "Eso es un archivo, no una carpeta.",
+      en: "That is a file, not a folder.",
+    },
+    {
+      code: "folder-unreadable",
+      es: "No se pudo leer el contenido de la carpeta.",
+      en: "The folder's contents could not be read.",
+    },
+    {
+      code: "disk-full",
+      es: "No queda espacio en el disco.",
+      en: "The disk is full.",
+    },
+    {
+      code: "disk-read-only",
+      es: "El disco está en sólo lectura.",
+      en: "The disk is read-only.",
+    },
+    {
+      code: "document-missing",
+      es: "El archivo ya no está en esa carpeta.",
+      en: "The file is no longer in that folder.",
+    },
+    {
+      code: "document-permission",
+      es: "No tiene permiso para abrir el archivo.",
+      en: "You don't have permission to open the file.",
+    },
+    {
+      code: "document-corrupt",
+      es: "El PDF está dañado y no se pudo abrir.",
+      en: "The PDF is damaged and could not be opened.",
+    },
+    {
+      code: "document-encrypted",
+      es: "El PDF está protegido con contraseña.",
+      en: "The PDF is password-protected.",
+    },
+    {
+      code: "document-no-preview",
+      es: "El PDF no tiene portada que mostrar.",
+      en: "The PDF has no cover to show.",
+    },
+    {
+      code: "component-missing",
+      es: "Falta un componente de Mirk y no se pudo cargar.",
+      en: "A Mirk component is missing and could not be loaded.",
+    },
+    {
+      code: "store-locked",
+      es: "Otra ventana de Mirk está usando los datos: hay que cerrarla y volver a intentar.",
+      en: "Another Mirk window is using the data. Close it and try again.",
+    },
+    {
+      code: "store-corrupt",
+      es: "Los datos de Mirk no se pudieron leer.",
+      en: "Mirk's data could not be read.",
+    },
+    {
+      code: "store-newer",
+      es: "Esta versión de Mirk es más vieja que sus datos: hay que actualizar Mirk.",
+      en: "This Mirk is older than its data. Update Mirk.",
+    },
+    {
+      code: "store-write",
+      es: "No se pudo guardar: el cambio no se aplicó.",
+      en: "It could not be saved. The change was not applied.",
+    },
+    {
+      code: "provider-unreadable",
+      es: "No se pudo leer la posición que guarda otro lector.",
+      en: "A reading position saved by another reader could not be read.",
+    },
+    {
+      code: "update-offline",
+      es: "No hay conexión.",
+      en: "There is no connection.",
+    },
+    {
+      code: "update-refused",
+      es: "GitHub no atendió el pedido: se reintenta al abrir.",
+      en: "GitHub did not answer. Mirk retries on the next start.",
+    },
+    {
+      code: "update-rejected",
+      es: "La actualización no pasó la verificación y se descartó.",
+      en: "The update failed verification and was discarded.",
+    },
+    {
+      code: "update-write",
+      es: "La actualización se descargó pero no se pudo instalar.",
+      en: "The update downloaded but could not be installed.",
+    },
+    {
+      code: "unknown",
+      es: "Algo falló y Mirk no pudo identificar la causa.",
+      en: "Something failed and Mirk could not name the cause.",
+    },
+  ] as const;
+
+  it("holds the whole closed catalogue, with each sentence exactly as the spec writes it", () => {
+    for (const { code, es, en } of table) {
+      expect(catalogues.es[`error.${code}`], `es error.${code}`).toBe(es);
+      expect(catalogues.en[`error.${code}`], `en error.${code}`).toBe(en);
+    }
+  });
+
+  // The list is closed, so a code that is not in the table must not be in the catalogue either: a
+  // private sixth sentence would be a phrase the spec never approved.
+  it("adds no code the spec does not list", () => {
+    const inCatalogue = Object.keys(catalogues.en)
+      .filter((key) => key.startsWith("error."))
+      .map((key) => key.slice("error.".length))
+      .sort();
+    expect(inCatalogue).toEqual(table.map((entry) => entry.code).sort());
+  });
+
+  // Two codes with the same words would mean the interface cannot tell the two causes apart, and the
+  // reader would be told the wrong one — so each sentence is its own, in both languages.
+  it("gives every code a sentence of its own", () => {
+    for (const locale of ["en", "es"] as const) {
+      const sentences = table.map((entry) => catalogues[locale][`error.${entry.code}`]);
+      expect(new Set(sentences).size, locale).toBe(table.length);
+    }
+  });
+
+  it("never leaves the Spanish as the English or the key itself", () => {
+    for (const { code, es, en } of table) {
+      expect(es, code).not.toBe(en);
+      expect(es, code).not.toBe(`error.${code}`);
+    }
+  });
+});

@@ -20,7 +20,7 @@
  * here, at the only boundary that renders a page to a person.
  */
 
-import type { Translate } from "./i18n";
+import { errorSentence, UNKNOWN_ERROR_CODE, type Translate } from "./i18n";
 
 /** A reading position with its provenance, as returned by the `list_library` command. */
 export interface Progress {
@@ -212,7 +212,111 @@ export interface CountedDocument {
 /** A path the scan could not turn into a counted document, and why. */
 export interface ScanFailure {
   path: string;
+  /**
+   * The raw cause the backend wrote, in its own English words. S1 of `odd/tasks/error-phrases.md`:
+   * this is for the log, and the interface never renders it.
+   */
   reason: string;
+  /**
+   * The catalogue code the cause maps to, or absent for a payload written before the code existed.
+   * [`errorSentence`] turns it into the sentence a person reads; a missing code says `unknown` (S3).
+   */
+  reasonCode?: string;
+}
+
+/**
+ * A failure the desktop labelled with a cause, as a rejected command hands it over (S2 of
+ * `odd/tasks/error-phrases.md`).
+ *
+ * The two fields are deliberately different kinds of thing: `reason` is the raw text for the log, and
+ * `reasonCode` is the stable name of the cause the interface translates. A screen that renders
+ * `reason` is the defect the code exists to prevent.
+ */
+export interface FailureReason {
+  /** The cause in the backend's own words. Logged, never shown. */
+  reason: string;
+  /**
+   * The catalogue code. Optional because a payload written before the code existed is still readable:
+   * an absent code says the generic phrase (S3) instead of failing or showing the raw reason.
+   */
+  reasonCode?: string;
+}
+
+/**
+ * Reads a rejection that carries a cause, degrading anything else to the unknown code.
+ *
+ * The desktop rejects with `{ reason, reasonCode }` for the commands that translate; a command that
+ * still rejects with a plain string (or a JavaScript throw reaching the same `catch`) is a failure the
+ * interface could not name — it keeps the text for the log and says the generic phrase on screen.
+ */
+export function failureReason(value: unknown): FailureReason {
+  if (typeof value === "string") {
+    return { reason: value === "" ? "unknown" : value, reasonCode: UNKNOWN_ERROR_CODE };
+  }
+  if (typeof value === "object" && value !== null) {
+    const { reason, reasonCode } = value as { reason?: unknown; reasonCode?: unknown };
+    if (typeof reason === "string") {
+      return {
+        reason: reason === "" ? "unknown" : reason,
+        reasonCode: typeof reasonCode === "string" ? reasonCode : UNKNOWN_ERROR_CODE,
+      };
+    }
+  }
+  return { reason: "unknown", reasonCode: UNKNOWN_ERROR_CODE };
+}
+
+/**
+ * One line of the scan's failure list (S5 of `odd/tasks/error-phrases.md`).
+ *
+ * The envelope is unchanged — `{path}: {reason}` — and only the substitution changed: the path stays
+ * verbatim (paths are opaque, R7) and `{reason}` is the catalogue's sentence for the code.
+ */
+export function scanFailureLine(failure: ScanFailure, t: Translate): string {
+  return t("scan.failure", {
+    path: failure.path,
+    reason: errorSentence(failure.reasonCode, t),
+  });
+}
+
+/**
+ * The scan's own banner, translated the same way.
+ *
+ * `scan.error` is not a new envelope: the spec's own context quotes it, and leaving it in English while
+ * the failure list below speaks Spanish is the state the owner complained about.
+ */
+export function scanErrorLine(error: FailureReason, t: Translate): string {
+  return t("scan.error", { message: errorSentence(error.reasonCode, t) });
+}
+
+/**
+ * Why a document could not be opened in the reader, from pdf.js's exception TYPE.
+ *
+ * The reader does not go through pdfium: it loads the document with pdf.js, whose failures are
+ * exceptions with a stable `name`. Matching that name is cause-based (a renamed class is a different
+ * class); matching the message would break the day pdf.js rewords it. Everything the reader cannot
+ * name — including our own range-protocol errors — is `unknown`, and its text goes to the log.
+ */
+export function readerReasonCode(error: unknown): string {
+  if (typeof error !== "object" || error === null) {
+    return UNKNOWN_ERROR_CODE;
+  }
+  const named = error as { name?: unknown; missing?: unknown };
+  switch (named.name) {
+    case "PasswordException":
+      return "document-encrypted";
+    case "InvalidPDFException":
+      return "document-corrupt";
+    case "ResponseException":
+      // pdf.js marks a 404 as `missing`; a response that arrived with another status is not “gone”.
+      return named.missing === true ? "document-missing" : UNKNOWN_ERROR_CODE;
+    default:
+      return UNKNOWN_ERROR_CODE;
+  }
+}
+
+/** The reader's envelope with the code's sentence, never the raw failure (S1, S5). */
+export function readerFailureLine(error: unknown, t: Translate): string {
+  return t("reader.failed", { message: errorSentence(readerReasonCode(error), t) });
 }
 
 /** What a scan of one folder returned. */

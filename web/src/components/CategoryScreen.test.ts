@@ -2,19 +2,24 @@ import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import CategoryScreen from "./CategoryScreen.svelte";
 import { translate } from "../lib/i18n";
-import type { HomeCategory, LibraryEntry } from "../lib/library";
+import type { FailureReason, HomeCategory, LibraryEntry } from "../lib/library";
 import { categoryDefinition, categoryTitle } from "../lib/screens";
 
 const english = translate("en");
 
 function categoryProps(
-  overrides: { category?: HomeCategory; entries?: LibraryEntry[]; inFlight?: boolean } = {},
+  overrides: {
+    category?: HomeCategory;
+    entries?: LibraryEntry[];
+    inFlight?: boolean;
+    error?: FailureReason | null;
+  } = {},
 ) {
   return {
     category: "inProgress" as HomeCategory,
     entries: [] as LibraryEntry[],
     inFlight: false,
-    error: null as string | null,
+    error: null as FailureReason | null,
     locale: "en",
     t: english,
     onOpenFolder: () => {},
@@ -101,5 +106,38 @@ describe("a category's empty state while work is in flight (L47)", () => {
     expect(body).not.toContain(english("library.loading"));
     expect(body).not.toContain(english("home.categoryEmpty"));
     expect(body).toMatch(/<article/g);
+  });
+});
+
+
+/**
+ * S1/S2 of `odd/tasks/error-phrases.md`: the listing's failure comes from the code the store
+ * classified, and the raw reason the desktop kept is for the log — never for this sentence.
+ */
+describe("the listing's failure speaks the catalogue", () => {
+  it("translates the cause by code, and never shows the raw reason", () => {
+    const { body } = render(CategoryScreen, {
+      props: categoryProps({
+        error: { reason: "storage error: database is locked", reasonCode: "store-locked" },
+      }),
+    });
+
+    expect(body).toContain(
+      english("library.error", { message: english("error.store-locked") }),
+    );
+    expect(body).not.toContain("database is locked");
+  });
+
+  it("says the unknown sentence when the failure carries no code", () => {
+    const { body } = render(CategoryScreen, {
+      props: categoryProps({
+        error: { reason: "storage error: disk I/O error" },
+      }),
+    });
+
+    expect(body).toContain(
+      english("library.error", { message: english("error.unknown") }),
+    );
+    expect(body).not.toContain("disk I/O error");
   });
 });

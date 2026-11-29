@@ -2,7 +2,7 @@ import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import HomeScreen from "./HomeScreen.svelte";
 import { translate } from "../lib/i18n";
-import { homeCategories, type LibraryEntry } from "../lib/library";
+import { homeCategories, type FailureReason, type LibraryEntry } from "../lib/library";
 import { categoryTitle } from "../lib/screens";
 import { windowLayouts, type WindowLayout } from "../lib/window";
 
@@ -45,12 +45,17 @@ function panelStyle(layout: WindowLayout): string {
 }
 
 function homeProps(
-  overrides: { entries?: LibraryEntry[]; inFlight?: boolean; layout?: WindowLayout } = {},
+  overrides: {
+    entries?: LibraryEntry[];
+    inFlight?: boolean;
+    layout?: WindowLayout;
+    error?: FailureReason | null;
+  } = {},
 ) {
   return {
     entries: [] as LibraryEntry[],
     inFlight: false,
-    error: null as string | null,
+    error: null as FailureReason | null,
     locale: "en",
     layout: "columns-2" as WindowLayout,
     t: english,
@@ -382,5 +387,38 @@ describe("Inicio", () => {
     const { body } = render(HomeScreen, { props: homeProps({ entries: [entry] }) });
 
     expect(body).toMatch(/class="grid [^"]*strip"/);
+  });
+});
+
+
+/**
+ * S1/S2 of `odd/tasks/error-phrases.md`: the listing's failure comes from the code the store
+ * classified, and the raw reason the desktop kept is for the log — never for this sentence.
+ */
+describe("the listing's failure speaks the catalogue", () => {
+  it("translates the cause by code, and never shows the raw reason", () => {
+    const { body } = render(HomeScreen, {
+      props: homeProps({
+        error: { reason: "storage error: database is locked", reasonCode: "store-locked" },
+      }),
+    });
+
+    expect(body).toContain(
+      english("library.error", { message: english("error.store-locked") }),
+    );
+    expect(body).not.toContain("database is locked");
+  });
+
+  it("says the unknown sentence when the failure carries no code", () => {
+    const { body } = render(HomeScreen, {
+      props: homeProps({
+        error: { reason: "storage error: disk I/O error" },
+      }),
+    });
+
+    expect(body).toContain(
+      english("library.error", { message: english("error.unknown") }),
+    );
+    expect(body).not.toContain("disk I/O error");
   });
 });

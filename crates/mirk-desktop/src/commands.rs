@@ -159,10 +159,16 @@ pub struct CountedView {
 }
 
 /// A path the scan could not turn into a counted document, and why.
+///
+/// `reason` is the raw cause the scanner reported and `reasonCode` is the catalogue code the interface
+/// translates (S2 of `odd/tasks/error-phrases.md`). Both travel: the first is what the log keeps saying
+/// and the second is the only thing a screen may render (S1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FailureView {
     pub path: String,
     pub reason: String,
+    pub reason_code: String,
 }
 
 /// What the scan command returns. Mirrors [`mirk_scan::ScanReport`] with paths as strings.
@@ -204,10 +210,51 @@ impl From<ScanReport> for ScanReportView {
                 .map(|failure| FailureView {
                     path: display_path(&failure.path),
                     reason: failure.reason,
+                    reason_code: failure.reason_code.to_string(),
                 })
                 .collect(),
         }
     }
+}
+
+/// A command failure the interface translates by code, as a rejected command hands it over.
+///
+/// The shape is the same two facts [`FailureView`] carries — the raw reason for the log and the
+/// catalogue code — but for a command that fails as a whole rather than for one path of a report.
+/// `reasonCode` serialises in the interface's own spelling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReasonView {
+    pub reason: String,
+    pub reason_code: String,
+}
+
+impl ReasonView {
+    /// Builds a labelled failure from its two halves.
+    pub fn new(reason: impl Into<String>, reason_code: &str) -> Self {
+        Self {
+            reason: reason.into(),
+            reason_code: reason_code.to_string(),
+        }
+    }
+
+    /// The failure a `MirkError` stands for, with the code chosen by the site that knows the cause.
+    pub fn from_mirk(error: MirkError, reason_code: &str) -> Self {
+        Self::new(error.to_string(), reason_code)
+    }
+
+    /// The failure a store open reported, keeping the code the store read from SQLite.
+    pub fn from_open_failure(failure: mirk_store::OpenFailure) -> Self {
+        Self::new(failure.reason, failure.reason_code)
+    }
+}
+
+/// The labelled failure for a library read that failed.
+///
+/// The listing is a read, so the cause is “the data could not be read” — the store's own row for it.
+/// A lock or a newer schema is caught by the open, which classifies it before any listing runs.
+pub fn library_failure(error: MirkError) -> ReasonView {
+    ReasonView::from_mirk(error, mirk_store::reason::STORE_CORRUPT)
 }
 
 /// A progress provider's identity, capability and availability.
@@ -781,9 +828,16 @@ fn cover_from_page(
 
     let cached = match cover_for(&pdfium, &cover_path, document, page) {
         Ok(CoverOutcome::Ready { path }) => path,
-        Ok(CoverOutcome::Unavailable { reason }) => {
-            // A fact about the document: no cover, no error, and the reason is written down.
-            eprintln!("no cover for {}: {reason}", display_path(document));
+        Ok(CoverOutcome::Unavailable {
+            reason,
+            reason_code,
+        }) => {
+            // A fact about the document: no cover, no error, and the reason is written down — with
+            // the catalogue code beside it, so a log can be read against the sentence a person saw.
+            eprintln!(
+                "no cover for {}: {reason} ({reason_code})",
+                display_path(document)
+            );
             return Ok(None);
         }
         Err(error) => {
@@ -861,8 +915,14 @@ pub fn suggestion_cover(document: &Path) -> Result<Option<String>, MirkError> {
                 Err(error.into())
             }
         },
-        Ok(CoverOutcome::Unavailable { reason }) => {
-            eprintln!("no preview for {}: {reason}", display_path(document));
+        Ok(CoverOutcome::Unavailable {
+            reason,
+            reason_code,
+        }) => {
+            eprintln!(
+                "no preview for {}: {reason} ({reason_code})",
+                display_path(document)
+            );
             Ok(None)
         }
         Err(error) => {
@@ -958,6 +1018,21 @@ pub fn scan_path(
     store: &Store,
     identity: &dyn FileIdentity,
     folder: &Path,
+) -> Result<ScanReportView, ReasonView> {
+    scan_path_inner(store, identity, folder)
+        // One place maps a whole-scan error, and it maps by variant and `ErrorKind` — never by the
+        // message, which S2 of `odd/tasks/error-phrases.md` forbids.
+        .map_err(|error| {
+            let reason_code = mirk_scan::error_reason_code(&error);
+            ReasonView::from_mirk(error, reason_code)
+        })
+}
+
+/// [`scan_path`]'s body, with the error still in its core shape.
+fn scan_path_inner(
+    store: &Store,
+    identity: &dyn FileIdentity,
+    folder: &Path,
 ) -> Result<ScanReportView, MirkError> {
     let root = folder.canonicalize()?;
 
@@ -969,7 +1044,17 @@ pub fn scan_path(
     }
 
     let scanner = Scanner::new(store, identity);
-    Ok(ScanReportView::from(scanner.scan(&root)?))
+    let view = ScanReportView::from(scanner.scan(&root)?);
+    // S1 of `odd/tasks/error-phrases.md`: the list the interface draws is translated from each
+    // failure's code, so the raw causes are written here — one line each, with the path they belong
+    // to — instead of disappearing with the English they used to put on screen.
+    for failure in &view.failures {
+        eprintln!(
+            "scan failure [{}] {}: {}",
+            failure.reason_code, failure.path, failure.reason
+        );
+    }
+    Ok(view)
 }
 
 /// The progress providers this build knows, with their declared capability and live availability.
@@ -2627,11 +2712,16 @@ mod tests {
         let result = scan_path(&store, identity.as_ref(), &subfolder);
 
         match result {
-            Err(MirkError::PathCoveredByWatchedFolder { path, covering }) => {
-                assert!(path.ends_with("pdfs"), "names the refused folder: {path}");
+            Err(failure) => {
+                assert_eq!(
+                    failure.reason_code,
+                    "folder-covered",
+                    "the catalogue names the cause the interface translates"
+                );
+                assert!(failure.reason.contains("pdfs"), "names the refused folder: {failure:?}");
                 assert!(
-                    covering.ends_with("library"),
-                    "names the folder that already covers it: {covering}"
+                    failure.reason.contains("library"),
+                    "names the folder that already covers it: {failure:?}"
                 );
             }
             other => panic!("expected the nesting refusal, got {other:?}"),
@@ -2653,18 +2743,17 @@ mod tests {
         let watched_root = library.canonicalize().expect("canonical root");
         store.record_folder(&watched_root, true).expect("record");
 
-        let result = scan_path(&store, identity.as_ref(), &library);
-        assert!(
-            matches!(result, Err(MirkError::PathCoveredByWatchedFolder { .. })),
-            "re-adding the watched folder is the same refusal, not a second watch: {result:?}"
-        );
+        let failure = scan_path(&store, identity.as_ref(), &library)
+            .expect_err("re-adding the watched folder is the same refusal, not a second watch");
+        assert_eq!(failure.reason_code, "folder-covered");
         assert_eq!(store.folders().expect("list folders").len(), 1);
     }
 
     #[test]
     fn the_refusal_reads_as_a_sentence_naming_the_covering_folder() {
-        // The interface renders `MirkError`'s own message, so the message — not only the two fields —
-        // has to carry the answer: "it was blocked" without "by which one" is a half-answer.
+        // The labelled failure keeps this message as its `reason` (for the log), and the interface
+        // renders its own sentence for `folder-covered`; the message — not only the two fields — has
+        // to carry the answer: "it was blocked" without "by which one" is a half-answer.
         let error = MirkError::PathCoveredByWatchedFolder {
             path: "/library/pdfs/book".to_string(),
             covering: "/library/pdfs".to_string(),
@@ -2683,6 +2772,100 @@ mod tests {
             message.contains("already covered") && message.contains("not added"),
             "states what happened and why: {message}"
         );
+    }
+
+    // --- S1/S2 of `odd/tasks/error-phrases.md`: what the interface receives, and why -------------
+
+    /// The two halves exist so the interface can translate one and log the other. `reasonCode` is the
+    /// wire name (`camelCase`), which is what the frontend reads.
+    #[test]
+    fn a_labelled_failure_serializes_with_its_code_in_the_interface_s_spelling() {
+        let json = serde_json::to_value(ReasonView::new(
+            "storage error: database is locked",
+            mirk_store::reason::STORE_LOCKED,
+        ))
+        .expect("a labelled failure serializes");
+
+        assert_eq!(json["reasonCode"], "store-locked");
+        assert_eq!(json["reason"], "storage error: database is locked");
+    }
+
+    /// A listing that failed is a read of the store, so its code is the catalogue's “the data could
+    /// not be read” — a lock or a newer schema is caught by the open, before this runs.
+    #[test]
+    fn a_library_read_that_failed_names_reading_the_data() {
+        let failure = library_failure(MirkError::Storage(
+            "unable to open database file".to_string(),
+        ));
+
+        assert_eq!(failure.reason_code, mirk_store::reason::STORE_CORRUPT);
+        assert!(
+            failure.reason.contains("unable to open database file"),
+            "the raw cause still travels for the log: {failure:?}"
+        );
+    }
+
+    /// The per-file failures inside a successful scan carry their code into the report the webview
+    /// receives, so the list under the summary translates each row (S2).
+    #[test]
+    fn a_scan_failure_carries_its_code_into_the_report_the_interface_reads() {
+        let report = ScanReport {
+            root: PathBuf::from("/library"),
+            discovered: vec![PathBuf::from("/library/c.pdf")],
+            counted: Vec::new(),
+            skipped: Vec::new(),
+            failures: vec![mirk_scan::ScanFailure {
+                path: PathBuf::from("/library/c.pdf"),
+                reason: "cannot parse the PDF: password required".to_string(),
+                reason_code: "document-encrypted",
+            }],
+        };
+
+        let view = ScanReportView::from(report);
+        assert_eq!(view.failures[0].reason_code, "document-encrypted");
+        let json = serde_json::to_value(&view).expect("the report serializes");
+        assert_eq!(json["failures"][0]["reasonCode"], "document-encrypted");
+        assert_eq!(
+            json["failures"][0]["reason"],
+            "cannot parse the PDF: password required"
+        );
+    }
+
+    // --- S2: a scan failure names its cause, and the code is the cause's, not the message's ------
+
+    #[test]
+    fn a_scan_of_a_file_is_refused_as_not_a_directory() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let dir = TempDir::new("file-scan");
+        let file = dir.path.join("not-a-folder.pdf");
+        std::fs::write(&file, b"not really a pdf").expect("write the file");
+
+        let failure = scan_path(&store, identity.as_ref(), &file)
+            .expect_err("a file is not a folder to scan");
+
+        assert_eq!(failure.reason_code, "folder-not-a-directory");
+        assert_eq!(
+            store.folders().expect("list folders").len(),
+            0,
+            "nothing may be recorded for a refused scan"
+        );
+    }
+
+    #[test]
+    fn a_scan_of_a_missing_folder_is_labelled_missing() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let dir = TempDir::new("missing-scan");
+        let gone = dir.path.join("gone");
+
+        let failure = scan_path(&store, identity.as_ref(), &gone)
+            .expect_err("a folder that does not exist cannot be scanned");
+
+        assert_eq!(failure.reason_code, "folder-missing");
+        // The reason keeps the operating system's own words for the log; it is the code, not this
+        // sentence, that the interface renders.
+        assert!(!failure.reason.is_empty());
     }
 
     // --- R24: a watched folder opens itself, not its parent ------------------------------------

@@ -158,6 +158,9 @@ impl<'a> WatchBridge<'a> {
             Err(error) => {
                 on_outcome(WatchOutcome::Failed(ScanFailure {
                     path: path.to_path_buf(),
+                    // A library that cannot be bound is a missing component, and the code says so
+                    // rather than leaving the interface to guess from the loader's English.
+                    reason_code: crate::error_reason_code(&error),
                     reason: error.to_string(),
                 }));
                 return;

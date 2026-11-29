@@ -10,7 +10,7 @@
  * The one thing this module does NOT model is the network. Checking, downloading and relaunching are the
  * port's job (`updater.ts`); everything between an answer and a label is here.
  */
-import type { Translate } from "./i18n";
+import { errorSentence, UNKNOWN_ERROR_CODE, type Translate } from "./i18n";
 
 /**
  * A newer version the manifest offers.
@@ -37,7 +37,22 @@ export type UpdateState =
   | { readonly kind: "current" }
   | { readonly kind: "available"; readonly offer: UpdateOffer }
   | { readonly kind: "installing"; readonly offer: UpdateOffer; readonly percent: number | null }
-  | { readonly kind: "failed"; readonly reason: string };
+  | {
+      readonly kind: "failed";
+      /**
+       * The failure in the backend's own words. S1 of `odd/tasks/error-phrases.md`: the log's, never the
+       * sentence's — the screen renders `reasonCode` through the catalogue instead.
+       */
+      readonly reason: string;
+      /**
+       * The catalogue code for the cause, when the channel could name one.
+       *
+       * Optional because it is allowed to be absent: an unmapped or missing code says `error.unknown`
+       * (S3), which is what this state does today — the updater plugin serializes every failure as a
+       * string, and reading that string would be the text parsing S2 forbids.
+       */
+      readonly reasonCode?: string;
+    };
 
 /** The state after an answer: an offer, or the version already running. */
 export function checked(found: UpdateOffer | null): UpdateState {
@@ -52,9 +67,13 @@ export function checked(found: UpdateOffer | null): UpdateState {
  * `Error` or a string is reported as `unknown` rather than stringified — `"[object Object]"` names nothing.
  */
 export function failed(error: unknown): UpdateState {
-  if (error instanceof Error && error.message !== "") return { kind: "failed", reason: error.message };
-  if (typeof error === "string" && error !== "") return { kind: "failed", reason: error };
-  return { kind: "failed", reason: "unknown" };
+  if (error instanceof Error && error.message !== "") {
+    return { kind: "failed", reason: error.message, reasonCode: UNKNOWN_ERROR_CODE };
+  }
+  if (typeof error === "string" && error !== "") {
+    return { kind: "failed", reason: error, reasonCode: UNKNOWN_ERROR_CODE };
+  }
+  return { kind: "failed", reason: "unknown", reasonCode: UNKNOWN_ERROR_CODE };
 }
 
 /** The state while the offered version is being fetched and installed. */
@@ -103,7 +122,9 @@ export function updateLine(state: UpdateState, t: Translate): string {
         ? t("settings.update.installingUnknown")
         : t("settings.update.installing", { percent: state.percent });
     case "failed":
-      return t("settings.update.failed", { reason: state.reason });
+      // The envelope keeps its shape (S5) and only `{reason}` changes its source: the code's sentence,
+      // never the raw failure the channel handed over.
+      return t("settings.update.failed", { reason: errorSentence(state.reasonCode, t) });
   }
 }
 

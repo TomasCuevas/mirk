@@ -4,8 +4,10 @@
   import {
     LIBRARY_CHANGED_EVENT,
     documentActionOutcome,
+    failureReason,
     folderActionOutcome,
     startLibraryRefresh,
+    type FailureReason,
     type HomeCategory,
     type LibraryEntry,
     type OpenedDocument,
@@ -124,7 +126,14 @@
 
   let entries = $state<LibraryEntry[]>([]);
   let libraryLoading = $state(true);
-  let libraryError = $state<string | null>(null);
+  /**
+   * The listing's failure, with the cause the store classified (S2 of `odd/tasks/error-phrases.md`).
+   *
+   * It holds the two fields the desktop rejects with — the raw reason for the log and the catalogue code
+   * the screens translate — instead of the whole rejection stringified: `String(error)` on a labelled
+   * failure would keep neither, and the screens would have nothing to translate.
+   */
+  let libraryError = $state<FailureReason | null>(null);
 
   // `null` until the store answers, for the same reason as the providers.
   let folders = $state<WatchedFolder[] | null>(null);
@@ -190,7 +199,13 @@
 
   let scanning = $state(false);
   let scanReport = $state<ScanReport | null>(null);
-  let scanError = $state<string | null>(null);
+  /**
+   * The scan's own failure, with the cause the folder walk or the store produced (S2).
+   *
+   * `scan.error` is not a new envelope: the spec's context quotes it, and a banner left in English over a
+   * translated failure list is the defect the owner reported.
+   */
+  let scanError = $state<FailureReason | null>(null);
 
   // R27. A folder removal takes that folder's documents with it, so the listing is momentarily empty
   // while the store is written. It is one of the explicit changes that is "in flight" for the screens.
@@ -311,7 +326,10 @@
     try {
       entries = await invoke<LibraryEntry[]>("list_library");
     } catch (error) {
-      libraryError = String(error);
+      const failure = failureReason(error);
+      // S1: the raw text is the log's, and the screen shows the catalogue's sentence for the code.
+      console.error("the library could not be read", failure.reason);
+      libraryError = failure;
     } finally {
       libraryLoading = false;
     }
@@ -334,7 +352,9 @@
       // A failed re-read is reported where the first load's failure is reported, because it is the same
       // inability to read the library — and it clears on the next success, at most one interval away, so a
       // transient failure heals itself instead of leaving a listing that looks current and is not.
-      libraryError = String(error);
+      const failure = failureReason(error);
+      console.error("the library could not be re-read", failure.reason);
+      libraryError = failure;
     }
   }
 
@@ -361,6 +381,10 @@
     try {
       update = checked(await updater.check());
     } catch (error) {
+      // S1: the sentence comes from the catalogue's code; the plugin's own words go to the log. The
+      // update channel exposes no cause (the plugin serializes every failure as text), so the state says
+      // the generic phrase and this line keeps the detail findable.
+      console.error("the update check failed", error);
       update = failed(error);
     }
   }
@@ -382,6 +406,7 @@
       });
       await updater.relaunch();
     } catch (error) {
+      console.error("the update could not be installed", error);
       update = failed(error);
     }
   }
@@ -518,7 +543,9 @@
       // A scan can add documents and record the folder it walked, so both views are refreshed.
       await Promise.all([loadLibrary(), loadFolders()]);
     } catch (error) {
-      scanError = String(error);
+      const failure = failureReason(error);
+      console.error("the folder could not be scanned", failure.reason);
+      scanError = failure;
     } finally {
       scanning = false;
     }
