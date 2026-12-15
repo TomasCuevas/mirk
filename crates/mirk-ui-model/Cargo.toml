@@ -7,3 +7,4 @@ description = "The interface's pure logic: routing, window geometry, update stat
 
 [dependencies]
 mirk-i18n = { workspace = true }
+mirk-library-model = { workspace = true }

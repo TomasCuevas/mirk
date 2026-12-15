@@ -4210,6 +4210,13 @@ name = "mirk-i18n"
 version = "0.3.0"
 
 [[package]]
+name = "mirk-library-model"
+version = "0.3.0"
+dependencies = [
+ "mirk-i18n",
+]
+
+[[package]]
 name = "mirk-platform"
 version = "0.3.0"
 dependencies = [
@@ -4254,6 +4261,7 @@ name = "mirk-ui-model"
 version = "0.3.0"
 dependencies = [
  "mirk-i18n",
+ "mirk-library-model",
 ]
 
 [[package]]

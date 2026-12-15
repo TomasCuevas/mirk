@@ -74,45 +74,10 @@ impl SettingsSection {
     }
 }
 
-/// One home category's list, which is a screen of its own (B2 of `library.ts`).
-///
-/// `/mirk-ui-model` owns this mirror of `homeCategories` and `STALE_AFTER_DAYS` until T4 ports
-/// `library.ts` into a crate of its own; the names and the order are that module's.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum HomeCategory {
-    InProgress,
-    Finished,
-    Stale,
-}
-
-/// Every home category, in the order Inicio draws them.
-pub const HOME_CATEGORIES: [HomeCategory; 3] = [
-    HomeCategory::InProgress,
-    HomeCategory::Finished,
-    HomeCategory::Stale,
-];
-
-/// How many days without a recorded read make a document stale.
-pub const STALE_AFTER_DAYS: u32 = 30;
-
-impl HomeCategory {
-    /// The category's own name, the word the hash and the catalogue key carry.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            HomeCategory::InProgress => "inProgress",
-            HomeCategory::Finished => "finished",
-            HomeCategory::Stale => "stale",
-        }
-    }
-
-    /// Whether a string names a home category. Anything else is not one.
-    pub fn parse(value: &str) -> Option<HomeCategory> {
-        HOME_CATEGORIES
-            .iter()
-            .copied()
-            .find(|category| category.as_str() == value)
-    }
-}
+/// The home categories and the stale threshold have ONE home: `mirk-library-model` owns the
+/// definitions `library.ts` gave them, and this module re-exports them so a screen and a hash never
+/// disagree about a category's name or its order.
+pub use mirk_library_model::library::{HOME_CATEGORIES, HomeCategory, STALE_AFTER_DAYS};
 
 /// The screen name inside a `#/...` hash, or an empty string when there is none.
 fn hash_name(hash: &str) -> &str {
