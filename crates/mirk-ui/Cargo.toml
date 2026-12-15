@@ -1,0 +1,24 @@
+[package]
+name = "mirk-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The mirk desktop application: a native GPUI window over mirk-core"
+
+[[bin]]
+name = "mirk-ui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+# `gpui_platform`'s own defaults pull in no Linux display backend: its dependency on
+# `gpui_platform_linux` is `default-features = false`, and `gpui_platform`'s `wayland`/`x11`
+# features are what turn on the real backends. Without them `select_backend` finds nothing and
+# the app starts headless — it runs, prints nothing, and never maps a window.
+#
+# `x11` is a backend this build must carry (an X11 session has no Wayland socket), but `xkbcommon`'s
+# `x11` feature links `-lxkbcommon-x11` and this host only has the runtime `libxkbcommon-x11.so.0`,
+# not the `libxkbcommon-x11-dev` symlink the linker needs. Add it back once that build dependency is
+# declared in packaging (T13): features = ["wayland", "x11"].
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
+mirk-i18n = { workspace = true }

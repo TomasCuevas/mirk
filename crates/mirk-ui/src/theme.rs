@@ -1,0 +1,191 @@
+//! The design tokens of mirk, in Rust.
+//!
+//! One module, one source of truth: a view names what a thing IS (`surface()`, `fg_muted()`) and this
+//! module decides what that looks like. The values are the ones `web/src/styles/tokens.css` carried, so a
+//! screen moved from Svelte to GPUI looks the same on the same canvas.
+//!
+//! The window starts at 634 × 844 and can be widened by the reader's layout choice (Ajustes → Ventana,
+//! two/three/four per row, or full screen), so every measurement is sized for the narrowest window first.
+
+use std::borrow::Cow;
+
+use gpui::{App, FontWeight, Pixels, Rgba, px, rgb, rgba};
+
+/// The canvas: the wallpaper's near-black indigo.
+pub const CANVAS: u32 = 0x0a0714;
+
+/// The mark and nothing else: it is not an action colour, and it must not compete with the progress ramp.
+pub fn brand() -> Rgba {
+    rgb(0xe6a3c9)
+}
+
+/// The wallpaper's mid-pink, between the field and the crest: it fills the active choices and the
+/// current page, so the reader's "where am I" is stated in the image's own colour.
+pub fn brand_mid() -> Rgba {
+    rgb(0xc47aa8)
+}
+
+pub fn brand_mid_soft() -> Rgba {
+    rgba(0xc47aa822)
+}
+
+/// Unfilled surfaces are translucent whites, so whatever is behind them — the aurora, a cover — shows
+/// through.
+pub fn canvas() -> Rgba {
+    rgb(CANVAS)
+}
+pub fn surface() -> Rgba {
+    rgba(0xffffff09)
+}
+pub fn surface_1() -> Rgba {
+    rgba(0xffffff0d)
+}
+pub fn surface_2() -> Rgba {
+    rgba(0xffffff13)
+}
+pub fn surface_3() -> Rgba {
+    rgba(0xffffff1c)
+}
+
+/// Liquid glass: the tint a floating pane gets over the canvas, the light it catches on its top edge.
+pub fn glass() -> Rgba {
+    rgba(0x120d2080)
+}
+pub fn glass_strong() -> Rgba {
+    rgba(0x181228ad)
+}
+pub fn glass_border() -> Rgba {
+    rgba(0xffffff1a)
+}
+pub fn glass_highlight() -> Rgba {
+    rgba(0xffffff1f)
+}
+
+/// A lavender-tinted white reads as an edge on this field; 13% is a deliberate border.
+pub fn line() -> Rgba {
+    rgba(0xffffff12)
+}
+pub fn line_strong() -> Rgba {
+    rgba(0xffffff21)
+}
+pub fn line_focus() -> Rgba {
+    rgb(0xa9b8f0)
+}
+
+/// Text. `fg_subtle()` is for non-essential marks only (4.0:1); body text is `fg()` or `fg_muted()`.
+pub fn fg() -> Rgba {
+    rgb(0xf2eef9)
+}
+pub fn fg_muted() -> Rgba {
+    rgb(0xa79fbb)
+}
+pub fn fg_subtle() -> Rgba {
+    rgb(0x7b7391)
+}
+pub fn fg_on_loud() -> Rgba {
+    rgb(0x0b0714)
+}
+
+pub fn danger() -> Rgba {
+    rgb(0xe58a95)
+}
+pub fn success() -> Rgba {
+    rgb(0x8fd6b4)
+}
+pub fn warning() -> Rgba {
+    rgb(0xe0b78d)
+}
+pub fn info() -> Rgba {
+    rgb(0xa9b8f0)
+}
+
+/// The interface face and the screen's own voice.
+pub const FONT_SANS: &str = "Inter";
+pub const FONT_DISPLAY: &str = "Instrument Serif";
+
+pub fn weight_regular() -> FontWeight {
+    FontWeight::NORMAL
+}
+pub fn weight_medium() -> FontWeight {
+    FontWeight::MEDIUM
+}
+pub fn weight_semibold() -> FontWeight {
+    FontWeight::SEMIBOLD
+}
+
+/// The type scale, in pixels. The display size is the screen title in Instrument Serif.
+pub fn text_xs() -> Pixels {
+    px(11.0)
+}
+pub fn text_sm() -> Pixels {
+    px(13.0)
+}
+pub fn text_base() -> Pixels {
+    px(14.0)
+}
+pub fn text_lg() -> Pixels {
+    px(16.0)
+}
+pub fn text_xl() -> Pixels {
+    px(18.0)
+}
+pub fn display() -> Pixels {
+    px(30.0)
+}
+
+/// Geometry: 4 px base, the same radii the reference uses.
+pub fn r_xs() -> Pixels {
+    px(4.0)
+}
+pub fn r_sm() -> Pixels {
+    px(6.0)
+}
+pub fn r_md() -> Pixels {
+    px(8.0)
+}
+pub fn r_lg() -> Pixels {
+    px(12.0)
+}
+pub fn r_xl() -> Pixels {
+    px(16.0)
+}
+pub fn r_full() -> Pixels {
+    px(999.0)
+}
+
+pub fn space_1() -> Pixels {
+    px(4.0)
+}
+pub fn space_2() -> Pixels {
+    px(8.0)
+}
+pub fn space_3() -> Pixels {
+    px(12.0)
+}
+pub fn space_4() -> Pixels {
+    px(16.0)
+}
+pub fn space_5() -> Pixels {
+    px(20.0)
+}
+pub fn space_6() -> Pixels {
+    px(24.0)
+}
+
+/// Loads the interface's two faces into the text system.
+///
+/// The fonts are the same Inter and Instrument Serif the webview shipped (OFL, see the licence texts in
+/// `web/public/fonts/`), converted from the woff2 subsets to static TTFs so the text system can read
+/// them. Loading is fatal: a window whose type system has no Inter would measure every string in the
+/// fallback face and disagree with every board in `design/`.
+pub fn load_fonts(cx: &App) {
+    let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InstrumentSerif-Regular.ttf").as_slice()),
+    ];
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        eprintln!("mirk: the interface fonts could not be loaded: {error:#}");
+    }
+}

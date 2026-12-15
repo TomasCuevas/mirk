@@ -8,6 +8,7 @@ members = [
     "crates/mirk-desktop",
     "crates/mirk-i18n",
     "crates/mirk-ui-model",
+    "crates/mirk-ui",
 ]
 
 [workspace.package]
