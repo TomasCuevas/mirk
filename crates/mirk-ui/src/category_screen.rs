@@ -3,7 +3,6 @@
 //! The back control sits above the heading, the category states its own definition, and the list is
 //! drawn by the same grid and cards Inicio and Biblioteca use.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, SharedString, Window, div, prelude::*, px, svg};
@@ -16,6 +15,7 @@ use mirk_ui_model::window::WindowLayout;
 
 use crate::book_card::CardAction;
 use crate::book_grid;
+use crate::covers::CoverCache;
 use crate::theme;
 
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/arrow_left.svg");
@@ -32,7 +32,7 @@ pub fn render(
     layout: WindowLayout,
     window_width: Option<f64>,
     t: Translate,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     on_open_document: &CardAction,
     on_open_folder: &CardAction,
     on_edit_document: &CardAction,
@@ -123,7 +123,7 @@ pub fn render(
         layout,
         window_width,
         t,
-        covers_dir,
+        covers,
         on_open_document,
         on_open_folder,
         on_edit_document,

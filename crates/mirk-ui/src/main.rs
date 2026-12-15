@@ -7,12 +7,15 @@
 mod book_card;
 mod book_grid;
 mod category_screen;
+mod covers;
+mod dialogs;
 mod document_editor;
 mod home_screen;
 mod library_screen;
 mod modal;
 mod navbar;
 mod reader;
+mod reconcile;
 mod settings_app_screen;
 mod settings_library_screen;
 mod settings_screen;
@@ -22,6 +25,7 @@ mod suggestion_cover;
 mod suggestions_screen;
 mod text_input;
 mod theme;
+mod tray;
 mod window_bar;
 
 use std::path::{Path, PathBuf};
@@ -35,6 +39,7 @@ use gpui::{
 };
 use gpui_platform::application;
 use mirk_app::commands;
+use mirk_app::shell::{self, ShellActions};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
     current_unix_seconds, library_authors, FailureReason, LibraryEntry, SortKey,
@@ -46,11 +51,30 @@ use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::window::{NavMode, ReaderFit, WindowLayout, reader_wide_mode};
 
 use crate::book_card::CardAction;
+use crate::covers::{CoverCache, CoverRequest};
 use crate::document_editor::{Editor, EditorActions};
 use crate::library_screen::{LibraryActions, LibraryState, SelectKind, WindowAction};
+use crate::reconcile::ReconcileDebounce;
 use crate::state::AppState;
 use crate::suggestions_screen::{SuggestionsActions, SuggestionsState};
 use crate::text_input::{FieldKey, FieldKeyAction};
+use crate::tray::{Tray, TrayEvent};
+
+/// How often the tray's clicks are collected for the window (T12).
+///
+/// The tray's menu runs on a plain thread and GPUI gives no way to wake the window from one without an
+/// async runtime this workspace does not have, so a foreground timer collects what it recorded. A menu
+/// click is rare and the poll costs nothing beside a repaint.
+const TRAY_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How often the window's real shape is compared with the stored layout (S2, T12).
+///
+/// One second, as the Tauri shell's own loop ran, and two consecutive disagreeing ticks are needed
+/// before anything is done — see [`ReconcileDebounce`] for why both numbers are what they are.
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The screen the tray's settings entry asks for, as `mirk-ui-model`'s own vocabulary spells it (R12).
+const TRAY_SETTINGS_SCREEN: &str = "settings";
 
 /// The one window's root view.
 pub struct Shell {
@@ -62,8 +86,8 @@ pub struct Shell {
     carousel_scrollers: home_screen::CarouselScrollers,
     /// The data directory beside the database, when it can be resolved; the covers live inside it.
     data_directory: Option<PathBuf>,
-    /// The covers directory beside the database, when the data directory can be resolved.
-    covers_dir: Option<PathBuf>,
+    /// The covers directory and the requests the last frame recorded, shared by every screen (T12).
+    covers: CoverCache,
     /// Biblioteca's own controls: the query, the author, the order and the page.
     library: LibraryState,
     /// Sugerencias' own controls, page and per-document previews.
@@ -84,6 +108,12 @@ pub struct Shell {
     reader_timer_deadline: Option<Instant>,
     /// The fifteen-second refresh loop, kept alive with the window.
     _refresh_task: Task<()>,
+    /// The tray icon, or `None` when this desktop could not show one (T12).
+    tray: Option<Tray>,
+    /// The tray's click poll, kept alive with the window.
+    _tray_task: Task<()>,
+    /// The layout reconcile loop, kept alive with the window.
+    _reconcile_task: Task<()>,
 }
 
 impl Shell {
@@ -139,20 +169,83 @@ impl Shell {
         .detach();
         cx.observe_window_visibility(window, |this, _visibility, window, _cx| {
             this.reader_activity_changed(window);
+            // The menu's visibility entry follows the window, the way the Tauri shell re-worded its
+            // tray from the same observer (R14).
+            this.refresh_tray(window, None);
         })
         .detach();
 
         let data_directory = mirk_store::database_path()
             .ok()
             .and_then(|path| path.parent().map(Path::to_path_buf));
-        let covers_dir = data_directory.as_deref().map(commands::covers_directory);
+        let covers = CoverCache::new(data_directory.as_deref().map(commands::covers_directory));
+
+        // The tray's menu is worded from the stored language and the window's real visibility
+        // (R12–R15). A desktop that cannot show a tray — no session bus, no host for the icon — is
+        // reported and the window still opens: a tray failure must never take the window with it.
+        let tray = match Tray::build(&shell::tray_menu_entries(
+            Some(state.locale.as_str()),
+            window.is_visible(),
+        )) {
+            Ok(tray) => Some(tray),
+            Err(error) => {
+                eprintln!("the tray could not be created: {error}");
+                None
+            }
+        };
+
+        // T11's named gap: closing the application with a document open never passed through
+        // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
+        // with the process. GPUI runs the app-quit hooks before tearing the window down.
+        cx.on_app_quit(move |shell, _cx| {
+            shell.flush_reader_on_teardown();
+            async {}
+        })
+        .detach();
+
+        // S2: the window manager's own gestures can change the window's real shape without telling
+        // anyone, so the stored layout is compared with it while the application runs.
+        let reconcile_task = cx.spawn_in(window, async move |this, cx| {
+            let mut debounce = ReconcileDebounce::new();
+            loop {
+                cx.background_executor().timer(RECONCILE_INTERVAL).await;
+                let alive = cx
+                    .update(|window, cx| {
+                        this.update(cx, |shell, cx| {
+                            shell.reconcile_tick(&mut debounce, window, cx)
+                        })
+                        .is_ok()
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        });
+
+        // T12: the tray's clicks are performed on the window; the loop ends with the shell or when
+        // there is no tray to collect from.
+        let tray_task = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TRAY_POLL_INTERVAL).await;
+                let alive = cx
+                    .update(|window, cx| {
+                        this.update(cx, |shell, cx| shell.process_tray_events(window, cx))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        });
 
         Self {
             state,
             store,
             carousel_scrollers: home_screen::CarouselScrollers::new(),
             data_directory,
-            covers_dir,
+            covers,
             library: LibraryState::new(cx),
             suggestions: SuggestionsState::new(cx),
             settings_library: settings_library_screen::SettingsLibraryState::new(cx),
@@ -162,7 +255,10 @@ impl Shell {
             window_visible_active,
             reader_timer: None,
             reader_timer_deadline: None,
+            tray,
             _refresh_task: refresh,
+            _tray_task: tray_task,
+            _reconcile_task: reconcile_task,
         }
     }
 
@@ -202,6 +298,218 @@ impl Shell {
             None => Vec::new(),
         };
         self.apply_bookkeeping_writes(writes);
+    }
+
+    /// Flushes the open reader's bookkeeping when the application is going away (T11's named gap).
+    ///
+    /// Closing the window with a document open never passed through `close_reader`, so the last quiet
+    /// period, the chosen zoom and the reading session were lost with the process. This runs from
+    /// GPUI's quit hook, before the window is torn down, and writes through the same commands every
+    /// other bookkeeping write uses.
+    fn flush_reader_on_teardown(&mut self) {
+        self.reader_timer = None;
+        self.reader_timer_deadline = None;
+        let mut writes = Vec::new();
+        if let Some(reader) = self.reader.as_mut() {
+            reader.retire();
+            writes = reader.bookkeeping.take_writes();
+        }
+        self.reader = None;
+        self.apply_bookkeeping_writes(writes);
+    }
+
+    /// One tick of the layout reconciliation (S2, T12).
+    ///
+    /// Compares the window's real shape — the maximise flag and the width in the layout's own units —
+    /// with the stored layout through `mirk_app::layout::reconcile`, and applies the correction on its
+    /// second consecutive disagreement. A store that cannot be read is reported and the tick dropped,
+    /// never fatal: an application that stopped reconciling over one busy read would go on drawing
+    /// full screen over a windowed window for the rest of the session.
+    fn reconcile_tick(
+        &mut self,
+        debounce: &mut ReconcileDebounce,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.store.as_ref() else {
+            debounce.reset();
+            return;
+        };
+        let (stored, preset) = match reconcile::stored_facts(store) {
+            Ok(facts) => facts,
+            Err(error) => {
+                eprintln!("the stored window layout could not be read: {error}");
+                debounce.reset();
+                return;
+            }
+        };
+        let reconciled = debounce.tick(mirk_app::layout::reconcile(
+            stored,
+            window.is_maximized(),
+            preset,
+            window.viewport_size().width.to_f64(),
+        ));
+        let Some(reconciled) = reconciled else {
+            return;
+        };
+        let chosen = state::layout_from_app(reconciled);
+        // The store goes first, so the interface reads the layout the window is about to take even if
+        // applying it fails; a failure leaves the two disagreeing and the next tick tries again.
+        let saved = match self.store.as_ref() {
+            Some(store) => self.state.save_window_layout(store, chosen),
+            None => false,
+        };
+        if !saved {
+            return;
+        }
+        apply_window_layout(window, chosen);
+        self.state.window_width = Some(window.viewport_size().width.to_f64());
+        self.state.window_maximized = Some(window.is_maximized());
+        cx.notify();
+    }
+
+    /// Drains the tray's clicks and performs them on the window.
+    ///
+    /// Returns whether the shell is alive: `false` ends the poll task, which is how no tray at all and
+    /// a closed shell both stop it.
+    fn process_tray_events(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let events = match self.tray.as_ref() {
+            Some(tray) => tray.drain(),
+            None => return false,
+        };
+        if events.is_empty() {
+            return true;
+        }
+        for event in events {
+            self.perform_tray_event(event, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Performs one tray click (R12–R15).
+    ///
+    /// The window actions go through `mirk_app::shell::dispatch`, the one path the top bar's own
+    /// controls share (A4), so the tray's quit and the bar's close cannot drift apart. The settings
+    /// entry has no window action: it brings the window up first — a screen nobody can see is not an
+    /// opened screen — and then routes the shell to that screen.
+    fn perform_tray_event(
+        &mut self,
+        event: TrayEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TrayEvent::Action(action) => {
+                let shell = WindowShell {
+                    window: &mut *window,
+                    app: &**cx,
+                };
+                if let Err(error) = shell::dispatch(action, &shell) {
+                    eprintln!("the tray could not perform {action:?}: {error}");
+                    return;
+                }
+                // Show and Hide change what the menu should say; the state comes from the action that
+                // just ran, because the window's own answer lags a hide on this desktop (R14).
+                let visible_after = match action {
+                    shell::ShellAction::Show => Some(true),
+                    shell::ShellAction::Hide => Some(false),
+                    _ => None,
+                };
+                self.refresh_tray(window, visible_after);
+            }
+            TrayEvent::Settings => {
+                let shell = WindowShell {
+                    window: &mut *window,
+                    app: &**cx,
+                };
+                let shown = match shell::dispatch(shell::ShellAction::Show, &shell) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        eprintln!(
+                            "the tray could not show the window for the settings screen: {error}"
+                        );
+                        false
+                    }
+                };
+                self.refresh_tray(window, Some(shown));
+                if !self.state.open_screen_request(TRAY_SETTINGS_SCREEN) {
+                    eprintln!(
+                        "the tray asked for a screen this build does not know: {TRAY_SETTINGS_SCREEN}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Re-words the tray for the stored language and the window's real visibility (R12–R15).
+    ///
+    /// `visible_after` is `Some` only when the caller itself just changed the window, because the
+    /// platform's answer lags that change; every other caller reads the window. Nothing is stored
+    /// between refreshes, so the two can never disagree.
+    fn refresh_tray(&mut self, window: &Window, visible_after: Option<bool>) {
+        let Some(tray) = self.tray.as_mut() else {
+            return;
+        };
+        let visible = visible_after.unwrap_or_else(|| window.is_visible());
+        let items = shell::tray_menu_entries(Some(self.state.locale.as_str()), visible);
+        tray.set_items(&items);
+    }
+
+    /// Starts the background materialization of every cover this frame needed and did not find (T12).
+    ///
+    /// The render runs off the UI thread — pdfium is single-threaded behind this binding and a cover
+    /// must never occupy the thread that paints — through `commands::document_cover`, the same command
+    /// the web shell invoked. Its answer is the file it wrote into the covers directory, so the
+    /// repaint after it settles finds the cover where the placeholder stood.
+    fn request_missing_covers(&mut self, cx: &mut Context<Self>) {
+        let misses = self.covers.take_misses();
+        if misses.is_empty() {
+            return;
+        }
+        let Some(data_directory) = self.data_directory.clone() else {
+            return;
+        };
+        let executor = cx.background_executor().clone();
+        for CoverRequest { id, name } in misses {
+            let directory = data_directory.clone();
+            let executor = executor.clone();
+            cx.spawn(async move |this, cx| {
+                let settled = executor
+                    .spawn(async move {
+                        // Each worker opens its own connection: the store is never shared across threads.
+                        match open_store() {
+                            Ok(store) => commands::document_cover(&store, id, &directory)
+                                .map_err(|error| error.to_string()),
+                            Err(failure) => Err(failure.reason),
+                        }
+                    })
+                    .await;
+                if let Err(error) = settled {
+                    eprintln!(
+                        "the cover `{name}` of document {id} could not be materialized: {error}"
+                    );
+                }
+                this.update(cx, |_shell, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Applies what the native image chooser left behind (R32).
+    ///
+    /// An installed image refreshes the library rows so the editor's preview and every card draw the
+    /// new cover; a cancel changes nothing, and a failure keeps its sentence on the editor.
+    fn editor_cover_image_settled(&mut self, settled: Result<bool, String>) {
+        let installed = matches!(settled, Ok(true));
+        if let Some(editor) = self.editor.as_mut() {
+            editor.state.finish_cover_image(settled);
+        }
+        if installed {
+            if let Some(store) = self.store.as_ref() {
+                self.state.refresh_library(store);
+            }
+        }
     }
 
     /// Schedules the one quiet-period wake-up the page recorder asked for, cancelling any replaced one.
@@ -356,7 +664,7 @@ impl Shell {
                         self.state.window_layout,
                         t,
                         &self.carousel_scrollers,
-                        self.covers_dir.as_deref(),
+                        &self.covers,
                         &on_open_document,
                         &on_open_folder,
                         &on_edit_document,
@@ -375,7 +683,7 @@ impl Shell {
                         self.state.window_layout,
                         self.state.window_width,
                         t,
-                        self.covers_dir.as_deref(),
+                        &self.covers,
                         &on_open_document,
                         &on_open_folder,
                         &on_edit_document,
@@ -465,7 +773,7 @@ impl Shell {
                         self.state.window_width,
                         self.state.locale.as_str(),
                         t,
-                        self.covers_dir.as_deref(),
+                        &self.covers,
                         suggestions_count,
                         &actions,
                         window,
@@ -599,7 +907,7 @@ impl Shell {
                             let weak = weak.clone();
                             Rc::new(
                                 move |locale: mirk_i18n::Locale,
-                                      _window: &mut Window,
+                                      window: &mut Window,
                                       cx: &mut App| {
                                     weak.update(cx, |shell, cx| {
                                         match shell.store.as_ref() {
@@ -608,6 +916,9 @@ impl Shell {
                                             }
                                             None => shell.state.locale = locale,
                                         }
+                                        // R1: the tray is re-worded so the language changes without a
+                                        // restart, reading the visibility from the window as usual.
+                                        shell.refresh_tray(window, None);
                                         cx.notify();
                                     })
                                     .ok();
@@ -769,15 +1080,18 @@ impl Shell {
             window.focus(&root_focus, cx);
             cx.notify();
         });
-        let reader = reader::Reader::open(
+        // The bar's cover comes from the same cache every card reads, so a cover that is not on disk
+        // yet is asked for once and appears when it is written.
+        let cover_path = self.covers.path(&entry);
+        let mut reader = reader::Reader::open(
             &entry,
             self.store.as_ref(),
-            self.covers_dir.as_deref(),
             window.scale_factor() as f64,
             focus.clone(),
             jump_focus,
             jump_blur,
         );
+        reader.cover_path = cover_path;
         let generation = reader.generation;
         let path = reader.path.clone();
         self.reader = Some(reader);
@@ -1000,6 +1314,45 @@ impl Shell {
         if let Err(message) = outcome {
             eprintln!("the document could not be opened with the system viewer: {message}");
         }
+    }
+}
+
+/// The tray's window actions over the GPUI window (R12–R15, A4: one path for show, hide and quit).
+///
+/// Implementing `mirk_app::shell::ShellActions` is what makes the tray's clicks go through
+/// `mirk_app::shell::dispatch` — the same decision the Tauri shell made over its window — instead of a
+/// second match here that could drift from it.
+struct WindowShell<'a> {
+    /// The window the action acts on.
+    window: &'a mut Window,
+    /// The application, for the one action that ends it.
+    app: &'a App,
+}
+
+impl ShellActions for WindowShell<'_> {
+    fn minimize(&self) -> Result<(), String> {
+        self.window.minimize_window();
+        Ok(())
+    }
+
+    /// GPUI 0.3 has no window hide, so the tray's Hide minimises the window — the same operation the
+    /// window bar's own hide control performs.
+    fn hide(&self) -> Result<(), String> {
+        self.window.minimize_window();
+        Ok(())
+    }
+
+    /// Asks the compositor to bring this window back: a real activation token on Wayland, a raise
+    /// request on X11.
+    fn show(&self) -> Result<(), String> {
+        self.window.activate_window();
+        Ok(())
+    }
+
+    /// Quits through GPUI's own quit path, which runs the app-quit hooks that flush the reader.
+    fn close(&self) -> Result<(), String> {
+        self.app.quit();
+        Ok(())
     }
 }
 
@@ -1291,6 +1644,31 @@ fn settings_library_actions(
         scan: window_action(weak, |shell, window, cx| {
             run_scan(shell, window, cx);
         }),
+        choose_folder: {
+            // R11: the chooser runs off the UI thread because the native dialog blocks, and its answer
+            // only fills the field — the scan is still the action that reads the folder.
+            let weak = weak.clone();
+            Rc::new(move |_window: &mut Window, cx: &mut App| {
+                weak.update(cx, |_shell, cx| {
+                    let executor = cx.background_executor().clone();
+                    cx.spawn(async move |this, cx| {
+                        let picked = executor.spawn(async move { dialogs::pick_folder() }).await;
+                        this.update(cx, |shell, cx| {
+                            if let Err(error) = &picked {
+                                eprintln!("the folder chooser could not be opened: {error}");
+                            }
+                            let current = shell.settings_library.folder.clone();
+                            shell.settings_library.folder =
+                                settings_library_screen::folder_after_choice(&current, picked);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })
+                .ok();
+            })
+        },
         toggle_manual: window_action(weak, |shell, _window, _cx| {
             shell.settings_library.manual_open = !shell.settings_library.manual_open;
         }),
@@ -1614,6 +1992,53 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
             save_editor_cover_page(shell, &t);
             cx.notify();
         }),
+        choose_image: {
+            // R32: the native chooser and the install both run off the UI thread — the dialog blocks
+            // and the image is user data read from disk — and the answer is applied on the window.
+            let weak = weak.clone();
+            Rc::new(move |_window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    let Some(id) = shell.editor.as_ref().map(|editor| editor.state.id()) else {
+                        return;
+                    };
+                    let Some(directory) = shell.data_directory.clone() else {
+                        let message = shell.t().get("app.outsideTauri");
+                        if let Some(editor) = shell.editor.as_mut() {
+                            editor.state.finish_cover_image(Err(message));
+                        }
+                        cx.notify();
+                        return;
+                    };
+                    let executor = cx.background_executor().clone();
+                    cx.spawn(async move |this, cx| {
+                        let settled: Result<bool, String> = executor
+                            .spawn(async move {
+                                let Some(source) = dialogs::pick_image()? else {
+                                    // A cancel is a normal answer: the modal stays open, nothing changes.
+                                    return Ok(false);
+                                };
+                                let store = open_store().map_err(|failure| failure.reason)?;
+                                commands::set_cover_image(
+                                    &store,
+                                    id,
+                                    &directory,
+                                    Some(Path::new(&source)),
+                                )
+                                .map_err(|error| error.to_string())?;
+                                Ok(true)
+                            })
+                            .await;
+                        this.update(cx, |shell, cx| {
+                            shell.editor_cover_image_settled(settled);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })
+                .ok();
+            })
+        },
         use_image: window_action(weak, move |shell, _window, cx| {
             run_editor_cover_action(
                 shell,
@@ -1660,6 +2085,20 @@ impl Render for Shell {
         // Keep the open reader's page window, fit and render queue in step with the window.
         if self.reader.is_some() {
             self.sync_reader(window, cx);
+        }
+        // The reader's bar draws the work's cover from the same cache every card reads, so a cover
+        // that is not on disk yet is asked for once and appears when it is written (T12).
+        if let Some(reader) = self.reader.as_mut() {
+            if reader.cover_path.is_none() {
+                if let Some(entry) = self
+                    .state
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == reader.id)
+                {
+                    reader.cover_path = self.covers.path(entry);
+                }
+            }
         }
         let t = self.t();
         let maximized = self.state.full_screen() == Some(true);
@@ -1751,7 +2190,7 @@ impl Render for Shell {
                 editor,
                 &self.state.entries,
                 &known,
-                self.covers_dir.as_deref(),
+                &self.covers,
                 self.state.window_width,
                 t,
                 &actions,
@@ -1768,6 +2207,9 @@ impl Render for Shell {
                 root = root.child(modal);
             }
         }
+
+        // Every cover this frame asked for and did not find starts its render now, off the UI thread.
+        self.request_missing_covers(cx);
 
         root
     }

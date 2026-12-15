@@ -8,8 +8,8 @@
 //! Every rule the screen states — the folders card's precedence, the covering-folder refusal, the scan
 //! status and enablement, the removal's rows and the scan report's sentences — comes from
 //! `mirk_ui_model::screens` or `mirk_library_model`; this module keeps the controls the reader is
-//! holding and draws them. The native folder picker belongs to T12, so the "choose folder" button is
-//! hidden exactly as the web screen hides it outside the desktop shell.
+//! holding and draws them. The "choose folder" control opens the native folder chooser (R11), whose
+//! answer only fills the field: the scan stays the button that acts on it.
 
 use std::rc::Rc;
 
@@ -113,6 +113,19 @@ pub fn scan_status(scanning: bool, folder: &str, t: &Translate) -> ScanStatus {
 /// Whether the scan can be submitted: not already running and a path to act on.
 pub fn can_scan(scanning: bool, folder: &str) -> bool {
     !scanning && !folder.trim().is_empty()
+}
+
+/// What the folder field holds after the native chooser (`pick_folder`) answered (R11).
+///
+/// Cancelling is a normal answer and changes nothing; a real choice replaces the field with the path
+/// the chooser returned. A dialog that cannot open at all is a failure with no screen to report it to,
+/// so it leaves the field alone too — the caller writes the reason to stderr, where this application
+/// reports what it cannot do.
+pub fn folder_after_choice(current: &str, picked: Result<Option<String>, String>) -> String {
+    match picked {
+        Ok(Some(path)) => path,
+        Ok(None) | Err(_) => current.to_string(),
+    }
 }
 
 /// The removal confirmation's own rows, from the store's plan.
@@ -231,6 +244,8 @@ pub struct SettingsLibraryActions {
     pub close_refusal: WindowAction,
     /// Scans the folder the form holds.
     pub scan: WindowAction,
+    /// Opens the native folder chooser and fills the field with the folder chosen (R11).
+    pub choose_folder: WindowAction,
     /// Opens or closes the manual route's field.
     pub toggle_manual: WindowAction,
     /// Focuses the manual folder field.
@@ -589,7 +604,15 @@ fn scan_panel(
         .pb(px(13.0))
         .px(px(13.0))
         .child(readout)
-        .child(div().flex().flex_row().flex_wrap().gap(px(8.0)).child(button))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(choose_folder_button(&t, actions.choose_folder.clone()))
+                .child(button),
+        )
         .child(manual);
 
     if let Some(failure) = state.scan_error.as_ref() {
@@ -635,6 +658,33 @@ fn scan_panel(
         .child(panel_head(t.get("settings.folders.scanHeading"), None))
         .child(body)
         .into_any_element()
+}
+
+/// The "choose folder" control: the secondary action that opens the system folder browser (R11).
+///
+/// It sits beside the scan button and changes nothing by itself — the folder it returns fills the
+/// field, and the scan is still the action that reads it.
+fn choose_folder_button(t: &Translate, on_click: WindowAction) -> impl IntoElement {
+    let label = t.get("scan.choose");
+    div()
+        .id("settings-scan-choose")
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_h(px(32.0))
+        .px(px(12.8))
+        .py(px(7.2))
+        .border_1()
+        .border_color(theme::line())
+        .rounded(theme::r_md())
+        .bg(theme::surface_1())
+        .text_size(theme::text_sm())
+        .text_color(theme::fg())
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+        .aria_label(SharedString::from(label.clone()))
+        .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(SharedString::from(label))
 }
 
 /// What one modal button looks like.
@@ -940,6 +990,20 @@ mod tests {
         assert!(!can_scan(false, ""));
         assert!(!can_scan(false, "   "));
         assert!(!can_scan(true, "/lib/pdfs"));
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_folder_choice_leaves_the_field_as_it_was() {
+        assert_eq!(folder_after_choice("/typed", Ok(None)), "/typed");
+        assert_eq!(
+            folder_after_choice("/typed", Err("no portal".to_string())),
+            "/typed"
+        );
+        assert_eq!(
+            folder_after_choice("", Ok(Some("/library/pdfs".to_string()))),
+            "/library/pdfs",
+            "a chosen folder becomes the field's value"
+        );
     }
 
     #[test]

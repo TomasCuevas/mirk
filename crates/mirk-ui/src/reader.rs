@@ -68,7 +68,6 @@ use mirk_ui_model::window::{
     parse_reader_zoom, reader_wide_mode, reader_zoom,
 };
 
-use crate::book_card;
 use crate::text_input::{FieldKey, FieldKeyAction};
 use crate::theme;
 
@@ -1239,7 +1238,8 @@ pub struct Reader {
     pub title: String,
     /// The authors joined for the bar; empty when nobody is named.
     pub byline: String,
-    /// The work's cover on disk, when one exists (covers materialize on demand in T12).
+    /// The work's cover on disk, when one exists; the shell resolves it through its cover cache, so a
+    /// cover materialized on demand appears in the bar on the next frame.
     pub cover_path: Option<PathBuf>,
     /// The document's length as the listing knows it, or `None`.
     pub total: Option<u32>,
@@ -1296,7 +1296,6 @@ impl Reader {
     pub fn open(
         entry: &LibraryEntry,
         store: Option<&Store>,
-        covers_dir: Option<&Path>,
         pixel_ratio: f64,
         focus: FocusHandle,
         jump_focus: FocusHandle,
@@ -1333,7 +1332,7 @@ impl Reader {
             path: PathBuf::from(&entry.path),
             title: entry.title.clone(),
             byline: entry.authors.join(", "),
-            cover_path: book_card::cover_path(entry, covers_dir),
+            cover_path: None,
             total: entry.pages,
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             phase: ReaderPhase::Opening,

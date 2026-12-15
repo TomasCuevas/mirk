@@ -1,6 +1,5 @@
 //! Inicio: the heading, the first-run note and the three category carousels (`HomeScreen.svelte`).
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -15,6 +14,7 @@ use mirk_ui_model::window::{WindowLayout, interface_font_size};
 
 use crate::book_card::CardAction;
 use crate::book_grid;
+use crate::covers::CoverCache;
 use crate::theme;
 
 const ICON_ARROW_RIGHT: &[u8] = include_bytes!("../assets/icons/arrow_right.svg");
@@ -148,7 +148,7 @@ pub fn render(
     layout: WindowLayout,
     t: Translate,
     scrollers: &CarouselScrollers,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     on_open_document: &CardAction,
     on_open_folder: &CardAction,
     on_edit_document: &CardAction,
@@ -383,7 +383,7 @@ pub fn render(
                 gap,
                 t,
                 scrollers.get(*category),
-                covers_dir,
+                covers,
                 on_open_document,
                 on_open_folder,
                 on_edit_document,

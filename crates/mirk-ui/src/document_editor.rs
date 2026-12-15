@@ -6,7 +6,6 @@
 //! whether two page fields are the same cover — comes from `mirk-library-model`; this module holds the
 //! draft and states what the dialog says.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -20,7 +19,7 @@ use mirk_library_model::library::{
     same_cover_page, title_editor,
 };
 
-use crate::book_card;
+use crate::covers::CoverCache;
 use crate::library_screen::WindowAction;
 use crate::modal::{Modal, ModalSize};
 use crate::text_input::{self, FieldKey, FieldKeyAction};
@@ -30,6 +29,7 @@ const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
 const ICON_CANCEL: &[u8] = include_bytes!("../assets/icons/close.svg");
 const ICON_TRASH: &[u8] = include_bytes!("../assets/icons/trash.svg");
 const ICON_UNDO: &[u8] = include_bytes!("../assets/icons/undo.svg");
+const ICON_IMAGE: &[u8] = include_bytes!("../assets/icons/image.svg");
 
 /// The editor's drafts and the values the store holds, with no window in them.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -246,6 +246,25 @@ impl EditorState {
         self.cover_is_image = active;
     }
 
+    /// Records what the native image chooser left behind (`choose_cover_image`, R32).
+    ///
+    /// Cancelling is a normal answer: the modal stays open, no error stands and nothing else changes.
+    /// A chosen image was already installed by the caller, so the editor shows it as the cover in force
+    /// without choosing the file again; a failure keeps its sentence on the cover group.
+    pub fn finish_cover_image(&mut self, outcome: Result<bool, String>) {
+        match outcome {
+            // Cancelling: the modal stays open, nothing became the cover and no error stands.
+            Ok(false) => {}
+            // The image was installed by the caller, so it is the cover in force now.
+            Ok(true) => self.accept_cover_image(true, true),
+            Err(message) => {
+                self.cover_error = Some(message);
+                return;
+            }
+        }
+        self.cover_error = None;
+    }
+
     /// The sentence that says what the cover IS before saying how to change it (R18).
     pub fn cover_current_line(&self, t: &Translate) -> String {
         if self.cover_is_image {
@@ -321,6 +340,8 @@ pub struct EditorActions {
     pub save_page: WindowAction,
     /// Brings the stored image back as the cover.
     pub use_image: WindowAction,
+    /// Opens the native image chooser and installs the image the reader picks (R32).
+    pub choose_image: WindowAction,
     /// Removes the stored image.
     pub remove_image: WindowAction,
 }
@@ -342,7 +363,7 @@ pub fn modals(
     editor: &Editor,
     entries: &[LibraryEntry],
     known_authors: &[String],
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     window_width: Option<f64>,
     t: Translate,
     actions: &EditorActions,
@@ -567,7 +588,7 @@ pub fn modals(
     }
 
     // ---- the cover group (R32) ----
-    let preview: AnyElement = match book_card::cover_path(shown, covers_dir) {
+    let preview: AnyElement = match covers.path(shown) {
         Some(path) => img(path)
             .w_full()
             .h_full()
@@ -679,9 +700,8 @@ pub fn modals(
     }
     cover_group = cover_group.child(page_option);
 
-    // The image option. Choosing an image needs the native dialog, which arrives with T12, so the
-    // affordance is hidden until then rather than drawn as a disabled control the catalogue has no
-    // reason sentence for.
+    // The image option: the native chooser, the stored image when the page took over (R19), and its
+    // removal (R32). The chooser is always offered, as the web shell offers it.
     let mut image_actions = div().flex().flex_row().flex_wrap().gap(px(6.4));
     if state.cover_has_image && !state.cover_is_image {
         image_actions = image_actions.child(action_button(
@@ -692,6 +712,13 @@ pub fn modals(
             actions.use_image.clone(),
         ));
     }
+    image_actions = image_actions.child(action_button(
+        "editor-choose-cover-image",
+        t.get("card.coverChooseImage"),
+        ICON_IMAGE,
+        ActionKind::Secondary,
+        actions.choose_image.clone(),
+    ));
     if state.cover_has_image {
         image_actions = image_actions.child(action_button(
             "editor-remove-cover-image",
@@ -1156,5 +1183,31 @@ mod tests {
         assert_eq!(state.cover_current_line(&t), "Now: page 4 of the document.");
         state.accept_cover_image(true, true);
         assert_eq!(state.cover_current_line(&t), "Now: an image of yours.");
+    }
+
+    #[test]
+    fn choosing_a_cover_image_cancels_silently_installs_it_or_states_the_failure() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        state.cover_error = Some("a previous failure".to_string());
+
+        // Cancelling is a normal answer: nothing becomes the cover and no error stands.
+        state.finish_cover_image(Ok(false));
+        assert!(!state.cover_has_image);
+        assert!(!state.cover_is_image);
+        assert_eq!(state.cover_error, None);
+
+        // A chosen image was already installed, so the editor shows it as the cover in force.
+        state.finish_cover_image(Ok(true));
+        assert!(state.cover_has_image);
+        assert!(state.cover_is_image);
+        assert_eq!(state.cover_error, None);
+        assert!(state.cover_dirty(), "the stored image differs from the page baseline");
+
+        // A failure keeps its sentence and leaves the cover facts as they were.
+        state.finish_cover_image(Err("not an image".to_string()));
+        assert!(state.cover_has_image);
+        assert!(state.cover_is_image);
+        assert_eq!(state.cover_error.as_deref(), Some("not an image"));
     }
 }

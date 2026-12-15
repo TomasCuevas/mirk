@@ -5,7 +5,6 @@
 //! containing folder, and open the document editor. Every decision about what those words say and
 //! which document is finished lives in `mirk-library-model`; this module only draws it.
 
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -16,6 +15,7 @@ use mirk_library_model::library::{
     CoverSource, LibraryEntry, cover_editor, describe_authors, describe_progress_view, display_title,
 };
 
+use crate::covers::CoverCache;
 use crate::theme;
 
 const ICON_FOLDER: &[u8] = include_bytes!("../assets/icons/folder.svg");
@@ -69,23 +69,13 @@ pub fn cover_file_name(entry: &LibraryEntry) -> Option<String> {
     }
 }
 
-/// The cover file this entry draws from `covers_dir`, when that file exists.
-///
-/// The name is [`cover_file_name`]'s answer — the stored choice, never re-derived here. A cover that
-/// was never materialized is no file, and the placeholder stands (materialization is T12).
-pub fn cover_path(entry: &LibraryEntry, covers_dir: Option<&Path>) -> Option<PathBuf> {
-    covers_dir
-        .and_then(|dir| cover_file_name(entry).map(|name| dir.join(name)))
-        .filter(|path| path.is_file())
-}
-
 /// Renders one library card at `width` logical pixels wide.
 pub fn render(
     id_prefix: &str,
     entry: &LibraryEntry,
     t: Translate,
     width: f32,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     on_open_document: &CardAction,
     on_open_folder: &CardAction,
     on_edit_document: &CardAction,
@@ -99,7 +89,7 @@ pub fn render(
     let fill_color = parse_rgb(&view.color).unwrap_or_else(theme::fg_muted);
 
     let group = format!("card-{id_prefix}-{}", entry.id);
-    let cover_file = cover_path(entry, covers_dir);
+    let cover_file = covers.path(entry);
 
     let open_from_cover = {
         let entry = entry.clone();

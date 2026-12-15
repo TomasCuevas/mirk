@@ -1,7 +1,5 @@
 //! The grid and strip arrangements cards are drawn in (`BookGrid.svelte`).
 
-use std::path::Path;
-
 use gpui::{App, ScrollHandle, SharedString, Window, div, point, prelude::*, px, svg};
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
@@ -10,6 +8,7 @@ use mirk_ui_model::window::{
 };
 
 use crate::book_card::{self, CardAction};
+use crate::covers::CoverCache;
 use crate::navbar::SIDEBAR_WIDTH;
 use crate::theme;
 
@@ -71,7 +70,7 @@ pub fn render_grid(
     layout: WindowLayout,
     window_width: Option<f64>,
     t: Translate,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     on_open_document: &CardAction,
     on_open_folder: &CardAction,
     on_edit_document: &CardAction,
@@ -91,7 +90,7 @@ pub fn render_grid(
             entry,
             t,
             geometry.card_width,
-            covers_dir,
+            covers,
             on_open_document,
             on_open_folder,
             on_edit_document,
@@ -108,7 +107,7 @@ pub fn render_strip(
     gap: f32,
     t: Translate,
     scroll_handle: &ScrollHandle,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     on_open_document: &CardAction,
     on_open_folder: &CardAction,
     on_edit_document: &CardAction,
@@ -142,7 +141,7 @@ pub fn render_strip(
                     entry,
                     t,
                     tile_width,
-                    covers_dir,
+                    covers,
                     on_open_document,
                     on_open_folder,
                     on_edit_document,

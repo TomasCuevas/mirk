@@ -33,3 +33,17 @@ mirk-ui-model = { workspace = true }
 # `image` is already in the lock as gpui's own decoder; declaring it here only makes the one type the
 # texture constructor asks for nameable. Default features stay off; gpui's own features still apply.
 image = { version = "0.25.1", default-features = false }
+# The two native dialogs the shell still owes the web shell: the folder picker and the image-cover
+# picker (T12). Its Linux backend is the xdg-desktop-portal over libdbus (loaded at runtime), so no
+# GTK development package is needed — the alternative `gtk3` feature needs `gtk+-3.0.pc`, which this
+# host does not have. `xdg-portal` and `wayland` are rfd's own defaults; they are spelled out because
+# they are the reason this choice builds here.
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
+# The tray icon (T12). GPUI has no tray API, so this is the shell's tray, the same crate the Tauri
+# shell used. Its default Linux backend links GTK and libappindicator through pkg-config and this host
+# has neither development package; `ksni` swaps that backend for a pure-Rust StatusNotifierItem over
+# D-Bus, which builds with no system library at all.
+tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+# Decodes the committed tray icon (`assets/tray.png`) into the RGBA pixels `tray-icon` asks for.
+# Already in the workspace for `mirk-scan`'s cover path, so no new crate enters the lock.
+png = { workspace = true }

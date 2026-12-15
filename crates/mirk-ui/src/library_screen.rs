@@ -6,7 +6,6 @@
 //! `mirk-library-model` or `mirk-ui-model::window`; this module only keeps the controls the reader
 //! is holding and draws them.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -27,6 +26,7 @@ use mirk_ui_model::window::{
 
 use crate::book_card::{self, CardAction};
 use crate::book_grid;
+use crate::covers::CoverCache;
 use crate::navbar::SIDEBAR_WIDTH;
 use crate::text_input::{self, FieldKeyAction};
 use crate::theme;
@@ -297,7 +297,7 @@ pub fn render(
     window_width: Option<f64>,
     locale: &str,
     t: Translate,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     suggestions_count: Option<usize>,
     actions: &LibraryActions,
     window: &mut Window,
@@ -394,7 +394,7 @@ pub fn render(
                     window_width,
                     root,
                     t,
-                    covers_dir,
+                    covers,
                     actions,
                 ));
             }
@@ -424,7 +424,7 @@ pub fn render(
                         layout,
                         window_width,
                         t,
-                        covers_dir,
+                        covers,
                         &actions.open_document,
                         &actions.open_folder,
                         &actions.edit_document,
@@ -734,7 +734,7 @@ fn band(
     window_width: Option<f64>,
     root: f32,
     t: Translate,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     actions: &LibraryActions,
 ) -> AnyElement {
     let wide = band_is_wide(layout);
@@ -745,21 +745,21 @@ fn band(
         section = section.flex_row().items_stretch();
         if let Some(work) = continuing {
             section = section.child(
-                continue_section(work, wide, root, &t, covers_dir, actions)
+                continue_section(work, wide, root, &t, covers, actions)
                     .w(px(continue_width)),
             );
         }
         if !recent.is_empty() {
             section =
-                section.child(recent_section(recent, root, &t, covers_dir, actions).w(px(recent_width)));
+                section.child(recent_section(recent, root, &t, covers, actions).w(px(recent_width)));
         }
     } else {
         section = section.flex_col();
         if let Some(work) = continuing {
-            section = section.child(continue_section(work, wide, root, &t, covers_dir, actions));
+            section = section.child(continue_section(work, wide, root, &t, covers, actions));
         }
         if !recent.is_empty() {
-            section = section.child(recent_section(recent, root, &t, covers_dir, actions));
+            section = section.child(recent_section(recent, root, &t, covers, actions));
         }
     }
     section.into_any_element()
@@ -771,11 +771,11 @@ fn continue_section(
     wide: bool,
     root: f32,
     t: &Translate,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     actions: &LibraryActions,
 ) -> gpui::Div {
     let title = display_title(&work.entry).to_string();
-    let cover: AnyElement = match book_card::cover_path(&work.entry, covers_dir) {
+    let cover: AnyElement = match covers.path(&work.entry) {
         Some(path) => img(path)
             .flex_none()
             .w(px(54.0))
@@ -929,7 +929,7 @@ fn recent_section(
     recent: &[LibraryEntry],
     root: f32,
     t: &Translate,
-    covers_dir: Option<&Path>,
+    covers: &CoverCache,
     actions: &LibraryActions,
 ) -> gpui::Div {
     let mut list = div()
@@ -946,7 +946,7 @@ fn recent_section(
     for (index, item) in recent.iter().enumerate() {
         let view = describe_progress_view(item, t);
         let fill_color = book_card::parse_rgb(&view.color).unwrap_or_else(theme::fg_muted);
-        let thumb: AnyElement = match book_card::cover_path(item, covers_dir) {
+        let thumb: AnyElement = match covers.path(item) {
             Some(path) => img(path)
                 .flex_none()
                 .w(px(22.0))

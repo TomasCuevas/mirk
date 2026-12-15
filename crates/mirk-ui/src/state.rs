@@ -431,7 +431,7 @@ pub(crate) fn failure_from_reason(view: commands::ReasonView) -> FailureReason {
 }
 
 /// Converts `mirk_app::layout`'s layout name back to the interface model's.
-fn layout_from_app(layout: mirk_app::layout::WindowLayout) -> WindowLayout {
+pub(crate) fn layout_from_app(layout: mirk_app::layout::WindowLayout) -> WindowLayout {
     match layout {
         mirk_app::layout::WindowLayout::Columns2 => WindowLayout::Columns2,
         mirk_app::layout::WindowLayout::Columns3 => WindowLayout::Columns3,
