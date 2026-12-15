@@ -41,7 +41,8 @@ Forecast: ~18k authored changed lines (11k new Rust, 8k removed Svelte/TS/Cargo 
 - T2 — `mirk-i18n`: port both catalogues (en/es) key-for-key, `{param}` interpolation, `errorSentence` code lookup, with tests. S6. Inline. **Done** — `crates/mirk-i18n` (generated `catalog.rs`, 254 keys), `CARGO_BUILD_JOBS=2 cargo test -p mirk-i18n`: 7 passed, 0 failed.
 - T3 — `mirk-ui-model`: port `screens.ts`, `window.ts` (layout keys, grid, nav mode, fit/zoom encode+parse), `reader-progress.ts`, `reader-session.ts`, `update.ts` with tests. S6. **Done** — `ee56d32`; 109 ported tests green (10 Tauri-wrapper tests deferred to T12); `CARGO_BUILD_JOBS=2 cargo test -p mirk-i18n -p mirk-ui-model` → 7 + 109 passed.
 - T4 — `mirk-library-model`: port `library.ts` (search folding, sort, paginate, home categories, continue/recent, provenance wording, OKLab progress ramp, cover fetch) and `suggestions.ts` with tests. S6. **Done** — `03498bc`; 159 + 38 ported tests green, `HomeCategory` re-exported by `mirk-ui-model`; 5 Tauri-bound cases (cover fetch, refresh timers) deferred to T12.
-- T5 — Shell: routing/view model, Navbar, Modal, app state and event loop (library/suggestions/folders loading, layout reconcile, tray-driven `open-screen`). S2. Inline.
+- T5A — `mirk-app`: move `crates/mirk-desktop/src/commands.rs` (3740 lines, 75 tests, no Tauri types) and `shell.rs` into a library crate so both shells (Tauri until T14, GPUI from T5) call the same functions. S1.
+- T5 — Shell: routing/view model, Navbar, Modal, app state and event loop (library/suggestions/folders loading, layout reconcile, tray-driven `open-screen`). S2. Depends on T5A. Inline.
 - T6 — Inicio: HomeScreen three carousels + CategoryScreen + BookCard. S2. Inline.
 - T7 — Biblioteca: LibraryScreen (continue/recent/search/sort/paginate) + BookGrid + document editor modal (title/authors/cover page/image). S2. Inline.
 - T8 — Sugerencias screen + SuggestionCover. S2. Inline.
