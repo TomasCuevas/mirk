@@ -4266,7 +4266,12 @@ version = "0.3.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "mirk-app",
  "mirk-i18n",
+ "mirk-library-model",
+ "mirk-platform",
+ "mirk-store",
+ "mirk-ui-model",
 ]
 
 [[package]]

@@ -22,3 +22,8 @@ gpui = "0.3.0"
 # declared in packaging (T13): features = ["wayland", "x11"].
 gpui_platform = { version = "0.3.0", features = ["wayland"] }
 mirk-i18n = { workspace = true }
+mirk-app = { workspace = true }
+mirk-library-model = { workspace = true }
+mirk-platform = { workspace = true }
+mirk-store = { workspace = true }
+mirk-ui-model = { workspace = true }

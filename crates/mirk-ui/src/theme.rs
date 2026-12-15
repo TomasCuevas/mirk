@@ -9,7 +9,10 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, FontWeight, Pixels, Rgba, px, rgb, rgba};
+use gpui::{
+    App, Background, BoxShadow, FontWeight, Pixels, Rgba, linear_color_stop, linear_gradient, px, rgb,
+    rgba,
+};
 
 /// The canvas: the wallpaper's near-black indigo.
 pub const CANVAS: u32 = 0x0a0714;
@@ -27,6 +30,21 @@ pub fn brand_mid() -> Rgba {
 
 pub fn brand_mid_soft() -> Rgba {
     rgba(0xc47aa822)
+}
+
+/// The current destination in the navigation: a pane of the wallpaper's mid-pink, not a white lift.
+/// The gradient is the Svelte rule's two stops (`Navbar.svelte` `button.active`).
+pub fn nav_active_fill() -> Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(rgba(0xc47aa842), 0.0),
+        linear_color_stop(rgba(0xc47aa81f), 1.0),
+    )
+}
+
+/// The glyph of the current destination, brighter than the label so the state reads at a glance.
+pub fn nav_active_icon() -> Rgba {
+    rgb(0xf0bfd8)
 }
 
 /// Unfilled surfaces are translucent whites, so whatever is behind them — the aurora, a cover — shows
@@ -59,6 +77,18 @@ pub fn glass_border() -> Rgba {
 }
 pub fn glass_highlight() -> Rgba {
     rgba(0xffffff1f)
+}
+
+/// The modal's backdrop: the canvas pushed back 72 % rather than tinted (`Modal.svelte`).
+pub fn modal_backdrop() -> Rgba {
+    rgba(0x000000b8)
+}
+
+/// The modal's own shadow: 30 px down, 80 px of blur, over the already dark canvas.
+pub fn modal_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.0), px(30.0), rgba(0x04020a8c).into()).blur_radius(px(80.0)),
+    ]
 }
 
 /// A lavender-tinted white reads as an edge on this field; 13% is a deliberate border.

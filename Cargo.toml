@@ -28,6 +28,7 @@ mirk-store = { path = "crates/mirk-store" }
 mirk-scan = { path = "crates/mirk-scan" }
 mirk-app = { path = "crates/mirk-app" }
 mirk-i18n = { path = "crates/mirk-i18n" }
+mirk-ui-model = { path = "crates/mirk-ui-model" }
 mirk-library-model = { path = "crates/mirk-library-model" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
