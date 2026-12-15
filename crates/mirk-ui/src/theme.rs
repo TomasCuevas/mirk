@@ -136,6 +136,32 @@ pub fn menu_row_hover() -> Rgba {
     rgba(0xffffff1f)
 }
 
+/// The drawn window inside a layout option (`SettingsWindowScreen.svelte` `.preview`): the canvas at
+/// 60 %, so the bars read as a pane and not as a card.
+pub fn preview_pane() -> Rgba {
+    rgba(0x0a071499)
+}
+
+/// The layout option in force in Ajustes → Ventana: the brand's own 50 % edge.
+pub fn option_active_border() -> Rgba {
+    rgba(0xe6a3c980)
+}
+
+/// The layout option in force in Ajustes → Ventana: the brand's own 10 % fill.
+pub fn option_active_bg() -> Rgba {
+    rgba(0xe6a3c91a)
+}
+
+/// The scan status dot's halo: the info hue at 18 % (`SettingsLibraryScreen.svelte` `.dot`).
+pub fn info_halo() -> Rgba {
+    rgba(0xa9b8f02e)
+}
+
+/// The remove control's hover edge in Ajustes → Biblioteca: the danger hue at 45 %.
+pub fn danger_edge_hover() -> Rgba {
+    rgba(0xe58a9573)
+}
+
 /// The primary action's own hover: the editor's `#fbf7ff` in `BookGrid.svelte`.
 pub fn primary_hover() -> Rgba {
     rgb(0xfbf7ff)

@@ -9,14 +9,14 @@
 use mirk_app::commands;
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    category_entries, CoverSource, FailureReason, HomeCategory, LibraryEntry, Progress,
-    HOME_CATEGORIES,
+    category_entries, CountedDocument, CoverSource, FailureReason, HomeCategory, LibraryEntry,
+    Progress, ScanFailure, ScanReport, HOME_CATEGORIES,
 };
 use mirk_library_model::suggestions::{self, DetectorBelief, Suggestion};
 use mirk_store::Store;
 use mirk_ui_model::screens::{
     category_title, hash_for_view, reader_origin, settings_section_title,
-    view_from_hash, ReaderOrigin, Screen, View, WatchedFolder,
+    view_from_hash, FolderRemoval, ReaderOrigin, Screen, View, WatchedFolder,
 };
 use mirk_ui_model::update::UpdateState;
 use mirk_ui_model::window::{
@@ -254,7 +254,6 @@ impl AppState {
     }
 
     /// Reads the stored language and writes the chosen one, keeping the switch on a write failure.
-    #[allow(dead_code)]
     pub(crate) fn choose_locale(&mut self, store: &Store, next: mirk_i18n::Locale) {
         self.locale = next;
         if let Err(error) = commands::set_language(store, next.as_str()) {
@@ -266,7 +265,6 @@ impl AppState {
     ///
     /// A windowed choice is also remembered as the preset, because full screen is not a preset and
     /// choosing it must leave the rows restore returns to untouched (`mirk_app::layout`).
-    #[allow(dead_code)]
     pub(crate) fn save_window_layout(&mut self, store: &Store, next: WindowLayout) -> bool {
         if next != WindowLayout::Auto {
             self.last_preset = next;
@@ -412,6 +410,7 @@ impl Default for AppState {
 }
 
 /// The catalogue title one view's placeholder states.
+#[allow(dead_code)]
 pub(crate) fn view_title(view: View, t: &Translate) -> String {
     match view {
         View::Screen(Screen::Home) => t.get("home.heading"),
@@ -424,7 +423,7 @@ pub(crate) fn view_title(view: View, t: &Translate) -> String {
 }
 
 /// The failure a labelled command answer stands for, keeping the code the screen translates.
-fn failure_from_reason(view: commands::ReasonView) -> FailureReason {
+pub(crate) fn failure_from_reason(view: commands::ReasonView) -> FailureReason {
     FailureReason {
         reason: view.reason,
         reason_code: Some(view.reason_code),
@@ -479,6 +478,43 @@ fn cover_source_from_str(value: &str) -> Option<CoverSource> {
         "page" => Some(CoverSource::Page),
         "image" => Some(CoverSource::Image),
         _ => None,
+    }
+}
+
+/// What removing one watch would take, from the command's view shape to the screens' own shape.
+pub(crate) fn folder_removal_from_view(view: commands::FolderRemovalView) -> FolderRemoval {
+    FolderRemoval {
+        folder: folder_from_view(view.folder),
+        documents: view.documents,
+        kept: view.kept,
+    }
+}
+
+/// One scan report from the command's view shape to the model shape the screen renders.
+pub(crate) fn scan_report_from_view(view: commands::ScanReportView) -> ScanReport {
+    ScanReport {
+        root: view.root,
+        discovered: view.discovered,
+        counted: view
+            .counted
+            .into_iter()
+            .map(|document| CountedDocument {
+                path: document.path,
+                pages: document.pages,
+                title: document.title,
+                author: document.author,
+            })
+            .collect(),
+        skipped: view.skipped,
+        failures: view
+            .failures
+            .into_iter()
+            .map(|failure| ScanFailure {
+                path: failure.path,
+                reason: failure.reason,
+                reason_code: Some(failure.reason_code),
+            })
+            .collect(),
     }
 }
 

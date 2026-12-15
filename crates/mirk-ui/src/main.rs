@@ -12,6 +12,10 @@ mod home_screen;
 mod library_screen;
 mod modal;
 mod navbar;
+mod settings_app_screen;
+mod settings_library_screen;
+mod settings_screen;
+mod settings_window_screen;
 mod state;
 mod suggestion_cover;
 mod suggestions_screen;
@@ -37,8 +41,8 @@ use mirk_library_model::library::{
 };
 use mirk_library_model::suggestions::SuggestionSort;
 use mirk_store::Store;
-use mirk_ui_model::screens::{Screen, View};
-use mirk_ui_model::window::NavMode;
+use mirk_ui_model::screens::{Screen, SettingsSection, View};
+use mirk_ui_model::window::{NavMode, WindowLayout};
 
 use crate::book_card::CardAction;
 use crate::document_editor::{Editor, EditorActions};
@@ -63,6 +67,8 @@ pub struct Shell {
     library: LibraryState,
     /// Sugerencias' own controls, page and per-document previews.
     suggestions: SuggestionsState,
+    /// Ajustes → Biblioteca's own controls, the scan's outcome and the confirmations it opens.
+    settings_library: settings_library_screen::SettingsLibraryState,
     /// The open document editor, one dialog for the whole window (BookGrid's own editor).
     editor: Option<Editor>,
     /// The shell's one scrolling container, so turning a library page can return to the top (L73).
@@ -131,6 +137,7 @@ impl Shell {
             covers_dir,
             library: LibraryState::new(cx),
             suggestions: SuggestionsState::new(cx),
+            settings_library: settings_library_screen::SettingsLibraryState::new(cx),
             editor: None,
             screen_scroller: ScrollHandle::new(),
             _refresh_task: refresh,
@@ -458,19 +465,114 @@ impl Shell {
                         window,
                     )
                 }
-                _ => {
-                    let title = state::view_title(self.state.view, &t);
-                    placeholder_box()
-                        .child(
-                            div()
-                                .font_family(theme::FONT_DISPLAY)
-                                .font_weight(theme::weight_regular())
-                                .text_size(theme::display())
-                                .line_height(px(33.0))
-                                .text_color(theme::fg())
-                                .child(title),
+                View::Screen(Screen::Settings) => {
+                    let open = {
+                        let weak = weak.clone();
+                        Rc::new(
+                            move |section: SettingsSection, _window: &mut Window, cx: &mut App| {
+                                weak.update(cx, |shell, cx| {
+                                    if section == SettingsSection::Library {
+                                        // The manual route is the one control the sub-screen owns, so
+                                        // it opens afresh on every visit as the web component did.
+                                        shell.settings_library.folder.clear();
+                                        shell.settings_library.manual_open = false;
+                                    }
+                                    shell.state.navigate(View::Settings(section));
+                                    cx.notify();
+                                })
+                                .ok();
+                            },
                         )
-                        .into_any_element()
+                    };
+                    settings_screen::render(
+                        &self.state.update,
+                        self.state.window_layout,
+                        self.state.window_width,
+                        t,
+                        open,
+                    )
+                }
+                View::Settings(SettingsSection::App) => {
+                    let actions = settings_app_screen::SettingsAppActions {
+                        back: window_action(&weak, |shell, _window, _cx| {
+                            shell.state.select_screen(Screen::Settings);
+                        }),
+                        set_locale: {
+                            let weak = weak.clone();
+                            Rc::new(
+                                move |locale: mirk_i18n::Locale,
+                                      _window: &mut Window,
+                                      cx: &mut App| {
+                                    weak.update(cx, |shell, cx| {
+                                        match shell.store.as_ref() {
+                                            Some(store) => {
+                                                shell.state.choose_locale(store, locale)
+                                            }
+                                            None => shell.state.locale = locale,
+                                        }
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                },
+                            )
+                        },
+                    };
+                    settings_app_screen::render(
+                        self.state.locale,
+                        Some(env!("CARGO_PKG_VERSION")),
+                        &self.state.update,
+                        t,
+                        &actions,
+                    )
+                }
+                View::Settings(SettingsSection::Window) => {
+                    let actions = settings_window_screen::SettingsWindowActions {
+                        back: window_action(&weak, |shell, _window, _cx| {
+                            shell.state.select_screen(Screen::Settings);
+                        }),
+                        choose: {
+                            let weak = weak.clone();
+                            Rc::new(
+                                move |layout: WindowLayout,
+                                      window: &mut Window,
+                                      cx: &mut App| {
+                                    weak.update(cx, |shell, cx| {
+                                        match shell.store.as_ref() {
+                                            Some(store) => {
+                                                shell.state.save_window_layout(store, layout);
+                                            }
+                                            None => shell.state.window_layout = layout,
+                                        }
+                                        apply_window_layout(window, layout);
+                                        shell.state.window_width =
+                                            Some(window.viewport_size().width.to_f64());
+                                        shell.state.window_maximized = Some(window.is_maximized());
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                },
+                            )
+                        },
+                    };
+                    settings_window_screen::render(
+                        self.state.window_layout,
+                        self.state.window_width,
+                        t,
+                        &actions,
+                    )
+                }
+                View::Settings(SettingsSection::Library) => {
+                    let actions = settings_library_actions(&weak);
+                    settings_library_screen::render(
+                        &self.settings_library,
+                        self.state.folders.as_deref(),
+                        self.state.folders_error.as_deref(),
+                        self.state.window_layout,
+                        self.state.window_width,
+                        t,
+                        &actions,
+                        window,
+                    )
                 }
             }
         };
@@ -583,6 +685,188 @@ fn text_action(
         })
         .ok();
     })
+}
+
+/// What Ajustes → Biblioteca's controls do in the shell.
+fn settings_library_actions(
+    weak: &WeakEntity<Shell>,
+) -> settings_library_screen::SettingsLibraryActions {
+    settings_library_screen::SettingsLibraryActions {
+        back: window_action(weak, |shell, _window, _cx| {
+            shell.state.select_screen(Screen::Settings);
+        }),
+        open_folder: Rc::new(|path: &str, _window: &mut Window, _cx: &mut App| {
+            let launcher = mirk_platform::backends().launcher;
+            if let Err(error) = commands::open_folder(launcher.as_ref(), Path::new(path)) {
+                eprintln!("the folder could not be opened: {error}");
+            }
+        }),
+        ask_removal: {
+            let weak = weak.clone();
+            Rc::new(move |id: i64, window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.state.folders_error = None;
+                    let plan = match shell.store.as_ref() {
+                        Some(store) => commands::folder_removal(store, id)
+                            .map(|view| view.map(state::folder_removal_from_view))
+                            .map_err(|error| error.to_string()),
+                        None => Err(shell.t().get("app.outsideTauri")),
+                    };
+                    match plan {
+                        Ok(Some(removal)) => {
+                            shell.settings_library.removal = Some(removal);
+                            shell.settings_library.refusal = None;
+                            let handle = shell.settings_library.modal_focus.clone();
+                            window.focus(&handle, cx);
+                        }
+                        // The folder is already gone: there is nothing to confirm, so the list is
+                        // re-read and the answer corrected rather than announced.
+                        Ok(None) => {
+                            if let Some(store) = shell.store.as_ref() {
+                                shell.state.load_folders(store);
+                            }
+                        }
+                        Err(message) => shell.state.folders_error = Some(message),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        confirm_removal: window_action(weak, |shell, _window, _cx| {
+            // The modal closes before the call, so a failure cannot leave a stale confirmation on
+            // screen over a store that has already changed.
+            let Some(pending) = shell.settings_library.removal.take() else {
+                return;
+            };
+            let outcome = match shell.store.as_ref() {
+                Some(store) => commands::remove_folder(store, pending.folder.id)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+                None => Err(shell.t().get("app.outsideTauri")),
+            };
+            match outcome {
+                Ok(()) => {
+                    if let Some(store) = shell.store.as_ref() {
+                        shell.state.load_folders(store);
+                        shell.state.load_library(store);
+                    }
+                }
+                Err(message) => shell.state.folders_error = Some(message),
+            }
+        }),
+        cancel_removal: window_action(weak, |shell, _window, _cx| {
+            shell.settings_library.removal = None;
+        }),
+        close_refusal: window_action(weak, |shell, _window, _cx| {
+            shell.settings_library.refusal = None;
+        }),
+        scan: window_action(weak, |shell, window, cx| {
+            run_scan(shell, window, cx);
+        }),
+        toggle_manual: window_action(weak, |shell, _window, _cx| {
+            shell.settings_library.manual_open = !shell.settings_library.manual_open;
+        }),
+        folder_focus: window_action(weak, |shell, window, cx| {
+            let handle = shell.settings_library.folder_focus.clone();
+            window.focus(&handle, cx);
+        }),
+        folder_key: field_key_action(weak, |shell, key, window, cx| {
+            text_input::apply_field_key(&mut shell.settings_library.folder, &key);
+            if key == FieldKey::Enter {
+                run_scan(shell, window, cx);
+            }
+        }),
+    }
+}
+
+/// Scans the folder the Biblioteca sub-screen holds (R22, R25).
+///
+/// A folder a watched one already covers is refused before anything is scanned, and the modal names
+/// the folder that covers it. A scan that runs refreshes both views it can change: the library it
+/// added documents to and the folder list that named it.
+fn run_scan(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    if !settings_library_screen::can_scan(
+        shell.settings_library.scanning,
+        &shell.settings_library.folder,
+    ) {
+        return;
+    }
+    let path = shell.settings_library.folder.trim().to_string();
+    let folders = shell.state.folders.clone().unwrap_or_default();
+    if let Some(refusal) = settings_library_screen::refusal_for(&folders, &path) {
+        shell.settings_library.refusal = Some(refusal);
+        shell.settings_library.removal = None;
+        let handle = shell.settings_library.modal_focus.clone();
+        window.focus(&handle, cx);
+        cx.notify();
+        return;
+    }
+    shell.settings_library.refusal = None;
+    shell.settings_library.scanning = true;
+    shell.settings_library.scan_error = None;
+    shell.settings_library.scan_report = None;
+
+    let outcome = match shell.store.as_ref() {
+        Some(store) => {
+            let identity = mirk_platform::backends().file_identity;
+            commands::scan_path(store, identity.as_ref(), Path::new(&path))
+                .map(state::scan_report_from_view)
+                .map_err(state::failure_from_reason)
+        }
+        None => Err(mirk_library_model::library::failure_reason(
+            Some(&shell.t().get("app.outsideTauri")),
+            None,
+        )),
+    };
+    match outcome {
+        Ok(report) => {
+            shell.settings_library.scan_report = Some(report);
+            if let Some(store) = shell.store.as_ref() {
+                shell.state.load_library(store);
+                shell.state.load_folders(store);
+            }
+        }
+        Err(failure) => {
+            eprintln!("the folder could not be scanned: {}", failure.reason);
+            shell.settings_library.scan_error = Some(failure);
+        }
+    }
+    shell.settings_library.scanning = false;
+}
+
+/// Sizes the GPUI window to the layout the reader just chose (S3, S20).
+///
+/// The store already holds the choice (`commands::set_window_layout`); this is the window taking it
+/// now rather than on the next launch, the way the desktop shell applies it. Full screen maximizes
+/// the window, which is what the compositor honours; a preset leaves the maximize state first and
+/// then asks for the exact size the layout pins.
+fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
+    match app_layout(layout) {
+        mirk_app::layout::WindowLayout::Auto => {
+            if !window.is_maximized() {
+                window.zoom_window();
+            }
+        }
+        preset => {
+            if window.is_maximized() {
+                window.zoom_window();
+            }
+            if let Some((width, height)) = preset.window_size() {
+                window.resize(size(px(width as f32), px(height as f32)));
+            }
+        }
+    }
+}
+
+/// The interface model's layout as `mirk_app::layout`'s own enum.
+fn app_layout(layout: WindowLayout) -> mirk_app::layout::WindowLayout {
+    match layout {
+        WindowLayout::Columns2 => mirk_app::layout::WindowLayout::Columns2,
+        WindowLayout::Columns3 => mirk_app::layout::WindowLayout::Columns3,
+        WindowLayout::Columns4 => mirk_app::layout::WindowLayout::Columns4,
+        WindowLayout::Auto => mirk_app::layout::WindowLayout::Auto,
+    }
 }
 
 /// Saves the editor's title and chips through the one command the store offers (R31, R42).
@@ -909,6 +1193,14 @@ impl Render for Shell {
                 &actions,
                 window,
             ) {
+                root = root.child(modal);
+            }
+        }
+
+        // Ajustes → Biblioteca's confirmation and refusal sit over the whole window (R26, R27).
+        if self.state.view == View::Settings(SettingsSection::Library) {
+            let actions = settings_library_actions(&weak);
+            for modal in settings_library_screen::modals(&self.settings_library, t, &actions) {
                 root = root.child(modal);
             }
         }
