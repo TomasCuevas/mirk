@@ -75,19 +75,31 @@
 //! decides what to show the user; the suggestion queue for PDFs
 //! found outside watched folders; and scanning a folder the user has not nominated. Each is a
 //! separate work unit, not an omission here.
+//!
+//! # Reader pages (T10A)
+//!
+//! This crate is also the one place that touches pdfium on the reader's behalf: [`document_geometry`]
+//! reads a document's page count and each page's size in points in one load, and [`render_page`]
+//! renders one page at a requested device-pixel size as an RGBA buffer for a texture. The cover path
+//! ([`cover_for`]) is unchanged and shares pdfium, the page lookup and the render lock with them.
 
 use std::path::{Path, PathBuf};
 
 use mirk_core::{Document, FileIdentity, MirkError};
 use mirk_store::Store;
 use pdfium_render::prelude::{
-    PdfDocumentMetadataTagType, Pdfium, PdfiumError, PdfiumInternalError,
+    PdfDocument, PdfDocumentMetadataTagType, PdfPage, Pdfium, PdfiumError, PdfiumInternalError,
 };
 
 mod cover;
+mod page;
 mod watch;
 
 pub use cover::{cover_for, CoverOutcome, COVER_WIDTH};
+pub use page::{
+    document_geometry, render_page, DocumentGeometry, GeometryOutcome, PageBitmap, PageSize,
+    PageTarget, RenderOutcome,
+};
 pub use watch::{WatchBridge, WatchOutcome};
 
 /// The closed catalogue of causes the interface translates (`odd/tasks/error-phrases.md`).
@@ -121,7 +133,7 @@ pub mod reason {
     pub const DOCUMENT_CORRUPT: &str = "document-corrupt";
     /// pdfium refused the file because it needs a password.
     pub const DOCUMENT_ENCRYPTED: &str = "document-encrypted";
-    /// The document parsed, but there is no page to render a cover from.
+    /// The document parsed, but there is no page to render a cover or a reading page from.
     pub const DOCUMENT_NO_PREVIEW: &str = "document-no-preview";
     /// `MirkError::ComponentUnavailable`: a native component is missing or could not be loaded.
     pub const COMPONENT_MISSING: &str = "component-missing";
@@ -786,6 +798,63 @@ pub(crate) fn pdfium_reason_code(error: &PdfiumError) -> &'static str {
     }
 }
 
+/// Opens `document` with pdfium, naming the cause in catalogue terms when it cannot be parsed.
+///
+/// The one place the “cannot parse the PDF” mapping lives, so a scan, a cover and a reader page
+/// classify a missing, damaged or encrypted file with the same code (S2) and the same words for the
+/// log (S1).
+pub(crate) fn open_document<'a>(
+    pdfium: &'a Pdfium,
+    document: &Path,
+) -> Result<PdfDocument<'a>, Cause> {
+    pdfium.load_pdf_from_file(document, None).map_err(|error| {
+        Cause::new(
+            format!("cannot parse the PDF: {error}"),
+            pdfium_reason_code(&error),
+        )
+    })
+}
+
+/// The page at zero-based `page` of `document`, or the cause for a page it does not have.
+///
+/// Shared by the cover renderer and the reader's page renderer so “there is no page” and “the page
+/// cannot be read” keep one reason and one catalogue code. A document with no page at all is the
+/// catalogue's own no-preview row; a page number the document does not have is pdfium's refusal read
+/// by name (`PageIndexOutOfBounds`), which no catalogue row names — and anything else is a page that
+/// is there and cannot be read, the damaged-PDF sentence.
+///
+/// The index type is pdfium's own `u16`, so a value past its range is refused by name instead of
+/// panicking inside the binding. R32's borrow trap is kept in mind here: the page handle is bound to
+/// a name before it is used, because `pages.get(i)` returns a page that outlives the collection
+/// borrow it came from.
+pub(crate) fn page_at<'a>(document: &PdfDocument<'a>, page: u32) -> Result<PdfPage<'a>, Cause> {
+    let pages = document.pages();
+    if pages.is_empty() {
+        // A document with no page has nothing to render, which is its own catalogue sentence.
+        return Err(Cause::new(
+            "the PDF contains no pages",
+            reason::DOCUMENT_NO_PREVIEW,
+        ));
+    }
+
+    let index = u16::try_from(page).map_err(|_| {
+        Cause::new(
+            format!("page {page} is beyond the supported range"),
+            reason::UNKNOWN,
+        )
+    })?;
+
+    let page_handle = pages.get(index).map_err(|error| {
+        let reason_code = match error {
+            PdfiumError::PageIndexOutOfBounds => reason::UNKNOWN,
+            _ => reason::DOCUMENT_CORRUPT,
+        };
+        Cause::new(format!("cannot read page {page}: {error}"), reason_code)
+    })?;
+
+    Ok(page_handle)
+}
+
 /// Reads the page count and metadata of one PDF, or explains why it cannot.
 ///
 /// pdfium refuses a document that is encrypted and given no password, so an encrypted PDF never
@@ -793,12 +862,7 @@ pub(crate) fn pdfium_reason_code(error: &PdfiumError) -> &'static str {
 /// no pages is a failure too, never a `0`-page book — and the catalogue has no row for it, so it says
 /// the generic phrase.
 fn inspect(pdfium: &Pdfium, path: &Path) -> Result<Inspection, Cause> {
-    let document = pdfium.load_pdf_from_file(path, None).map_err(|error| {
-        Cause::new(
-            format!("cannot parse the PDF: {error}"),
-            pdfium_reason_code(&error),
-        )
-    })?;
+    let document = open_document(pdfium, path)?;
 
     let pages = document.pages().len();
     if pages == 0 {

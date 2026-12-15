@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use mirk_core::MirkError;
-use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
+use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
 
 use crate::Cause;
 
@@ -126,45 +126,11 @@ pub fn cover_for(
 /// Kept private: the only supported way to obtain a cover is [`cover_for`], which owns the cache and
 /// the serialisation. A caller who needs just the bytes can be added when one exists.
 fn render_cover(pdfium: &Pdfium, document: &Path, page: u32) -> Result<Vec<u8>, Cause> {
-    let pdf = pdfium.load_pdf_from_file(document, None).map_err(|error| {
-        Cause::new(
-            format!("cannot parse the PDF: {error}"),
-            crate::pdfium_reason_code(&error),
-        )
-    })?;
-
-    let pages = pdf.pages();
-    if pages.is_empty() {
-        // A document with no page has no cover to show, which is its own catalogue sentence.
-        return Err(Cause::new(
-            "the PDF contains no pages",
-            crate::reason::DOCUMENT_NO_PREVIEW,
-        ));
-    }
-
-    // A page number the PDF does not have is a normal answer for a reader's choice, and pdfium's
-    // refusal is the honest reason; it names the page rather than reporting a generic failure. The
-    // index type is pdfium's own `u16`, so a value past its range is refused here by name instead of
-    // panicking inside the binding.
-    let index = u16::try_from(page).map_err(|_| {
-        Cause::new(
-            format!("page {page} is beyond the supported range"),
-            crate::reason::UNKNOWN,
-        )
-    })?;
-
-    // R32's borrow trap, recorded so it is not discovered a second time: `pages.get(i)` returns a
-    // page that borrows a temporary of its own, so the page is bound to a name before it is used.
-    let page_handle = pages.get(index).map_err(|error| {
-        // A page this document does not have is the reader's choice, not damage: pdfium answers it
-        // with `PageIndexOutOfBounds`, and the catalogue names no row for it. Anything else is a page
-        // that is there and cannot be read, which is the damaged-PDF sentence.
-        let reason_code = match error {
-            PdfiumError::PageIndexOutOfBounds => crate::reason::UNKNOWN,
-            _ => crate::reason::DOCUMENT_CORRUPT,
-        };
-        Cause::new(format!("cannot read page {page}: {error}"), reason_code)
-    })?;
+    // Parsing, the page lookup and their catalogue codes are shared with every other pdfium caller
+    // in this crate (`crate::open_document`, `crate::page_at`), so a cover and a reading page cannot
+    // disagree about what a missing or damaged document is called.
+    let pdf = crate::open_document(pdfium, document)?;
+    let page_handle = crate::page_at(&pdf, page)?;
 
     // R32's other trap: `PdfRenderConfig`'s setters CONSUME the config and return it. Setting only
     // the width keeps the page's aspect ratio, so the height follows from it.
@@ -212,7 +178,11 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 /// The lock guards ordering rather than data, so a panic in one render must not make every later
 /// cover fail: there is nothing to be inconsistent about, and refusing to recover would turn one
 /// broken document into a library with no covers.
-fn render_lock() -> MutexGuard<'static, ()> {
+///
+/// Crate-visible so the reader's page renderer (`page::render_page`) takes the same lock, one page at
+/// a time, instead of growing a second one that would serialise nothing against covers. Callers bind
+/// pdfium first and take this lock second; nothing acquires them in the other order.
+pub(crate) fn render_lock() -> MutexGuard<'static, ()> {
     RENDER_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
