@@ -53,7 +53,6 @@ pub struct AppState {
     /// What the machine's open-document detector has answered.
     pub detector: DetectorBelief,
     /// True while a suggestion decision is being recorded.
-    #[allow(dead_code)]
     pub deciding: bool,
     /// The update state, idle until a platform updater reports otherwise (T12).
     #[allow(dead_code)]
@@ -356,6 +355,54 @@ impl AppState {
         self.refresh_library(store);
         self.load_suggestions(store);
     }
+
+    /// Records one suggestion decision through the store and applies its answer.
+    ///
+    /// The order after a recorded decision is `App.svelte`'s: the row leaves the list at once — the
+    /// backend refuses a second decision, so leaving it visible would offer a promise the application
+    /// cannot keep — accepting also re-reads the library without raising the loading state, and the
+    /// queue is asked again either way. A failed decision keeps the row and states its reason.
+    pub(crate) fn run_decision(
+        &mut self,
+        store: Option<&Store>,
+        id: i64,
+        accept: bool,
+        outside: String,
+    ) {
+        self.suggestion_decision_error = None;
+        self.deciding = true;
+        let settled = match store {
+            None => Err(outside),
+            Some(store) => {
+                let result = if accept {
+                    let identity = mirk_platform::backends().file_identity;
+                    commands::accept_suggestion(store, identity.as_ref(), id)
+                } else {
+                    commands::discard_suggestion(store, id)
+                };
+                result.map_err(|error| error.to_string())
+            }
+        };
+        self.deciding = false;
+        match suggestions::suggestion_outcome(settled, id) {
+            suggestions::SuggestionOutcome::Failed { message, .. } => {
+                self.suggestion_decision_error = Some(message);
+            }
+            suggestions::SuggestionOutcome::Decided { id } => {
+                if let Some(list) = self.suggestions.as_mut() {
+                    *list = suggestions::without_suggestion(list, id);
+                }
+                if accept {
+                    if let Some(store) = store {
+                        self.refresh_library(store);
+                    }
+                }
+                if let Some(store) = store {
+                    self.load_suggestions(store);
+                }
+            }
+        }
+    }
 }
 
 impl Default for AppState {
@@ -654,6 +701,40 @@ mod tests {
         assert_eq!(
             state.category_items(HomeCategory::Finished, now).len(),
             1
+        );
+    }
+
+    #[test]
+    fn a_discarded_suggestion_leaves_the_queue_and_an_unrecorded_one_states_its_reason() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let id = store
+            .record_suggestion("/docs/missing.pdf")
+            .expect("record a suggestion");
+        let mut state = AppState::new();
+        state.load_suggestions(&store);
+        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
+
+        // A decision the store cannot record keeps the row and states the reason the screen shows.
+        state.suggestion_decision_error = Some("a previous cycle's sentence".to_string());
+        state.run_decision(Some(&store), id, true, "outside".to_string());
+        let message = state
+            .suggestion_decision_error
+            .clone()
+            .expect("a failure sentence");
+        assert!(message.contains("no longer exists"), "{message}");
+        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
+        assert!(!state.deciding);
+
+        // A recorded discard leaves the queue and clears the sentence.
+        state.run_decision(Some(&store), id, false, "outside".to_string());
+        assert!(state.suggestion_decision_error.is_none());
+        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(0));
+
+        // No store is the outside-the-shell failure, never a recorded decision.
+        state.run_decision(None, 99, true, "Not running in the desktop shell.".to_string());
+        assert_eq!(
+            state.suggestion_decision_error.as_deref(),
+            Some("Not running in the desktop shell.")
         );
     }
 

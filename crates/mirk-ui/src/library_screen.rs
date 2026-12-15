@@ -200,7 +200,7 @@ pub fn pager_is_large(layout: WindowLayout) -> bool {
 }
 
 /// Whether the three filters share one row (L11: only where the window has the width).
-pub fn controls_share_row(layout: WindowLayout) -> bool {
+pub(crate) fn controls_share_row(layout: WindowLayout) -> bool {
     layout == WindowLayout::Auto
 }
 
@@ -408,10 +408,12 @@ pub fn render(
                 } else {
                     if paged.page_count > 1 {
                         screen = screen.child(pager(
+                            "library",
                             "top",
                             paged,
                             layout,
                             root,
+                            t.get("library.pagination"),
                             &t,
                             &actions.turn_to,
                         ));
@@ -429,10 +431,12 @@ pub fn render(
                     ));
                     if paged.page_count > 1 {
                         screen = screen.child(pager(
+                            "library",
                             "bottom",
                             paged,
                             layout,
                             root,
+                            t.get("library.pagination"),
                             &t,
                             &actions.turn_to,
                         ));
@@ -593,7 +597,7 @@ fn controls_row(
 }
 
 /// A selector's label above its field; both selectors share one shape and one share of the row.
-fn grow_selector(field: AnyElement) -> impl IntoElement {
+pub(crate) fn grow_selector(field: AnyElement) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -605,7 +609,7 @@ fn grow_selector(field: AnyElement) -> impl IntoElement {
 }
 
 /// The small label above one field.
-fn field_label(text: String) -> impl IntoElement {
+pub(crate) fn field_label(text: String) -> impl IntoElement {
     div()
         .text_size(theme::text_xs())
         .text_color(theme::fg_subtle())
@@ -613,8 +617,10 @@ fn field_label(text: String) -> impl IntoElement {
 }
 
 /// One selector: the label, the field that names the current choice, and the list it opens.
+///
+/// Shared with the suggestions screen, whose order selector is the same control.
 #[allow(clippy::too_many_arguments)]
-fn selector(
+pub(crate) fn selector(
     id_prefix: &str,
     label: String,
     current_label: String,
@@ -1040,11 +1046,17 @@ fn recent_section(
 }
 
 /// One copy of the page controls (R10, L27), drawn above and below the grid.
-fn pager(
+///
+/// Shared with the suggestions screen so a page means the same thing on both: `id_prefix` names the
+/// screen whose element ids these are and `pagination_label` is the catalogue's name for its pager.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pager<T>(
+    id_prefix: &str,
     slot: &str,
-    paged: &LibraryPage<LibraryEntry>,
+    paged: &LibraryPage<T>,
     layout: WindowLayout,
     root: f32,
+    pagination_label: String,
     t: &Translate,
     on_turn: &Rc<dyn Fn(i64, &mut Window, &mut App)>,
 ) -> AnyElement {
@@ -1057,7 +1069,7 @@ fn pager(
     let button_height = button_width;
 
     let mut strip = div()
-        .id(SharedString::from(format!("library-{slot}-pager")))
+        .id(SharedString::from(format!("{id_prefix}-{slot}-pager")))
         .flex()
         .flex_row()
         .items_center()
@@ -1071,7 +1083,7 @@ fn pager(
             theme::text_sm()
         })
         .text_color(theme::fg_muted())
-        .aria_label(SharedString::from(t.get("library.pagination")));
+        .aria_label(SharedString::from(pagination_label));
     strip = if pager_is_right(layout) {
         strip.justify_end()
     } else {
@@ -1084,7 +1096,7 @@ fn pager(
     let prev_target = paged.page as i64 - 1;
     strip = strip.child(
         nav_button(
-            format!("library-{slot}-previous"),
+            format!("{id_prefix}-{slot}-previous"),
             button_width,
             button_height,
             large,
@@ -1118,7 +1130,7 @@ fn pager(
                 let target = number as i64;
                 let mut button = div()
                     .id(SharedString::from(format!(
-                        "library-{slot}-page-{index}-{number}"
+                        "{id_prefix}-{slot}-page-{index}-{number}"
                     )))
                     .flex()
                     .items_center()
@@ -1158,7 +1170,7 @@ fn pager(
     let next_target = paged.page as i64 + 1;
     strip = strip.child(
         nav_button(
-            format!("library-{slot}-next"),
+            format!("{id_prefix}-{slot}-next"),
             button_width,
             button_height,
             large,
