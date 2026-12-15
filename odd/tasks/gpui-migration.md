@@ -44,7 +44,7 @@ Forecast: ~18k authored changed lines (11k new Rust, 8k removed Svelte/TS/Cargo 
 - T5A — `mirk-app`: move `crates/mirk-desktop/src/commands.rs` (3740 lines, 75 tests, no Tauri types), `shell.rs` and `layout.rs` into a library crate so both shells (Tauri until T14, GPUI from T5) call the same functions. S1. **Done** — 99 tests green in `mirk-app`; the three files are byte-identical; `cargo tree -p mirk-app` has no tauri. Unverified: `cargo check -p mirk-desktop` fails on this host in `glib-sys` (no `glib-2.0.pc`) — pre-existing host gap, not the move.
 - T5 — Shell: routing/view model, Navbar, Modal, app state and event loop (library/suggestions/folders loading, layout reconcile, tray-driven `open-screen`). S2. Depends on T5A. **Done** — 9 shell tests green; window still maps 634×844 under Wayland. Tray `open-screen`, layout reconcile and the updater stay in T12.
 - T6 — Inicio: HomeScreen three carousels + CategoryScreen + BookCard. S2. **Done** — `f231bfd`; 25 shell tests green (16 new). Editor pencil is an affordance until T7; on-demand cover materialization stays with T12.
-- T7 — Biblioteca: LibraryScreen (continue/recent/search/sort/paginate) + BookGrid + document editor modal (title/authors/cover page/image). S2. Inline.
+- T7 — Biblioteca: LibraryScreen (continue/recent/search/sort/paginate) + BookGrid + document editor modal (title/authors/cover page/image). S2. **Done** — 49 shell tests green (24 new). Deviations: image-cover picker hidden until T12; selectors are pointer-only popovers; text fields append/backspace only (no caret, selection, clipboard, IME) — see T15; covers resolve from disk only until T12.
 - T8 — Sugerencias screen + SuggestionCover. S2. Inline.
 - T9 — Ajustes: index + Aplicación (language, version, update row) + Ventana (four layouts) + Biblioteca (folders, scan, removal confirm). S2. Inline.
 - T10 — Reader core: arbitrary-size page render in `mirk-scan` (pdfium → RGBA → texture), continuous virtualized stack with canvas budget, render queue and cancellation, zoom/fit, scroll anchoring, keyboard/wheel, fullscreen concentration. S5, S7. Inline.
@@ -52,6 +52,7 @@ Forecast: ~18k authored changed lines (11k new Rust, 8k removed Svelte/TS/Cargo 
 - T12 — Platform services: tray with localized menu, signed updater + relaunch, native dialogs, open externally, window layout reconcile. S1. Inline.
 - T13 — Packaging and CI: GPUI binary bundles for deb/rpm/appimage and msi/dmg, pdfium resource, signing, release workflow; declare `libxkbcommon-x11-dev` as a build dependency and re-enable `features = ["wayland", "x11"]` in `crates/mirk-ui/Cargo.toml`. S1. Inline.
 - T14 — Remove Tauri, Svelte, TypeScript and the pdf.js stack; rewrite CONTRIBUTING/README build docs; keep the decision record. S1. Inline.
+- T15 — Text input quality: caret, selection, clipboard (copy/cut/paste), IME, click-to-place, and keyboard navigation for the selector/combobox popovers. S2. Needed because GPUI 0.3 ships no text-field widget and T7's fields append/backspace only.
 
 ## Log
 
@@ -73,3 +74,4 @@ Forecast: ~18k authored changed lines (11k new Rust, 8k removed Svelte/TS/Cargo 
 - **L16** — T5A committed. The Tauri binary cannot be compiled on this host at all (`libglib2.0-dev` missing), so `mirk-desktop` is verified only by construction: byte-identical files plus every referenced path resolving to a `pub` item. The migration's own build/test loop stays on the headless crates (`mirk-app`, `mirk-ui-*`, and `mirk-ui`), which compile without GTK.
 - **L17** — T5 committed. Inline cleanup: `mirk-ui-model` is now a `workspace.dependencies` entry instead of a path dependency in `mirk-ui/Cargo.toml`. What T5 does NOT verify on this host: pixels, hover, keyboard focus — no screenshots available.
 - **L18** — T6 committed as `f231bfd`. Known deviations from the Svelte source, all because GPUI has no CSS equivalent here: repeating hatch on the empty cover, backdrop blur/shadows on cover pills, arrow translate-on-hover, focus-within reveal.
+- **L19** — T7 committed. Open polish debt recorded as T15 (text fields and popover keyboard navigation), because "totalmente pulida" (S2) is not met while a field cannot place a caret or paste.
