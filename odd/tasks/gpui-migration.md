@@ -1,0 +1,68 @@
+# GPUI migration — Mirk's whole interface, native in Rust
+
+Objective: replace the Tauri + Svelte desktop shell with a native GPUI (0.3.0, Apache-2.0) application
+that keeps every screen, the reader, settings, suggestions, the updater, dialogs, tray and packaging,
+fully polished. Branch `feat/gpui-migration`, delivery strategy `ask-on-risk`, test runner
+`cargo test --workspace` (single worker) and `bun run test -- --runInBand` until `web/` is removed.
+
+## Specs
+
+- **S1** — Migrate the whole application to GPUI. Owner: *"migra absolutamente toda la aplicacion a GPUI"*.
+  Every screen, the reader, settings, suggestions, the updater, dialogs, tray and packaging move to GPUI.
+  Tauri, Svelte and TypeScript leave the build when the port is done.
+- **S2** — The result is polished, not a port skeleton. Owner: *"Quiero una aplicacion totalmente pulida
+  en todo sentido"*. Every screen keeps its current behaviour, Spanish wording, layout and design tokens.
+- **S3** — Breaking changes are acceptable; losing behaviour is not. Owner: *"como aun no estamos en
+  produccion no importa mucho que se rompe o no por el momento"*.
+- **S4** — No cost or time ceiling. Owner: *"no importa lo que te demores o lo que gastes. Ve con todo"*.
+- **S5** — The reader keeps **exactly what pdf.js gives today, and nothing more**: PDF load through a
+  range/byte transport, page count (`numPages`), page geometry (`getPage`/`getViewport`), rasterization of
+  a page into a buffer, and page-resource release. Verified by reading `web/src/lib/reader-source.ts`,
+  `reader-transport.ts`, `reader-pages.ts` and `ReaderPages.svelte`: there is **no** text layer, selection,
+  search, link, annotation, outline or metadata use anywhere in the interface today. Selection, search and
+  links are therefore new features, not parity, and are OUT of this migration's scope. The continuous
+  virtualized stack, canvas budget, render queue, zoom/fit math, scroll anchoring, page recorder with a
+  1200 ms quiet period, session clock, and zoom persistence stay in scope.
+- **S6** — Every existing pure-logic module keeps its behaviour with a Rust test that fails first:
+  `screens.ts`, `library.ts`, `suggestions.ts`, `settings.ts`, `i18n.ts`, `window.ts`, `update.ts`,
+  `reader-pages.ts`, `reader-progress.ts`, `reader-session.ts`. `i18n` keeps both catalogues key-for-key
+  (en/es, ~254 keys each).
+- **S7** — The Rust side grows the one capability today's reader is missing: an arbitrary-size page render
+  in `mirk-scan` (today only a fixed 400 px cover render exists at `crates/mirk-scan/src/cover.rs:87-126`,
+  behind a process-wide `RENDER_LOCK`). Page count and metadata already exist
+  (`crates/mirk-scan/src/lib.rs:795-820`).
+
+Forecast: ~18k authored changed lines (11k new Rust, 8k removed Svelte/TS/Cargo glue). Delivery strategy
+`ask-on-risk`; slice boundary recorded at the first work-unit commit past ~400 authored lines.
+
+## Tasks
+
+- T1 — Scaffold `crates/mirk-ui` on gpui 0.3.0: toolchain requirement, the 634×844 undecorated window with stored layout/preset, theme tokens + Inter/Instrument Serif fonts, custom window bar with drag and the three controls. S1, S2. **Done (wayland-only)** — worker verified the window maps: Wayland via `WAYLAND_DEBUG=client` (toplevel configured 634×844), X11 via `xwininfo` (`Map State: IsViewable`) behind a temporary linker shim. Open point recorded in L12.
+- T2 — `mirk-i18n`: port both catalogues (en/es) key-for-key, `{param}` interpolation, `errorSentence` code lookup, with tests. S6. Inline. **Done** — `crates/mirk-i18n` (generated `catalog.rs`, 254 keys), `CARGO_BUILD_JOBS=2 cargo test -p mirk-i18n`: 7 passed, 0 failed.
+- T3 — `mirk-ui-model`: port `screens.ts`, `window.ts` (layout keys, grid, nav mode, fit/zoom encode+parse), `reader-progress.ts`, `reader-session.ts`, `update.ts` with tests. S6. Inline.
+- T4 — `mirk-library-model`: port `library.ts` (search folding, sort, paginate, home categories, continue/recent, provenance wording, OKLab progress ramp, cover fetch) and `suggestions.ts` with tests. S6. Inline.
+- T5 — Shell: routing/view model, Navbar, Modal, app state and event loop (library/suggestions/folders loading, layout reconcile, tray-driven `open-screen`). S2. Inline.
+- T6 — Inicio: HomeScreen three carousels + CategoryScreen + BookCard. S2. Inline.
+- T7 — Biblioteca: LibraryScreen (continue/recent/search/sort/paginate) + BookGrid + document editor modal (title/authors/cover page/image). S2. Inline.
+- T8 — Sugerencias screen + SuggestionCover. S2. Inline.
+- T9 — Ajustes: index + Aplicación (language, version, update row) + Ventana (four layouts) + Biblioteca (folders, scan, removal confirm). S2. Inline.
+- T10 — Reader core: arbitrary-size page render in `mirk-scan` (pdfium → RGBA → texture), continuous virtualized stack with canvas budget, render queue and cancellation, zoom/fit, scroll anchoring, keyboard/wheel, fullscreen concentration. S5, S7. Inline.
+- T11 — Reader bookkeeping: quiet-period page recorder, session clock, zoom persistence, reading-progress provenance end to end. S5. Inline.
+- T12 — Platform services: tray with localized menu, signed updater + relaunch, native dialogs, open externally, window layout reconcile. S1. Inline.
+- T13 — Packaging and CI: GPUI binary bundles for deb/rpm/appimage and msi/dmg, pdfium resource, signing, release workflow; declare `libxkbcommon-x11-dev` as a build dependency and re-enable `features = ["wayland", "x11"]` in `crates/mirk-ui/Cargo.toml`. S1. Inline.
+- T14 — Remove Tauri, Svelte, TypeScript and the pdf.js stack; rewrite CONTRIBUTING/README build docs; keep the decision record. S1. Inline.
+
+## Log
+
+- **L1** — *"bueno, migra toda esta aplicacion a GPUI, como aun no estamos en produccion no importa mucho que se rompe o no por el momento. Que ventajas traeria cambiarse a GPUI?"*
+- **L2** — Chosen option: *"Migración completa ahora — Arranco el rewrite total: crates.mirk-ui en GPUI, rehago las 17 pantallas, porto la lógica TS a Rust y reemplazo pdf.js por pdfium. Acepto que lleva semanas y que selección de texto, búsqueda y accesibilidad quedan para después."*
+- **L3** — *"Mandale con todo, migra absolutamente toda la aplicacion a GPUI. Quiero una aplicacion totalmente pulida en todo sentido, no importa lo que te demores o lo que gastes. Ve con todo"*
+- **L4** — Pre-migration WIP on `feat/ui-0.3.0` (927 insertions in `web/src`) preserved in `git stash` as "wip: ui-0.3.0 reader work before GPUI migration"; branch `feat/gpui-migration` created from `e941d7a`.
+- **L5** — Environment checked: rustc 1.98.1, Wayland + X11, Vulkan ICDs present (incl. lavapipe), crates.io reachable. gpui 0.3.0 compile probe launched.
+- **L6** — Probe results: `gpui 0.3.0` fails to compile on rustc 1.98.1 (`gpui-macros 0.3.0` uses the still-unstable `str::trim_prefix`, upstream issue #142312 class). `gpui 0.2.2` pulls `zed-async-tar → xattr 0.2.3`, which fails against current `libc` (no `ENOATTR` on Linux). Decision: bump the toolchain to stable 1.100.1 (latest available; `gpui 0.3.0` was published after it) and pin `rust-version` accordingly.
+- **L7** — Explore map received. Correction to S5 (was assuming pdf.js gave selection/search): the interface never wired pdf.js text layer, search, links or outline — `reader-pages.ts` uses only `getPage`, `getViewport`, `render`, `cleanup`, and `numPages`. So the reader port is parity of rendering + virtualization, not a viewer rewrite. Selection/search are new scope and are dropped from this migration.
+- **L8** — Compute guard requested by the user: at most one cargo invocation at a time, `CARGO_BUILD_JOBS=2` for every build, no background builds without notice.
+- **L9** — Toolchain updated to rustc/cargo 1.100.1 (`rust-version = "1.100"` in the workspace). `gpui 0.3.0` + `gpui_platform 0.3.0` compile. Fonts: the shipped woff2 subsets converted to static TTFs with fontTools (Inter 400/500/600 + Instrument Serif) into `crates/mirk-ui/assets/fonts/`.
+- **L10** — T2 done: `crates/mirk-i18n`, catalog generated from `web/src/lib/i18n.ts` (254 keys, en/es key-for-key), 7 tests green. Port note: the TS tests are the observed reference for these ports, so RED-first is replaced by parity against the transcribed catalogue; the tests pin key parity, placeholder parity and the error-sentence fallback.
+- **L11** — T1 blocked: `mirk-ui` builds and runs but no window maps (xwininfo shows nothing on X11). Delegated the diagnosis + T1 completion to a worker (surfaces `crates/mirk-ui/**`). Context backstop reached at 150k tokens: subsequent multi-step units go to workers, one at a time because of the single-cargo rule.
+- **L12** — T1 cause: `gpui_platform = "0.3.0"` with default features carries no Linux display backend, so `gpui_platform_linux` compiled with neither `wayland` nor `x11` and the app ran headless and silent. Fixed with `features = ["wayland"]`. `x11` additionally needs the system package `libxkbcommon-x11-dev` (links `-lxkbcommon-x11`); this host has only the runtime `.so.0` and sudo is not passwordless, so the committed build stays wayland-only and T13 carries the packaging declaration. The X11 path was still verified once with a temporary linker shim. On GNOME/Wayland mutter draws its own titlebar above the 44 px bar because no `zxdg_toplevel_decoration_manager_v1` global is advertised; `WindowDecorations::Client` is only honoured where the compositor implements that protocol. No backdrop-filter in GPUI: the bar paints glass + border only.

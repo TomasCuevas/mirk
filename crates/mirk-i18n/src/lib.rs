@@ -1,0 +1,246 @@
+//! The one string catalogue for the interface.
+//!
+//! Every word a person reads lives here, keyed, so no literal is scattered through a view and a second
+//! language is a table rather than a rewrite. English is the default; Spanish is the first real
+//! alternative. The catalogues are generated from `web/src/lib/i18n.ts` (`catalog.rs`) and pinned
+//! key-for-key by the tests in this crate.
+//!
+//! Interpolation is deliberately tiny — `{name}` placeholders only. A full i18n runtime (plurals,
+//! gender, ICU) is a later task; this is the smallest thing the interface needs.
+
+pub mod catalog;
+
+/// A language the interface has words for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Locale {
+    En,
+    Es,
+}
+
+/// The languages this build ships with. A check written against it cannot drift from [`Locale`].
+pub const LOCALES: [Locale; 2] = [Locale::En, Locale::Es];
+
+impl Locale {
+    /// The language's tag, the value the store records and the tray speaks.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Locale::En => "en",
+            Locale::Es => "es",
+        }
+    }
+
+    /// Whether `value` names a language this build knows.
+    ///
+    /// It takes anything on purpose: the value arrives from outside the interface — the stored setting,
+    /// which the desktop process also writes — so it has to be checked before a view uses it. An
+    /// unknown locale would render keys with no words behind them and leave the tray with no labels,
+    /// which is why "unknown" and "stored" are different answers.
+    pub fn parse(value: &str) -> Option<Locale> {
+        match value {
+            "en" => Some(Locale::En),
+            "es" => Some(Locale::Es),
+            _ => None,
+        }
+    }
+
+    /// A translator for this language.
+    pub const fn translate(self) -> Translate {
+        Translate { locale: self }
+    }
+}
+
+/// A template: the raw sentence with its `{placeholders}` still in it.
+fn template(locale: Locale, key: &str) -> Option<&'static str> {
+    match locale {
+        Locale::En => catalog::en(key),
+        Locale::Es => catalog::es(key),
+    }
+}
+
+/// The last resort for a key nobody named: the English template, or nothing at all.
+fn english(key: &str) -> Option<&'static str> {
+    catalog::en(key)
+}
+
+/// Looks a key up and interpolates its parameters. Missing keys come back as the key itself.
+#[derive(Clone, Copy)]
+pub struct Translate {
+    locale: Locale,
+}
+
+impl Translate {
+    /// The sentence `key` names, with no parameters substituted.
+    pub fn get(&self, key: &str) -> String {
+        self.with(key, &[])
+    }
+
+    /// The sentence `key` names, with `{name}` placeholders substituted from `params`.
+    ///
+    /// A placeholder with no matching parameter stays as it was written — the same rule the interface
+    /// has always had: a missing parameter is visible, not silently blanked.
+    pub fn with(&self, key: &str, params: &[(&str, &str)]) -> String {
+        let raw = template(self.locale, key)
+            .or_else(|| english(key))
+            .unwrap_or(key);
+        interpolate(raw, params)
+    }
+
+    /// The language this translator speaks.
+    pub const fn locale(&self) -> Locale {
+        self.locale
+    }
+
+    /// The sentence the catalogue holds for `code`, or the generic phrase.
+    ///
+    /// A missing, empty or unlisted code says `error.unknown` instead of showing the code or the raw
+    /// text: a person cannot act on `folder-imaginary`, and an English errno in the middle of a Spanish
+    /// sentence is exactly what this translation removes.
+    ///
+    /// "Listed" is asked of the shipping catalogue, never of a translator's output: a translator is
+    /// allowed to return the key, and inferring "unmapped" from that identity would turn every code into
+    /// the generic phrase wherever a translator is not the real one. Both catalogues hold the same keys,
+    /// so English is enough to decide membership.
+    pub fn error_sentence(&self, code: Option<&str>) -> String {
+        let fallback = format!("error.{}", UNKNOWN_ERROR_CODE);
+        match code {
+            None | Some("") => self.get(&fallback),
+            Some(code) => {
+                let key = format!("error.{code}");
+                if is_listed(&key) {
+                    self.get(&key)
+                } else {
+                    self.get(&fallback)
+                }
+            }
+        }
+    }
+}
+
+/// The catalogue's code for a failure nobody named.
+///
+/// It is `unknown` rather than a sentence because the code is what travels: the backend may use it too,
+/// and the closed list names this one as the fallback.
+pub const UNKNOWN_ERROR_CODE: &str = "unknown";
+
+/// Whether the shipping catalogue holds `key`.
+pub fn is_listed(key: &str) -> bool {
+    catalog::KEYS.contains(&key)
+}
+
+fn interpolate(template: &str, params: &[(&str, &str)]) -> String {
+    if params.is_empty() {
+        return template.to_string();
+    }
+    let mut out = String::with_capacity(template.len());
+    let bytes = template.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'{' {
+            if let Some(close) = template[index + 1..].find('}') {
+                let name = &template[index + 1..index + 1 + close];
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    let value = params
+                        .iter()
+                        .find(|(key, _)| *key == name)
+                        .map(|(_, value)| *value);
+                    match value {
+                        Some(value) => out.push_str(value),
+                        None => out.push_str(&template[index..index + close + 2]),
+                    }
+                    index += close + 2;
+                    continue;
+                }
+            }
+        }
+        let ch = template[index..].chars().next().expect("index is a char boundary");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys() -> &'static [&'static str] {
+        catalog::KEYS
+    }
+
+    #[test]
+    fn both_catalogues_hold_the_same_keys_and_no_empty_word() {
+        for key in keys() {
+            let en = catalog::en(key).unwrap_or_else(|| panic!("english misses {key}"));
+            let es = catalog::es(key).unwrap_or_else(|| panic!("spanish misses {key}"));
+            assert!(!en.trim().is_empty(), "empty english for {key}");
+            assert!(!es.trim().is_empty(), "empty spanish for {key}");
+        }
+        assert_eq!(keys().len(), 254, "the catalogue key count");
+    }
+
+    #[test]
+    fn every_placeholder_exists_in_both_languages() {
+        fn placeholders(value: &str) -> Vec<String> {
+            let mut found = Vec::new();
+            let mut rest = value;
+            while let Some(open) = rest.find('{') {
+                let after = &rest[open + 1..];
+                let Some(close) = after.find('}') else { break };
+                found.push(after[..close].to_string());
+                rest = &after[close + 1..];
+            }
+            found.sort();
+            found
+        }
+        for key in keys() {
+            let en = placeholders(catalog::en(key).unwrap());
+            let es = placeholders(catalog::es(key).unwrap());
+            assert_eq!(en, es, "placeholders differ for {key}");
+        }
+    }
+
+    #[test]
+    fn a_locale_is_only_what_this_build_ships() {
+        assert_eq!(Locale::parse("en"), Some(Locale::En));
+        assert_eq!(Locale::parse("es"), Some(Locale::Es));
+        assert_eq!(Locale::parse(""), None);
+        assert_eq!(Locale::parse("fr"), None);
+        assert_eq!(Locale::parse("EN"), None);
+    }
+
+    #[test]
+    fn a_key_with_no_words_comes_back_as_itself() {
+        assert_eq!(Locale::En.translate().get("no.such.key"), "no.such.key");
+        assert_eq!(Locale::Es.translate().get("no.such.key"), "no.such.key");
+    }
+
+    #[test]
+    fn placeholders_are_substituted_and_unknown_ones_stay() {
+        let t = Locale::Es.translate();
+        let sentence = t.with("settings.folders.removalMany", &[("count", "3")]);
+        assert!(sentence.contains('3'), "{sentence}");
+        assert!(!sentence.contains("{count}"), "{sentence}");
+
+        let partial = t.with("settings.folders.covered", &[]);
+        assert!(partial.contains("{folder}"), "{partial}");
+    }
+
+    #[test]
+    fn the_two_languages_say_different_words() {
+        let en = Locale::En.translate();
+        let es = Locale::Es.translate();
+        assert_eq!(en.get("nav.settings"), "Settings");
+        assert_eq!(es.get("nav.settings"), "Ajustes");
+        assert_ne!(en.get("app.outsideTauri"), es.get("app.outsideTauri"));
+    }
+
+    #[test]
+    fn an_unlisted_empty_or_missing_error_code_says_the_generic_phrase() {
+        let t = Locale::Es.translate();
+        let generic = t.get("error.unknown");
+        assert_eq!(t.error_sentence(Some("store-locked")), t.get("error.store-locked"));
+        assert_eq!(t.error_sentence(Some("folder-imaginary")), generic);
+        assert_eq!(t.error_sentence(Some("")), generic);
+        assert_eq!(t.error_sentence(None), generic);
+    }
+}

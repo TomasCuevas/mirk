@@ -6,6 +6,7 @@ members = [
     "crates/mirk-store",
     "crates/mirk-scan",
     "crates/mirk-desktop",
+    "crates/mirk-i18n",
 ]
 
 [workspace.package]
@@ -14,13 +15,14 @@ edition = "2021"
 license = "GPL-3.0"
 authors = ["Tomás Cuevas"]
 description = "Cross-platform PDF reading-progress tracker"
-rust-version = "1.80"
+rust-version = "1.100"
 
 [workspace.dependencies]
 mirk-core = { path = "crates/mirk-core" }
 mirk-platform = { path = "crates/mirk-platform" }
 mirk-store = { path = "crates/mirk-store" }
 mirk-scan = { path = "crates/mirk-scan" }
+mirk-i18n = { path = "crates/mirk-i18n" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 # `bundled` compiles SQLite from source, so no system `libsqlite3` is required at build or
