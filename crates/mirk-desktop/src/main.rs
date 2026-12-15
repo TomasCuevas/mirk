@@ -39,9 +39,8 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
-mod commands;
-mod layout;
-mod shell;
+use mirk_app::{commands, layout, shell};
+
 mod track;
 mod watch;
 

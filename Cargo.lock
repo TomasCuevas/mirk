@@ -4181,6 +4181,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mirk-app"
+version = "0.3.0"
+dependencies = [
+ "mirk-core",
+ "mirk-platform",
+ "mirk-scan",
+ "mirk-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mirk-core"
 version = "0.3.0"
 dependencies = [
@@ -4192,6 +4204,7 @@ name = "mirk-desktop"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "mirk-app",
  "mirk-core",
  "mirk-platform",
  "mirk-scan",

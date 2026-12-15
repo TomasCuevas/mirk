@@ -13,6 +13,9 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# The headless application layer: every command's decision lives here, wrapped in the thin
+# `#[tauri::command]` handlers in `src/main.rs`.
+mirk-app = { workspace = true }
 mirk-core = { workspace = true }
 mirk-platform = { workspace = true }
 mirk-store = { workspace = true }

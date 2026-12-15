@@ -5,6 +5,7 @@ members = [
     "crates/mirk-platform",
     "crates/mirk-store",
     "crates/mirk-scan",
+    "crates/mirk-app",
     "crates/mirk-desktop",
     "crates/mirk-i18n",
     "crates/mirk-library-model",
@@ -25,6 +26,7 @@ mirk-core = { path = "crates/mirk-core" }
 mirk-platform = { path = "crates/mirk-platform" }
 mirk-store = { path = "crates/mirk-store" }
 mirk-scan = { path = "crates/mirk-scan" }
+mirk-app = { path = "crates/mirk-app" }
 mirk-i18n = { path = "crates/mirk-i18n" }
 mirk-library-model = { path = "crates/mirk-library-model" }
 thiserror = "2"

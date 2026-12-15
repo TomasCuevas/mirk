@@ -1,0 +1,19 @@
+[package]
+name = "mirk-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The headless application layer the mirk shells share"
+
+[dependencies]
+mirk-core = { workspace = true }
+mirk-platform = { workspace = true }
+mirk-store = { workspace = true }
+mirk-scan = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+# The tests assert serialised shapes (the transient single-author `null`, the labelled failure view),
+# so they need `serde_json`. It is a workspace dependency already in `Cargo.lock`, so this adds no
+# crate to the graph and stays out of the library's own dependency list.
+serde_json = { workspace = true }
