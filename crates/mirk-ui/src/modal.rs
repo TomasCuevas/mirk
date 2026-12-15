@@ -6,9 +6,7 @@
 //! grey veil, and both the backdrop click and Escape dismiss it; focus moves into the dialog when it
 //! opens, which is what makes Escape reach it.
 //!
-//! The shell ports the component in T5; the first dialogs that open it arrive with the document editor
-//! and settings screens (T7/T9), so its items are unused until then.
-#![allow(dead_code)]
+//! The first dialog that opens it is the document editor (T7); settings confirmations follow (T9).
 
 use gpui::{App, FocusHandle, IntoElement, SharedString, Window, div, prelude::*, px};
 
@@ -39,6 +37,8 @@ impl ModalSize {
 
 /// A modal dialog waiting to be rendered over the shell.
 pub struct Modal {
+    /// The dialog's own name, so two dialogs open over each other keep distinct element ids.
+    pub id: String,
     /// The heading, already translated by the caller.
     pub title: String,
     /// Which of the two widths the content justifies.
@@ -48,9 +48,15 @@ pub struct Modal {
 }
 
 impl Modal {
-    /// Builds a dialog with its translated title and the focus handle it takes on opening.
-    pub fn new(title: impl Into<String>, size: ModalSize, focus_handle: FocusHandle) -> Self {
+    /// Builds a dialog with its own name, its translated title and the focus handle it takes on opening.
+    pub fn new(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        size: ModalSize,
+        focus_handle: FocusHandle,
+    ) -> Self {
         Self {
+            id: id.into(),
             title: title.into(),
             size,
             focus_handle,
@@ -58,6 +64,7 @@ impl Modal {
     }
 
     /// Moves focus into the dialog, so Escape and keyboard navigation stay inside it.
+    #[allow(dead_code)]
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus_handle.focus(window, cx);
     }
@@ -77,7 +84,7 @@ impl Modal {
         let close_from_key = on_close;
 
         div()
-            .id("modal-backdrop")
+            .id(SharedString::from(format!("{}-backdrop", self.id)))
             .absolute()
             .inset_0()
             .flex()
@@ -92,7 +99,7 @@ impl Modal {
             })
             .child(
                 div()
-                    .id("modal-dialog")
+                    .id(SharedString::from(format!("{}-dialog", self.id)))
                     .track_focus(&self.focus_handle)
                     .flex()
                     .flex_col()

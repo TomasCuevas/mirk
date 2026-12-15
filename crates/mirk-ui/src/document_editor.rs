@@ -1,0 +1,1160 @@
+//! The document editor (`BookGrid.svelte`'s modal): the reader's title, the author chips and the cover
+//! choice, in one dialog with two groups and two saves (R16, R31, R32).
+//!
+//! The drafts the reader is building and the values the store already holds are kept apart, so "is
+//! there something to save" has an answer (R18). Every rule — what a chip is, what a page field means,
+//! whether two page fields are the same cover — comes from `mirk-library-model`; this module holds the
+//! draft and states what the dialog says.
+
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui::{
+    AnchoredPositionMode, AnyElement, App, FocusHandle, IntoElement, ObjectFit, SharedString, Window,
+    anchored, deferred, div, img, point, prelude::*, px, svg,
+};
+use mirk_i18n::Translate;
+use mirk_library_model::library::{
+    CoverPageChoice, CoverSource, LibraryEntry, add_author_chip, author_choices, author_editor,
+    cover_editor, cover_page_from_input, cover_page_text, editor_entry, remove_author_chip,
+    same_cover_page, title_editor,
+};
+
+use crate::book_card;
+use crate::library_screen::WindowAction;
+use crate::modal::{Modal, ModalSize};
+use crate::text_input::{self, FieldKey, FieldKeyAction};
+use crate::theme;
+
+const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
+const ICON_CANCEL: &[u8] = include_bytes!("../assets/icons/close.svg");
+const ICON_TRASH: &[u8] = include_bytes!("../assets/icons/trash.svg");
+const ICON_UNDO: &[u8] = include_bytes!("../assets/icons/undo.svg");
+
+/// The editor's drafts and the values the store holds, with no window in them.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct EditorState {
+    /// The entry the editor opened on, kept as the fallback when the listing no longer names it.
+    pub opened: LibraryEntry,
+    /// The title field's draft.
+    pub draft: String,
+    /// The author chips, in the reader's order.
+    pub author_chips: Vec<String>,
+    /// The field where the next author arrives; not the value, so it is empty between names.
+    pub author_input: String,
+    /// The cover page field's draft, one-based.
+    pub cover_page_draft: String,
+    /// Whether the document has an image of the reader's to remove.
+    pub cover_has_image: bool,
+    /// Whether that image is the cover in force (R19).
+    pub cover_is_image: bool,
+    /// The title the store holds, what Save is compared against (R18).
+    pub saved_title: String,
+    /// The chips the store holds.
+    pub saved_chips: Vec<String>,
+    /// The cover page the store holds, as the field spells it.
+    pub saved_page: String,
+    /// The title group's error sentence, if the last attempt failed.
+    pub title_error: Option<String>,
+    /// The cover group's error sentence.
+    pub cover_error: Option<String>,
+    /// Whether the author field's list of offered names is open.
+    pub suggestions_open: bool,
+    /// The offered name the arrow keys are on, or `-1` for none.
+    pub highlighted: i64,
+    /// Whether the restore confirmation is open over the editor.
+    pub restore_open: bool,
+}
+
+impl EditorState {
+    /// Seeds the editor from the current listing entry rather than the card's snapshot (R32).
+    pub fn seed(entries: &[LibraryEntry], opened: &LibraryEntry) -> Self {
+        let current = editor_entry(entries, opened);
+        let title = title_editor(current);
+        let authors = author_editor(current);
+        let cover = cover_editor(current);
+        Self {
+            opened: current.clone(),
+            draft: title.value.clone(),
+            author_chips: authors.chips.clone(),
+            author_input: String::new(),
+            cover_page_draft: cover.page.clone(),
+            cover_has_image: cover.has_image,
+            cover_is_image: cover.source == CoverSource::Image,
+            saved_title: title.value,
+            saved_chips: authors.chips,
+            saved_page: cover.page,
+            title_error: None,
+            cover_error: None,
+            suggestions_open: false,
+            highlighted: -1,
+            restore_open: false,
+        }
+    }
+
+    /// The document the editor is about.
+    pub fn id(&self) -> i64 {
+        self.opened.id
+    }
+
+    /// The entry the editor shows: the current listing row when it is there, the opened one otherwise.
+    pub fn shown<'a>(&'a self, entries: &'a [LibraryEntry]) -> &'a LibraryEntry {
+        editor_entry(entries, &self.opened)
+    }
+
+    /// Whether the text group has something to save or discard (R18).
+    pub fn text_dirty(&self) -> bool {
+        self.draft != self.saved_title || self.author_chips != self.saved_chips
+    }
+
+    /// Whether the cover group has something to save (R19, R20).
+    pub fn cover_dirty(&self) -> bool {
+        !same_cover_page(Some(&self.cover_page_draft), Some(&self.saved_page)) || self.cover_is_image
+    }
+
+    /// The names the author field offers while the reader types (R16).
+    pub fn choices(&self, known: &[String]) -> Vec<String> {
+        author_choices(known, &self.author_input, &self.author_chips)
+    }
+
+    /// Adds one name to the chips; only an accepted name clears the field.
+    pub fn add_author(&mut self, name: &str) {
+        let result = add_author_chip(&self.author_chips, name);
+        if result.added {
+            self.author_chips = result.chips;
+            self.author_input.clear();
+        }
+    }
+
+    /// Takes one offered name: adds it as a chip and leaves the list unhighlighted.
+    pub fn pick_author(&mut self, name: &str) {
+        self.add_author(name);
+        self.highlighted = -1;
+    }
+
+    /// Removes one chip, keeping the rest in order.
+    pub fn remove_author(&mut self, name: &str) {
+        self.author_chips = remove_author_chip(&self.author_chips, name);
+    }
+
+    /// What one keystroke in the author field does; Enter adds a name and never saves the form.
+    pub fn author_key(&mut self, key: &FieldKey, known: &[String]) {
+        match key {
+            FieldKey::Up => {
+                let open = self.suggestions_open && !self.choices(known).is_empty();
+                self.highlighted = if open {
+                    (self.highlighted - 1).max(-1)
+                } else {
+                    -1
+                };
+            }
+            FieldKey::Down => {
+                let count = self.choices(known).len() as i64;
+                let open = self.suggestions_open && count > 0;
+                self.suggestions_open = true;
+                self.highlighted = if open {
+                    (self.highlighted + 1).min(count - 1)
+                } else {
+                    0
+                };
+            }
+            FieldKey::Escape => {
+                self.suggestions_open = false;
+                self.highlighted = -1;
+            }
+            FieldKey::Enter => {
+                let choices = self.choices(known);
+                let open = self.suggestions_open && !choices.is_empty();
+                let choice = if open && self.highlighted >= 0 {
+                    choices.get(self.highlighted as usize).cloned()
+                } else {
+                    None
+                };
+                match choice {
+                    Some(name) => self.pick_author(&name),
+                    None => {
+                        let typed = self.author_input.clone();
+                        self.add_author(&typed);
+                    }
+                }
+                self.suggestions_open = true;
+            }
+            FieldKey::Insert(_) | FieldKey::Backspace => {
+                crate::text_input::apply_field_key(&mut self.author_input, key);
+            }
+            FieldKey::None => {}
+        }
+    }
+
+    /// What one keystroke in the title field does.
+    pub fn title_key(&mut self, key: &FieldKey) {
+        crate::text_input::apply_field_key(&mut self.draft, key);
+    }
+
+    /// What one keystroke in the cover page field does.
+    pub fn page_key(&mut self, key: &FieldKey) {
+        crate::text_input::apply_field_key(&mut self.cover_page_draft, key);
+    }
+
+    /// The title and chips to send, or `None` when the title is blank, with the sentence set.
+    pub fn title_to_save(&mut self, t: &Translate) -> Option<(String, Vec<String>)> {
+        let value = self.draft.trim().to_string();
+        if value.is_empty() {
+            self.title_error = Some(t.get("card.titleBlank"));
+            return None;
+        }
+        Some((value, self.author_chips.clone()))
+    }
+
+    /// Records a title the store accepted, moving the baseline (R18).
+    pub fn accept_title(&mut self, title: String) {
+        self.saved_title = title;
+        self.saved_chips = self.author_chips.clone();
+    }
+
+    /// Cancelar: puts the text group's draft back to what the store holds, keeping the editor open.
+    pub fn discard_text(&mut self) {
+        self.draft = self.saved_title.clone();
+        self.author_chips = self.saved_chips.clone();
+        self.author_input.clear();
+        self.title_error = None;
+        self.suggestions_open = false;
+    }
+
+    /// The page choice the cover page field means, or `None` when it is refused, with the sentence set.
+    pub fn cover_page_choice(&mut self, t: &Translate) -> Option<Option<u32>> {
+        match cover_page_from_input(Some(&self.cover_page_draft)) {
+            CoverPageChoice::Page(page) => Some(page),
+            CoverPageChoice::Invalid => {
+                self.cover_error = Some(t.get("card.coverPageInvalid"));
+                None
+            }
+        }
+    }
+
+    /// Records the page the store accepted, in the field's canonical spelling (R20).
+    pub fn accept_cover_page(&mut self, page: Option<u32>) {
+        let accepted = cover_page_text(page);
+        self.saved_page = accepted.clone();
+        self.cover_page_draft = accepted;
+        self.cover_is_image = false;
+    }
+
+    /// Records what a cover image action left behind.
+    pub fn accept_cover_image(&mut self, has: bool, active: bool) {
+        self.cover_has_image = has;
+        self.cover_is_image = active;
+    }
+
+    /// The sentence that says what the cover IS before saying how to change it (R18).
+    pub fn cover_current_line(&self, t: &Translate) -> String {
+        if self.cover_is_image {
+            return t.get("card.coverCurrentImage");
+        }
+        let saved = self.saved_page.trim();
+        let page = if saved.is_empty() { "1" } else { saved };
+        t.with("card.coverCurrentPage", &[("page", page)])
+    }
+}
+
+/// The editor as the shell holds it: the state and the focus handles its fields use.
+pub struct Editor {
+    /// The drafts and the store's baselines.
+    pub state: EditorState,
+    /// The dialog's own focus handle, so Escape reaches it.
+    pub modal_focus: FocusHandle,
+    /// The restore confirmation's focus handle.
+    pub restore_focus: FocusHandle,
+    /// The title field's focus handle.
+    pub title_focus: FocusHandle,
+    /// The author field's focus handle.
+    pub author_focus: FocusHandle,
+    /// The cover page field's focus handle.
+    pub page_focus: FocusHandle,
+}
+
+impl Editor {
+    /// Opens the editor for one card, seeding from the current listing entry.
+    pub fn open(entries: &[LibraryEntry], opened: &LibraryEntry, cx: &App) -> Self {
+        Self {
+            state: EditorState::seed(entries, opened),
+            modal_focus: cx.focus_handle(),
+            restore_focus: cx.focus_handle(),
+            title_focus: cx.focus_handle(),
+            author_focus: cx.focus_handle(),
+            page_focus: cx.focus_handle(),
+        }
+    }
+}
+
+/// What the editor's controls do in the shell.
+pub struct EditorActions {
+    /// Closes the editor.
+    pub close: WindowAction,
+    /// Focuses the title field.
+    pub title_focus: WindowAction,
+    /// One keystroke in the title field.
+    pub title_key: FieldKeyAction,
+    /// Saves the title and the chips in one command.
+    pub save_title: WindowAction,
+    /// Discards the text group's draft.
+    pub discard_text: WindowAction,
+    /// Asks before restoring the document's own title.
+    pub ask_restore: WindowAction,
+    /// Dismisses the restore confirmation.
+    pub cancel_restore: WindowAction,
+    /// Confirms the restore.
+    pub confirm_restore: WindowAction,
+    /// Focuses the author field and opens its list.
+    pub author_focus: WindowAction,
+    /// One keystroke in the author field.
+    pub author_key: FieldKeyAction,
+    /// Adds one offered name from the list.
+    pub pick_author: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    /// Removes one chip.
+    pub remove_author: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    /// Focuses the cover page field.
+    pub page_focus: WindowAction,
+    /// One keystroke in the cover page field.
+    pub page_key: FieldKeyAction,
+    /// Saves the cover page.
+    pub save_page: WindowAction,
+    /// Brings the stored image back as the cover.
+    pub use_image: WindowAction,
+    /// Removes the stored image.
+    pub remove_image: WindowAction,
+}
+
+/// The width the editor's fields have inside the dialog, at one measured window width.
+///
+/// The wide dialog caps at [`ModalSize::Wide`] and the backdrop around it pads both sides, so the
+/// content width is the window minus the backdrop less the dialog's own padding.
+pub fn dialog_content_width(window_width: Option<f64>) -> f32 {
+    let window = window_width.unwrap_or(634.0).max(0.0) as f32;
+    let backdrop = (window - 2.0 * theme::space_4().as_f32()).max(0.0);
+    let dialog = backdrop.min(ModalSize::Wide.max_width());
+    (dialog - 2.0 * theme::space_4().as_f32()).max(0.0)
+}
+
+/// The dialogs the editor draws, in painting order: the form, and the restore confirmation over it
+/// when the reader asked for one.
+pub fn modals(
+    editor: &Editor,
+    entries: &[LibraryEntry],
+    known_authors: &[String],
+    covers_dir: Option<&Path>,
+    window_width: Option<f64>,
+    t: Translate,
+    actions: &EditorActions,
+    window: &Window,
+) -> Vec<AnyElement> {
+    let state = &editor.state;
+    let shown = state.shown(entries);
+    let title = title_editor(shown);
+    let authors = author_editor(shown);
+    let content_width = dialog_content_width(window_width);
+
+    let modal = Modal::new(
+        "document-editor",
+        t.get("card.documentEditor"),
+        ModalSize::Wide,
+        editor.modal_focus.clone(),
+    );
+
+    // ---- the text group: title and authors, committed together (R16, R31, R42) ----
+    let title_label_key = if title.yours {
+        "card.titleLabelYours"
+    } else {
+        "card.titleLabel"
+    };
+    let title_label = t.get(title_label_key);
+    let title_field = text_input::render_field(
+        SharedString::from("editor-title"),
+        &state.draft,
+        None,
+        SharedString::from(title_label.clone()),
+        &editor.title_focus,
+        editor.title_focus.is_focused(window),
+        actions.title_focus.clone(),
+        actions.title_key.clone(),
+    );
+    let mut title_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.4))
+        .child(div().flex_1().min_w(px(0.0)).child(title_field));
+    if title.yours {
+        let ask = actions.ask_restore.clone();
+        title_row = title_row.child(
+            div()
+                .id("editor-restore")
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(32.0))
+                .h(px(32.0))
+                .border_1()
+                .border_color(theme::line())
+                .rounded(theme::r_sm())
+                .bg(theme::surface_1())
+                .text_color(theme::fg_muted())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+                .aria_label(SharedString::from(t.get("card.titleRestore")))
+                .on_click(move |_event, window, cx| ask(window, cx))
+                .child(svg().data(ICON_UNDO).size(px(14.0))),
+        );
+    }
+
+    let mut text_group = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.8))
+        .child(group_heading(t.get("card.editorText")))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.8))
+                .child(field_label(title_label))
+                .child(title_row),
+        );
+    if let Some(error) = state.title_error.clone() {
+        text_group = text_group.child(alert_line(error));
+    }
+
+    // The author chips ARE the value (R42/U30): the field below only says how the next one gets in.
+    let author_label_key = if authors.yours {
+        "card.authorLabelYours"
+    } else {
+        "card.authorLabel"
+    };
+    let mut author_block = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.8))
+        .child(field_label(t.get(author_label_key)));
+    if !state.author_chips.is_empty() {
+        let mut chips = div().flex().flex_row().flex_wrap().gap(px(4.8));
+        for (index, name) in state.author_chips.iter().enumerate() {
+            let remove = actions.remove_author.clone();
+            let remove_name = name.clone();
+            chips = chips.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.8))
+                    .py(px(3.2))
+                    .pl(px(8.0))
+                    .pr(px(3.2))
+                    .border_1()
+                    .border_color(theme::line())
+                    .rounded_full()
+                    .bg(theme::surface_2())
+                    .text_size(theme::text_xs())
+                    .text_color(theme::fg())
+                    .child(SharedString::from(name.clone()))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("editor-chip-remove-{index}")))
+                            .px(px(5.6))
+                            .rounded_full()
+                            .text_color(theme::fg_muted())
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_3()).text_color(theme::fg()))
+                            .aria_label(SharedString::from(t.with(
+                                "card.authorRemove",
+                                &[("author", name)],
+                            )))
+                            .on_click(move |_event, window, cx| remove(&remove_name, window, cx))
+                            .child(SharedString::from("×")),
+                    ),
+            );
+        }
+        author_block = author_block.child(chips);
+    }
+
+    let author_placeholder = t.get("card.authorAddPlaceholder");
+    let author_field = text_input::render_field(
+        SharedString::from("editor-author"),
+        &state.author_input,
+        Some(&author_placeholder),
+        SharedString::from(t.get("card.authorAdd")),
+        &editor.author_focus,
+        editor.author_focus.is_focused(window),
+        actions.author_focus.clone(),
+        actions.author_key.clone(),
+    );
+    let mut combobox = div().relative().w_full().child(author_field);
+
+    let choices = state.choices(known_authors);
+    if state.suggestions_open && !choices.is_empty() && !state.restore_open {
+        let mut list = div()
+            .id("editor-author-choices")
+            .flex()
+            .flex_col()
+            .gap(px(1.6))
+            .p(px(3.2))
+            .w(px(content_width))
+            .max_h(px(144.0))
+            .overflow_y_scroll()
+            .border_1()
+            .border_color(theme::glass_border())
+            .rounded(theme::r_md())
+            .bg(theme::menu_bg())
+            .shadow(theme::menu_shadow())
+            .occlude();
+        for (index, choice) in choices.iter().enumerate() {
+            let pick = actions.pick_author.clone();
+            let name = choice.clone();
+            let highlighted = index as i64 == state.highlighted;
+            let mut row = div()
+                .id(SharedString::from(format!("editor-author-choice-{index}")))
+                .px(px(8.8))
+                .py(px(5.6))
+                .rounded(theme::r_xs())
+                .text_size(theme::text_sm())
+                .text_color(theme::fg())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::menu_row_hover()))
+                .on_click(move |_event, window, cx| pick(&name, window, cx))
+                .child(SharedString::from(choice.clone()));
+            if highlighted {
+                row = row.bg(theme::menu_row_hover());
+            }
+            list = list.child(row);
+        }
+        combobox = combobox.child(deferred(
+            anchored()
+                .position_mode(AnchoredPositionMode::Local)
+                .position(point(px(0.0), px(44.0)))
+                .snap_to_window_with_margin(px(8.0))
+                .child(list),
+        ));
+    }
+
+    author_block = author_block
+        .child(combobox)
+        .child(hint_line(t.get("card.authorHint")));
+    text_group = text_group.child(author_block);
+
+    if state.text_dirty() {
+        text_group = text_group.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(6.4))
+                .child(action_button(
+                    "editor-discard-text",
+                    t.get("card.titleCancel"),
+                    ICON_CANCEL,
+                    ActionKind::Secondary,
+                    actions.discard_text.clone(),
+                ))
+                .child(action_button(
+                    "editor-save-text",
+                    t.get("card.titleSave"),
+                    ICON_CHECK,
+                    ActionKind::Primary,
+                    actions.save_title.clone(),
+                )),
+        );
+    }
+
+    // ---- the cover group (R32) ----
+    let preview: AnyElement = match book_card::cover_path(shown, covers_dir) {
+        Some(path) => img(path)
+            .w_full()
+            .h_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => div()
+            .text_size(theme::text_xs())
+            .text_color(theme::fg_subtle())
+            .text_center()
+            .child(SharedString::from(t.get("card.cover")))
+            .into_any_element(),
+    };
+    let mut cover_group = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.8))
+        .mt(px(5.6))
+        .pt(px(13.6))
+        .border_t_1()
+        .border_color(theme::line())
+        .child(group_heading(t.get("card.coverEditor")))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(12.8))
+                .child(
+                    div()
+                        .id("editor-cover-preview")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(70.4))
+                        .aspect_ratio(9.0 / 11.0)
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(theme::line())
+                        .rounded(theme::r_md())
+                        .bg(theme::surface_1())
+                        .aria_label(SharedString::from(t.get("card.coverPreview")))
+                        .child(preview),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(6.4))
+                        .child(
+                            div()
+                                .text_size(theme::text_sm())
+                                .text_color(theme::fg())
+                                .child(SharedString::from(state.cover_current_line(&t))),
+                        )
+                        .child(hint_line(t.get("card.coverSourceHint"))),
+                ),
+        );
+    if let Some(error) = state.cover_error.clone() {
+        cover_group = cover_group.child(alert_line(error));
+    }
+
+    // The page option.
+    let page_label = t.get("card.coverPageLabel");
+    let page_field = text_input::render_field(
+        SharedString::from("editor-cover-page"),
+        &state.cover_page_draft,
+        None,
+        SharedString::from(page_label.clone()),
+        &editor.page_focus,
+        editor.page_focus.is_focused(window),
+        actions.page_focus.clone(),
+        actions.page_key.clone(),
+    );
+    let mut page_option = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.4))
+        .pt(px(10.4))
+        .border_t_1()
+        .border_color(theme::line())
+        .child(option_heading(t.get("card.coverPageSection")))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.8))
+                .child(field_label(page_label))
+                .child(page_field),
+        )
+        .child(hint_line(t.get("card.coverPageHint")));
+    if state.cover_dirty() {
+        page_option = page_option.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(6.4))
+                .child(action_button(
+                    "editor-save-cover-page",
+                    t.get("card.coverPageSave"),
+                    ICON_CHECK,
+                    ActionKind::Secondary,
+                    actions.save_page.clone(),
+                )),
+        );
+    }
+    cover_group = cover_group.child(page_option);
+
+    // The image option. Choosing an image needs the native dialog, which arrives with T12, so the
+    // affordance is hidden until then rather than drawn as a disabled control the catalogue has no
+    // reason sentence for.
+    let mut image_actions = div().flex().flex_row().flex_wrap().gap(px(6.4));
+    if state.cover_has_image && !state.cover_is_image {
+        image_actions = image_actions.child(action_button(
+            "editor-use-cover-image",
+            t.get("card.coverUseImage"),
+            ICON_CHECK,
+            ActionKind::Secondary,
+            actions.use_image.clone(),
+        ));
+    }
+    if state.cover_has_image {
+        image_actions = image_actions.child(action_button(
+            "editor-remove-cover-image",
+            t.get("card.coverRemoveImage"),
+            ICON_TRASH,
+            ActionKind::Danger,
+            actions.remove_image.clone(),
+        ));
+    }
+    cover_group = cover_group.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.4))
+            .pt(px(10.4))
+            .border_t_1()
+            .border_color(theme::line())
+            .child(option_heading(t.get("card.coverImageSection")))
+            .child(image_actions),
+    );
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.8))
+        .child(text_group)
+        .child(cover_group);
+
+    let close = actions.close.clone();
+    let mut rendered = vec![modal
+        .render(move |window, cx| close(window, cx), body)
+        .into_any_element()];
+
+    if state.restore_open {
+        let restore = Modal::new(
+            "document-restore",
+            t.get("card.restoreConfirmTitle"),
+            ModalSize::Narrow,
+            editor.restore_focus.clone(),
+        );
+        let restore_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(9.6))
+            .child(
+                div()
+                    .text_size(theme::text_sm())
+                    .line_height(px(19.5))
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(t.get("card.restoreConfirmBody"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(6.4))
+                    .child(action_button(
+                        "editor-cancel-restore",
+                        t.get("card.titleCancel"),
+                        ICON_CANCEL,
+                        ActionKind::Secondary,
+                        actions.cancel_restore.clone(),
+                    ))
+                    .child(action_button(
+                        "editor-confirm-restore",
+                        t.get("card.restoreConfirmAction"),
+                        ICON_CHECK,
+                        ActionKind::Primary,
+                        actions.confirm_restore.clone(),
+                    )),
+            );
+        let close_restore = actions.cancel_restore.clone();
+        rendered.push(
+            restore
+                .render(move |window, cx| close_restore(window, cx), restore_body)
+                .into_any_element(),
+        );
+    }
+
+    rendered
+}
+
+/// A group's own name inside the editor (R16).
+fn group_heading(text: String) -> impl IntoElement {
+    div()
+        .text_size(theme::text_xs())
+        .font_weight(theme::weight_semibold())
+        .text_color(theme::fg_subtle())
+        .child(SharedString::from(text.to_uppercase()))
+}
+
+/// The small label above one field.
+fn field_label(text: String) -> impl IntoElement {
+    div()
+        .text_size(theme::text_xs())
+        .text_color(theme::fg_subtle())
+        .child(SharedString::from(text))
+}
+
+/// A block's name inside the cover half of the editor.
+fn option_heading(text: String) -> impl IntoElement {
+    div()
+        .text_size(theme::text_xs())
+        .font_weight(theme::weight_semibold())
+        .text_color(theme::fg_muted())
+        .child(SharedString::from(text))
+}
+
+/// The sentence under a field that says what filling it means.
+fn hint_line(text: String) -> impl IntoElement {
+    div()
+        .text_size(theme::text_xs())
+        .text_color(theme::fg_subtle())
+        .child(SharedString::from(text))
+}
+
+/// One group's error sentence.
+fn alert_line(text: String) -> impl IntoElement {
+    div()
+        .text_size(theme::text_xs())
+        .text_color(theme::danger())
+        .child(SharedString::from(text))
+}
+
+/// The three weights an editor button carries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionKind {
+    /// A secondary action: it sits on its own surface.
+    Secondary,
+    /// The one loud control in the dialog.
+    Primary,
+    /// A removal, which reads in the danger colour.
+    Danger,
+}
+
+/// One button of the editor: a drawing and a word, so the five actions need not be read to be told
+/// apart.
+fn action_button(
+    id: &str,
+    label: String,
+    icon: &'static [u8],
+    kind: ActionKind,
+    on_click: WindowAction,
+) -> impl IntoElement {
+    let base = div()
+        .id(SharedString::from(id.to_string()))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .min_h(px(40.0))
+        .gap(px(5.6))
+        .px(px(11.2))
+        .py(px(6.4))
+        .border_1()
+        .rounded(theme::r_sm())
+        .text_size(theme::text_sm())
+        .cursor_pointer()
+        .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(svg().data(icon).size(px(13.0)))
+        .child(SharedString::from(label));
+    match kind {
+        ActionKind::Secondary => base
+            .border_color(theme::line())
+            .bg(theme::surface_1())
+            .text_color(theme::fg())
+            .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong())),
+        ActionKind::Primary => base
+            .border_color(gpui::transparent_black())
+            .bg(theme::fg())
+            .text_color(theme::fg_on_loud())
+            .font_weight(theme::weight_medium())
+            .hover(|style| style.bg(theme::primary_hover())),
+        ActionKind::Danger => base
+            .border_color(theme::line())
+            .bg(theme::surface_1())
+            .text_color(theme::danger())
+            .hover(|style| {
+                style
+                    .border_color(theme::danger_hover_border())
+                    .bg(theme::danger_hover_bg())
+            }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirk_i18n::Locale;
+    use mirk_library_model::library::CoverSource;
+
+    fn english() -> Translate {
+        Locale::En.translate()
+    }
+
+    fn document(id: i64, title: &str) -> LibraryEntry {
+        LibraryEntry {
+            id,
+            path: format!("/library/{id}.pdf"),
+            title: title.to_string(),
+            user_title: None,
+            authors: vec!["Ursula K. Le Guin".to_string()],
+            reader_authors: Vec::new(),
+            pages: Some(200),
+            progress: None,
+            cover_page: None,
+            cover_image: None,
+            cover_source: None,
+        }
+    }
+
+    #[test]
+    fn seeds_from_the_current_listing_entry_and_starts_clean() {
+        let fresh = document(7, "The Dispossessed");
+        // The card's snapshot is stale: another screen already set a title, a chip and a cover page.
+        let mut snapshot = fresh.clone();
+        snapshot.title = "The Dispossessed".to_string();
+        let mut current = fresh.clone();
+        current.title = "Los desposeídos".to_string();
+        current.user_title = Some("Los desposeídos".to_string());
+        current.reader_authors = vec!["Ursula K. Le Guin".to_string(), "Ada".to_string()];
+        current.cover_page = Some(3);
+        current.cover_source = Some(CoverSource::Page);
+
+        let state = EditorState::seed(&[current.clone()], &snapshot);
+        assert_eq!(state.draft, "Los desposeídos");
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin", "Ada"]);
+        assert_eq!(state.cover_page_draft, "4");
+        assert_eq!(state.saved_page, "4");
+        assert!(!state.cover_is_image);
+        assert!(!state.cover_has_image);
+        // R18: untouched is clean, whether opened by a click or seeded by a test.
+        assert!(!state.text_dirty());
+        assert!(!state.cover_dirty());
+        assert_eq!(state.shown(&[current]).cover_page, Some(3));
+    }
+
+    #[test]
+    fn keeps_the_opened_entry_when_the_listing_no_longer_names_it() {
+        let opened = document(7, "Opened");
+        let state = EditorState::seed(&[], &opened);
+        assert_eq!(state.shown(&[document(8, "Other")]).id, 7);
+    }
+
+    #[test]
+    fn refuses_a_blank_title_with_the_sentence_and_keeps_the_draft() {
+        let t = english();
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+
+        state.draft = "   ".to_string();
+        assert_eq!(state.title_to_save(&t), None);
+        assert_eq!(state.title_error, Some("A title cannot be empty.".to_string()));
+        assert_eq!(state.saved_title, "Original");
+        assert!(state.text_dirty());
+
+        // The trimmed title and the chips travel together in one answer.
+        state.draft = "  Mine  ".to_string();
+        state.add_author("Ada");
+        assert_eq!(
+            state.title_to_save(&t),
+            Some((
+                "Mine".to_string(),
+                vec!["Ursula K. Le Guin".to_string(), "Ada".to_string()]
+            ))
+        );
+        state.draft = "Mine".to_string();
+        state.accept_title("Mine".to_string());
+        assert!(!state.text_dirty());
+        assert_eq!(state.saved_title, "Mine");
+    }
+
+    #[test]
+    fn refuses_a_blank_and_a_duplicate_author_and_keeps_what_was_typed() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        state.author_chips = vec!["Ada".to_string()];
+        state.saved_chips = vec!["Ada".to_string()];
+        // A duplicate compared trimmed and case-insensitively is refused, and the field keeps the text.
+        state.author_input = "  ada ".to_string();
+        state.add_author(&state.author_input.clone());
+        assert_eq!(state.author_chips, ["Ada"]);
+        assert_eq!(state.author_input, "  ada ");
+
+        // A blank is refused the same way.
+        state.author_input = "   ".to_string();
+        state.add_author("   ");
+        assert_eq!(state.author_chips, ["Ada"]);
+        assert_eq!(state.author_input, "   ");
+
+        // An accepted name arrives trimmed, appends at the end and clears the field.
+        state.author_input = "  Ursula K. Le Guin ".to_string();
+        state.add_author("  Ursula K. Le Guin ");
+        assert_eq!(state.author_chips, ["Ada", "Ursula K. Le Guin"]);
+        assert!(state.author_input.is_empty());
+        assert!(state.text_dirty());
+
+        // Removing keeps the rest in order; an empty chip list is a legitimate value.
+        state.remove_author("Ada");
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin"]);
+        state.remove_author("Ursula K. Le Guin");
+        assert!(state.author_chips.is_empty());
+        assert!(state.text_dirty());
+    }
+
+    #[test]
+    fn narrows_the_offered_names_and_offers_a_removed_name_again() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let known = vec![
+            "Ada".to_string(),
+            "Ursula K. Le Guin".to_string(),
+            "Carl Sagan".to_string(),
+        ];
+        // A name already on the list is not offered: the seeded chip is the document's own author.
+        assert_eq!(state.choices(&known), ["Ada", "Carl Sagan"]);
+        state.author_input = "sa".to_string();
+        assert_eq!(state.choices(&known), ["Carl Sagan"]);
+        state.author_input.clear();
+        // Choosing removes it from the list; removing the chip offers it again (L70).
+        state.pick_author("Ada");
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin", "Ada"]);
+        assert_eq!(state.choices(&known), ["Carl Sagan"]);
+        state.remove_author("Ada");
+        assert!(state.choices(&known).contains(&"Ada".to_string()));
+    }
+
+    #[test]
+    fn takes_the_highlighted_name_with_the_arrows_and_enter() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let known = vec!["Ada".to_string(), "Carl Sagan".to_string()];
+
+        // An arrow key opens the list and lands on its first name.
+        assert!(!state.suggestions_open);
+        state.author_key(&FieldKey::Down, &known);
+        assert!(state.suggestions_open);
+        assert_eq!(state.highlighted, 0);
+        state.author_key(&FieldKey::Down, &known);
+        assert_eq!(state.highlighted, 1);
+        state.author_key(&FieldKey::Down, &known);
+        assert_eq!(state.highlighted, 1);
+        state.author_key(&FieldKey::Enter, &known);
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin", "Carl Sagan"]);
+        assert!(state.suggestions_open);
+
+        // With no highlight, Enter adds what the reader typed.
+        state.author_key(&FieldKey::Escape, &known);
+        assert!(!state.suggestions_open);
+        assert_eq!(state.highlighted, -1);
+        state.author_key(&FieldKey::Insert("Typed".to_string()), &known);
+        state.author_key(&FieldKey::Enter, &known);
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin", "Carl Sagan", "Typed"]);
+        assert!(state.suggestions_open);
+    }
+
+    #[test]
+    fn discards_the_draft_and_keeps_the_editor_open() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        state.draft = "Changed".to_string();
+        state.author_chips = vec!["Mine".to_string()];
+        state.author_input = "half".to_string();
+        state.title_error = Some("boom".to_string());
+        state.suggestions_open = true;
+
+        state.discard_text();
+        assert_eq!(state.draft, "Original");
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin"]);
+        assert!(state.author_input.is_empty());
+        assert!(state.title_error.is_none());
+        assert!(!state.suggestions_open);
+        assert!(!state.text_dirty());
+    }
+
+    #[test]
+    fn refuses_a_page_that_is_not_a_positive_whole_number() {
+        let t = english();
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+
+        for bad in ["0", "abc", "-2", "3.5"] {
+            state.cover_page_draft = bad.to_string();
+            assert_eq!(state.cover_page_choice(&t), None, "{bad}");
+            assert_eq!(
+                state.cover_error,
+                Some("A page is a whole number from 1.".to_string()),
+                "{bad}"
+            );
+        }
+        // Empty is the default cover, a legitimate choice rather than an error.
+        state.cover_page_draft.clear();
+        assert_eq!(state.cover_page_choice(&t), Some(None));
+        state.cover_page_draft = "03".to_string();
+        assert_eq!(state.cover_page_choice(&t), Some(Some(2)));
+    }
+
+    #[test]
+    fn canonicalises_the_accepted_page_and_clears_the_page_button() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        // The default cover is the first page, which the field states as "1" and compares as a cover.
+        assert_eq!(state.cover_page_draft, "1");
+        assert_eq!(state.saved_page, "1");
+        assert!(!state.cover_dirty());
+
+        state.cover_page_draft = "03".to_string();
+        assert!(state.cover_dirty());
+        state.accept_cover_page(Some(2));
+        assert_eq!(state.cover_page_draft, "3");
+        assert_eq!(state.saved_page, "3");
+        assert!(!state.cover_dirty());
+
+        // Back to the default: the store's choice is the first page and the field is empty.
+        state.cover_page_draft = "1".to_string();
+        state.accept_cover_page(None);
+        assert_eq!(state.saved_page, "");
+        assert_eq!(state.cover_page_draft, "");
+        assert!(!state.cover_dirty());
+    }
+
+    #[test]
+    fn offers_the_page_again_while_the_image_is_the_cover() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        // The image is stored AND is the cover: the page button is worth offering (R19).
+        state.accept_cover_image(true, true);
+        assert!(state.cover_has_image);
+        assert!(state.cover_is_image);
+        assert!(state.cover_dirty());
+        // Accepting a page makes the page the cover; the image is still stored.
+        state.accept_cover_page(Some(4));
+        assert!(state.cover_has_image);
+        assert!(!state.cover_is_image);
+        assert!(!state.cover_dirty());
+        // Removing the image leaves neither fact standing.
+        state.accept_cover_image(false, false);
+        assert!(!state.cover_has_image);
+        assert!(!state.cover_is_image);
+    }
+
+    #[test]
+    fn measures_the_dialogs_fields_inside_its_own_padding() {
+        // The 634 px window is wider than the 576 px cap, so the dialog holds the cap's content.
+        assert!((dialog_content_width(Some(634.0)) - 544.0).abs() < 0.01);
+        // A wider window changes nothing: the dialog caps rather than stretching a single column.
+        assert!((dialog_content_width(Some(1920.0)) - 544.0).abs() < 0.01);
+        // A window narrower than the cap still gets a dialog that fits it.
+        assert!((dialog_content_width(Some(430.0)) - 366.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn states_which_cover_is_in_force() {
+        let t = english();
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        // The default page is stated as page 1.
+        assert_eq!(state.cover_current_line(&t), "Now: page 1 of the document.");
+        state.accept_cover_page(Some(3));
+        assert_eq!(state.cover_current_line(&t), "Now: page 4 of the document.");
+        state.accept_cover_image(true, true);
+        assert_eq!(state.cover_current_line(&t), "Now: an image of yours.");
+    }
+}

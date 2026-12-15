@@ -121,6 +121,53 @@ pub fn carousel_arrow_bg() -> Rgba {
     rgba(0x0d0321c7)
 }
 
+/// The ground a form field sits on: 6 % white over whatever is behind it (`LibraryScreen.svelte`).
+pub fn field_bg() -> Rgba {
+    rgba(0xffffff0f)
+}
+
+/// The dense pane a list of choices opens on (L6): it has to end the layer, not tint it.
+pub fn menu_bg() -> Rgba {
+    rgba(0x0c0818f5)
+}
+
+/// The row the pointer or the arrow keys are on inside a list of choices.
+pub fn menu_row_hover() -> Rgba {
+    rgba(0xffffff1f)
+}
+
+/// The primary action's own hover: the editor's `#fbf7ff` in `BookGrid.svelte`.
+pub fn primary_hover() -> Rgba {
+    rgb(0xfbf7ff)
+}
+
+/// The loud pill's hover in Biblioteca: 88 % white over the canvas.
+pub fn loud_pill_hover() -> Rgba {
+    rgba(0xffffffe0)
+}
+
+/// The destructive action's hover ground: 12 % of the danger hue (`BookGrid.svelte` `.action.danger`).
+pub fn danger_hover_bg() -> Rgba {
+    rgba(0xff5c7a1f)
+}
+
+/// The destructive action's hover edge: 40 % of the danger hue.
+pub fn danger_hover_border() -> Rgba {
+    rgba(0xff5c7a66)
+}
+
+/// The soft lift under a list of choices (`BookGrid.svelte` `.choices`).
+pub fn menu_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.0), px(14.0), rgba(0x0000008c).into()).blur_radius(px(36.0))]
+}
+
+/// The current page pill's own glow in Biblioteca's pager.
+pub fn current_page_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.0), px(0.0), rgba(0xc47aa838).into()).blur_radius(px(16.0)),
+    ]
+}
+
 pub fn modal_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow::new(px(0.0), px(30.0), rgba(0x04020a8c).into()).blur_radius(px(80.0)),
