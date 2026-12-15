@@ -12,6 +12,7 @@ mod home_screen;
 mod library_screen;
 mod modal;
 mod navbar;
+mod reader;
 mod settings_app_screen;
 mod settings_library_screen;
 mod settings_screen;
@@ -28,7 +29,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ScrollHandle, SharedString, Task, TitlebarOptions,
+    AnyElement, App, Bounds, Context, Div, ScrollHandle, Task, TitlebarOptions,
     WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, point, prelude::*, px,
     size,
 };
@@ -42,7 +43,7 @@ use mirk_library_model::library::{
 use mirk_library_model::suggestions::SuggestionSort;
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
-use mirk_ui_model::window::{NavMode, WindowLayout};
+use mirk_ui_model::window::{NavMode, ReaderFit, WindowLayout, reader_wide_mode};
 
 use crate::book_card::CardAction;
 use crate::document_editor::{Editor, EditorActions};
@@ -73,6 +74,8 @@ pub struct Shell {
     editor: Option<Editor>,
     /// The shell's one scrolling container, so turning a library page can return to the top (L73).
     screen_scroller: ScrollHandle,
+    /// The open document's reader, or `None` while no document has the window (T10C).
+    reader: Option<reader::Reader>,
     /// The fifteen-second refresh loop, kept alive with the window.
     _refresh_task: Task<()>,
 }
@@ -140,6 +143,7 @@ impl Shell {
             settings_library: settings_library_screen::SettingsLibraryState::new(cx),
             editor: None,
             screen_scroller: ScrollHandle::new(),
+            reader: None,
             _refresh_task: refresh,
         }
     }
@@ -169,10 +173,10 @@ impl Shell {
 
         let on_open_document: CardAction = Rc::new({
             let weak = weak.clone();
-            move |entry: &LibraryEntry, _window: &mut Window, cx: &mut App| {
+            move |entry: &LibraryEntry, window: &mut Window, cx: &mut App| {
                 let entry = entry.clone();
                 weak.update(cx, |shell, cx| {
-                    shell.state.open_document(entry);
+                    shell.open_reader(entry, window, cx);
                     cx.notify();
                 })
                 .ok();
@@ -638,6 +642,397 @@ impl Shell {
             })
             .detach();
         }
+    }
+
+    /// Opens one document in the reader: reads the stored page and zoom, takes the focus for the page
+    /// surface and starts reading the document's geometry on a worker thread.
+    fn open_reader(&mut self, entry: LibraryEntry, window: &mut Window, cx: &mut Context<Self>) {
+        // A second open before the window repainted replaces the first reader without leaking its
+        // session or leaving the window fullscreen.
+        if let Some(mut previous) = self.reader.take() {
+            if previous.concentrating {
+                previous.leave_concentration();
+                if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            }
+            previous.retire();
+        }
+        self.state.open_document(entry.clone());
+        let focus = cx.focus_handle();
+        let jump_focus = cx.focus_handle();
+        let root_focus = focus.clone();
+        let jump_blur = cx.on_blur(&jump_focus, window, move |shell, window, cx| {
+            if let Some(reader) = shell.reader.as_mut() {
+                reader.close_jump_field();
+            }
+            window.focus(&root_focus, cx);
+            cx.notify();
+        });
+        let reader = reader::Reader::open(
+            &entry,
+            self.store.as_ref(),
+            self.covers_dir.as_deref(),
+            window.scale_factor() as f64,
+            focus.clone(),
+            jump_focus,
+            jump_blur,
+        );
+        let generation = reader.generation;
+        let path = reader.path.clone();
+        self.reader = Some(reader);
+        window.focus(&focus, cx);
+
+        // The document's geometry is read off the UI thread, binding pdfium for that one load and
+        // dropping it before the answer comes back.
+        let weak = cx.entity().downgrade();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |_this, cx| {
+            let outcome = executor
+                .spawn(async move { reader::geometry_on_worker(&path) })
+                .await;
+            weak.update(cx, |shell, cx| {
+                shell.reader_geometry_settled(generation, outcome);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Records the geometry a worker read for the open document; a replaced document ignores it.
+    fn reader_geometry_settled(
+        &mut self,
+        generation: u32,
+        outcome: Result<mirk_scan::DocumentGeometry, reader::WorkerFailure>,
+    ) {
+        if let Some(reader) = self.reader.as_mut() {
+            if reader.generation == generation {
+                reader.adopt_geometry(outcome);
+            }
+        }
+    }
+
+    /// Brings the open reader in step with the window before a frame is drawn.
+    fn sync_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = self.state.window_layout;
+        let viewport = window.viewport_size();
+        let requests = match self.reader.as_mut() {
+            Some(reader) => reader.sync(viewport, layout),
+            None => return,
+        };
+        self.spawn_reader_requests(requests, cx);
+    }
+
+    /// Starts the page renders the model asked for on the background executor, one worker per page.
+    ///
+    /// Each worker binds pdfium, draws its one page at the width the model's canvas asked for, and
+    /// drops the library before the pixels travel back to the window.
+    fn spawn_reader_requests(
+        &mut self,
+        requests: Vec<reader::RenderRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        if requests.is_empty() {
+            return;
+        }
+        let Some(path) = self.reader.as_ref().map(|reader| reader.path.clone()) else {
+            return;
+        };
+        let weak = cx.entity().downgrade();
+        let executor = cx.background_executor().clone();
+        for request in requests {
+            let path = path.clone();
+            let executor = executor.clone();
+            let weak = weak.clone();
+            cx.spawn(async move |_this, cx| {
+                let outcome = executor
+                    .spawn(async move {
+                        reader::render_page_on_worker(&path, request.page, request.width)
+                    })
+                    .await;
+                weak.update(cx, |shell, cx| {
+                    shell.reader_render_finished(
+                        request.generation,
+                        request.render_id,
+                        request.canvas,
+                        outcome,
+                        cx,
+                    );
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Reports a finished page render to the model and starts whatever draws the model now wants.
+    fn reader_render_finished(
+        &mut self,
+        generation: u32,
+        render_id: u64,
+        canvas: mirk_ui_model::reader_pages::CanvasId,
+        outcome: Result<reader::PagePixels, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let requests = match self.reader.as_mut() {
+            Some(reader) if reader.generation == generation => {
+                reader.render_settled(render_id, canvas, outcome)
+            }
+            _ => return,
+        };
+        self.spawn_reader_requests(requests, cx);
+    }
+
+    /// Answers one reader key: Escape leaves concentration first and then the reader; the other keys
+    /// page or scroll the pages.
+    fn reader_key(&mut self, key: reader::ReaderKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(reader) = self.reader.as_mut() else {
+            return;
+        };
+        if key == reader::ReaderKey::Escape {
+            if reader.concentrating {
+                reader.leave_concentration();
+                if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+                return;
+            }
+            self.close_reader(window, cx);
+            return;
+        }
+        reader.key(key);
+    }
+
+    /// One wheel gesture over the pages, in pixels; only the page fit turns pages.
+    fn reader_wheel(&mut self, delta: f32) {
+        if let Some(reader) = self.reader.as_mut() {
+            reader.wheel(delta);
+        }
+    }
+
+    /// Enters concentration: the chrome leaves and the window goes to real fullscreen (S8).
+    fn enter_concentration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(reader) = self.reader.as_mut() else {
+            return;
+        };
+        reader.enter_concentration();
+        if !window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        // One still-watch per concentration: the way out hides after two still seconds and reappears
+        // when the pointer moves.
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let keep = weak
+                .update(cx, |shell, cx| match shell.reader.as_mut() {
+                    Some(reader) if reader.concentrating => {
+                        if reader.hide_pill_if_still() {
+                            cx.notify();
+                        }
+                        true
+                    }
+                    _ => false,
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Leaves concentration and restores the window.
+    fn leave_concentration(&mut self, window: &mut Window) {
+        if let Some(reader) = self.reader.as_mut() {
+            reader.leave_concentration();
+        }
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+    }
+
+    /// Closes the reader for good, restoring the window when concentration owned it, and returns to the
+    /// screen the document was opened from.
+    fn close_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = self.reader.as_mut() {
+            if reader.concentrating {
+                reader.leave_concentration();
+                if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            }
+            reader.retire();
+        }
+        self.reader = None;
+        self.state.close_reader();
+        cx.notify();
+    }
+
+    /// Hands the document to the system's own viewer, the fallback a failed open offers.
+    fn fallback_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.reader.as_ref().map(|reader| reader.id) else {
+            return;
+        };
+        // The reader leaves before the handoff, as the web shell did.
+        self.close_reader(window, cx);
+        let outcome = match self.store.as_ref() {
+            Some(store) => {
+                let launcher = mirk_platform::backends().launcher;
+                commands::open_document(store, launcher.as_ref(), id)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            }
+            None => Err(self.t().get("app.outsideTauri")),
+        };
+        if let Err(message) = outcome {
+            eprintln!("the document could not be opened with the system viewer: {message}");
+        }
+    }
+}
+
+/// What the reader's controls do in the shell.
+fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
+    reader::ReaderActions {
+        close: window_action(weak, |shell, window, cx| {
+            shell.close_reader(window, cx);
+        }),
+        fallback: {
+            let weak = weak.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.fallback_reader(window, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        zoom_toggle: window_action(weak, |shell, _window, _cx| {
+            if let Some(reader) = shell.reader.as_mut() {
+                reader.toggle_zoom_menu();
+            }
+        }),
+        choose_fit: {
+            let weak = weak.clone();
+            Rc::new(move |fit: ReaderFit, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    if let Some(reader) = shell.reader.as_mut() {
+                        reader.choose_fit(fit);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        choose_percent: {
+            let weak = weak.clone();
+            Rc::new(move |value: f64, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    if let Some(reader) = shell.reader.as_mut() {
+                        reader.choose_percent(value);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        concentrate: {
+            let weak = weak.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.enter_concentration(window, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        leave_concentration: {
+            let weak = weak.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.leave_concentration(window);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        pointer_moved: {
+            let weak = weak.clone();
+            Rc::new(move |_window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    if let Some(reader) = shell.reader.as_mut() {
+                        if reader.reveal_pill() {
+                            cx.notify();
+                        }
+                    }
+                })
+                .ok();
+            })
+        },
+        jump_open: {
+            let weak = weak.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    if let Some(reader) = shell.reader.as_mut() {
+                        reader.open_jump_field();
+                        let handle = reader.jump_focus.clone();
+                        window.focus(&handle, cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        jump_key: field_key_action(weak, |shell, key, window, cx| {
+            let closed = match shell.reader.as_mut() {
+                Some(reader) => reader.jump_field_key(&key),
+                None => false,
+            };
+            if closed {
+                if let Some(reader) = shell.reader.as_ref() {
+                    let handle = reader.focus.clone();
+                    window.focus(&handle, cx);
+                }
+            }
+        }),
+        key: {
+            let weak = weak.clone();
+            Rc::new(move |key: reader::ReaderKey, window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.reader_key(key, window, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        wheel: {
+            let weak = weak.clone();
+            Rc::new(move |delta: f32, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.reader_wheel(delta);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
+        retry: {
+            let weak = weak.clone();
+            Rc::new(move |page: u32, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    let requests = match shell.reader.as_mut() {
+                        Some(reader) => reader.retry(page),
+                        None => Vec::new(),
+                    };
+                    shell.spawn_reader_requests(requests, cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
     }
 }
 
@@ -1130,42 +1525,13 @@ fn open_store() -> Result<Store, FailureReason> {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Keep the open reader's page window, fit and render queue in step with the window.
+        if self.reader.is_some() {
+            self.sync_reader(window, cx);
+        }
         let t = self.t();
-        let nav_mode = self.state.nav_mode();
-        let view = self.state.view;
         let maximized = self.state.full_screen() == Some(true);
-
-        let screen_area = self.screen_area(window, cx);
         let weak = cx.entity().downgrade();
-        let select_weak = weak.clone();
-        let on_select = move |screen: Screen, _window: &mut Window, cx: &mut App| {
-            let weak = select_weak.clone();
-            weak.update(cx, |shell, cx| {
-                shell.select_screen(screen);
-                cx.notify();
-            })
-            .ok();
-        };
-
-        let body = if self.state.reading.is_some() {
-            render_reading(self.state.reading.as_ref(), &t)
-        } else if nav_mode == NavMode::Side {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_row()
-                .child(navbar::render(nav_mode, view, t, on_select))
-                .child(screen_area)
-        } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(screen_area)
-                .child(navbar::render(nav_mode, view, t, on_select))
-        };
 
         let mut root = div()
             .size_full()
@@ -1175,9 +1541,75 @@ impl Render for Shell {
             .bg(theme::canvas())
             .text_color(theme::fg())
             .font_family(theme::FONT_SANS)
-            .text_size(theme::text_base())
-            .child(window_bar::render(t, maximized))
-            .child(body);
+            .text_size(theme::text_base());
+
+        if self.reader.is_some() {
+            let actions = reader_actions(&weak);
+            if let Some(reader) = self.reader.as_ref() {
+                // S8: concentration draws no chrome at all, beginning with the strip that carries the
+                // work and the window's controls.
+                if !reader.concentrating {
+                    let view_controls = if reader_wide_mode(self.state.window_layout) {
+                        Some(reader::view_controls(reader, t, true, &actions))
+                    } else {
+                        None
+                    };
+                    root = root.child(window_bar::render(
+                        t,
+                        maximized,
+                        Some(window_bar::ReaderChrome {
+                            title: &reader.title,
+                            byline: &reader.byline,
+                            cover_path: reader.cover_path.as_deref(),
+                            page: reader.current_page + 1,
+                            total: reader.total,
+                            layout: self.state.window_layout,
+                            asking: reader.asking,
+                            typed: &reader.typed,
+                            jump_focus: &reader.jump_focus,
+                            view_controls,
+                            on_back: actions.close.clone(),
+                            on_jump_open: actions.jump_open.clone(),
+                            on_jump_key: actions.jump_key.clone(),
+                        }),
+                    ));
+                }
+                root = root.child(reader::render(reader, t, &actions));
+            }
+        } else {
+            let nav_mode = self.state.nav_mode();
+            let view = self.state.view;
+            let screen_area = self.screen_area(window, cx);
+            let select_weak = weak.clone();
+            let on_select = move |screen: Screen, _window: &mut Window, cx: &mut App| {
+                let weak = select_weak.clone();
+                weak.update(cx, |shell, cx| {
+                    shell.select_screen(screen);
+                    cx.notify();
+                })
+                .ok();
+            };
+            let body = if nav_mode == NavMode::Side {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(navbar::render(nav_mode, view, t, on_select))
+                    .child(screen_area)
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(screen_area)
+                    .child(navbar::render(nav_mode, view, t, on_select))
+            };
+            root = root
+                .child(window_bar::render(t, maximized, None))
+                .child(body);
+        }
 
         // The document editor sits over everything, and the restore confirmation over it (R18).
         if let Some(editor) = self.editor.as_ref() {
@@ -1207,26 +1639,6 @@ impl Render for Shell {
 
         root
     }
-}
-
-/// The reader's pane until T10 fills it: the work's title in the same bordered placeholder.
-fn render_reading(reading: Option<&LibraryEntry>, _t: &Translate) -> Div {
-    let title = reading
-        .map(|entry| entry.title.clone())
-        .unwrap_or_default();
-    div()
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .p(theme::space_4())
-        .child(placeholder_box().child(
-            div()
-                .font_family(theme::FONT_DISPLAY)
-                .font_weight(theme::weight_regular())
-                .text_size(theme::display())
-                .text_color(theme::fg())
-                .child(SharedString::from(title)),
-        ))
 }
 
 /// The bordered placeholder every route renders until T6–T9 fill its screen in.

@@ -1,4 +1,4 @@
-//! The custom top bar (A2).
+//! The custom top bar (A2), and the reader's half of it (S10 of `odd/tasks/ui-0.3.0.md`).
 //!
 //! The application is undecorated on purpose, so this is the only title bar there is: pressing it moves
 //! the window, a double click toggles the two window states, and it draws the four controls the owner
@@ -6,12 +6,25 @@
 //! own buttons carry the interactive semantics, and every press that is not on one of them becomes a
 //! window drag.
 //!
-//! The bar stays visible in full screen so closing and hiding remain reachable there. It renders what
-//! it is handed and holds none of the window's state.
+//! While a document is open the work — the way back, its cover, its title and author, and the page chip
+//! — takes the wordmark's place in the same 44 px strip, and the reader's own view controls (the zoom and
+//! the way into concentration) are drawn after the chip in the two wide modes. The bar renders what it
+//! is handed and holds none of that state.
+//!
+//! The bar stays visible in full screen so closing and hiding remain reachable there; concentration
+//! hides the whole strip at the shell, because concentration is no chrome at all.
 
-use gpui::{App, MouseButton, SharedString, div, prelude::*, px, svg};
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, FocusHandle, MouseButton, ObjectFit, SharedString, Window, div, img,
+    prelude::*, px, svg,
+};
 use mirk_i18n::Translate;
+use mirk_ui_model::window::WindowLayout;
 
+use crate::text_input::{self, FieldKeyAction};
 use crate::theme;
 
 const ICON_MINIMIZE: &[u8] = include_bytes!("../assets/icons/minimize.svg");
@@ -19,6 +32,7 @@ const ICON_MAXIMIZE: &[u8] = include_bytes!("../assets/icons/maximize.svg");
 const ICON_RESTORE: &[u8] = include_bytes!("../assets/icons/restore.svg");
 const ICON_HIDE: &[u8] = include_bytes!("../assets/icons/hide.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
+const ICON_BACK: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 
 /// The height of the strip: 2.75 rem at the 16 px root the interface uses.
 pub const BAR_HEIGHT: f32 = 44.0;
@@ -57,20 +71,54 @@ fn controls(t: Translate, maximized: bool) -> [Control; 4] {
     ]
 }
 
+/// What the bar draws while a reader has the window (`WindowBar.svelte`'s `reader` prop).
+///
+/// Everything behind it — the page on screen, the document's length, the field's contents, the zoom
+/// menu and the handlers — belongs to the reader; the bar only lends the strip.
+pub struct ReaderChrome<'a> {
+    /// The work's title, as the listing resolved it.
+    pub title: &'a str,
+    /// The authors joined for the bar; empty when nobody is named.
+    pub byline: &'a str,
+    /// The work's cover on disk, when one exists.
+    pub cover_path: Option<&'a Path>,
+    /// The page on screen, one-based.
+    pub page: u32,
+    /// The document's length, or `None` when the listing does not know it.
+    pub total: Option<u32>,
+    /// The window's mode: two per row draws the compact work block.
+    pub layout: WindowLayout,
+    /// Whether the page field is open.
+    pub asking: bool,
+    /// What the reader typed in the page field.
+    pub typed: &'a str,
+    /// The page field's focus handle.
+    pub jump_focus: &'a FocusHandle,
+    /// The reader's own view controls, or `None` when they are the footer's (the narrow modes).
+    pub view_controls: Option<AnyElement>,
+    /// The way out: back to the screen the document was opened from.
+    pub on_back: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Opens the page field.
+    pub on_jump_open: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// One keystroke in the page field.
+    pub on_jump_key: FieldKeyAction,
+}
+
 /// The bar itself. `maximized` is whether the window really is in the wide arrangement: the restore
-/// drawing and the pressed control are the window's state, never a guess.
-pub fn render(t: Translate, maximized: bool) -> impl IntoElement {
+/// drawing and the pressed control are the window's state, never a guess. `reader` is `Some` while a
+/// document has the window and is not concentrating.
+pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -> AnyElement {
+    let reading = reader.is_some();
     let mut bar = div()
         .id("window-bar")
         .flex()
         .flex_none()
         .items_center()
-        .justify_between()
-        .gap(theme::space_2())
+        .gap(if reading { px(10.0) } else { theme::space_2() })
         .h(px(BAR_HEIGHT))
         .w_full()
-        .pl(theme::space_4())
-        .pr(px(5.6))
+        .pl(if reading { px(8.0) } else { theme::space_4() })
+        .pr(if reading { px(6.0) } else { px(5.6) })
         .bg(theme::glass())
         .border_b_1()
         .border_color(theme::glass_border())
@@ -78,10 +126,24 @@ pub fn render(t: Translate, maximized: bool) -> impl IntoElement {
         // gesture.
         .on_mouse_down(MouseButton::Left, |_, window, _| {
             window.start_window_move();
-        })
+        });
+
+    if let Some(reader) = reader {
+        bar = bar
+            .justify_start()
+            .child(reader_work(reader, t))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(px(18.0))
+                    .mx(px(2.0))
+                    .bg(theme::line_strong()),
+            );
+    } else {
         // The wordmark is the one place the product names itself. The dot is the mark: one accent,
         // small, and it is not a button and not a status.
-        .child(
+        bar = bar.justify_between().child(
             div()
                 .flex()
                 .items_center()
@@ -101,8 +163,13 @@ pub fn render(t: Translate, maximized: bool) -> impl IntoElement {
                         .child("mirk"),
                 ),
         );
+    }
 
-    let mut buttons = div().flex().items_center().gap(px(2.0));
+    let mut buttons = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(if reading { px(1.0) } else { px(2.0) });
     for control in controls(t, maximized) {
         let is_close = control.id == "window-close";
         // The maximised state is a state, not only a label: the control stays lifted while the window is
@@ -145,6 +212,179 @@ pub fn render(t: Translate, maximized: bool) -> impl IntoElement {
         );
     }
 
-    bar = bar.child(buttons);
-    bar
+    bar.child(buttons).into_any_element()
+}
+
+/// The work the bar carries while a reader has the window, and the page chip or field.
+fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
+    let compact = reader.layout == WindowLayout::Columns2;
+
+    let back = reader.on_back.clone();
+    let back_button = div()
+        .id("reader-back")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.0))
+        .rounded(theme::r_sm())
+        .text_color(theme::fg_muted())
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+        .aria_label(SharedString::from(t.get("reader.back")))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_event, window, cx| back(window, cx))
+        .child(svg().data(ICON_BACK).size(px(16.0)));
+
+    let cover: AnyElement = match reader.cover_path {
+        Some(path) => img(path.to_path_buf())
+            .flex_none()
+            .w(px(24.0))
+            .h(px(30.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(theme::line_strong())
+            .bg(theme::surface_1())
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => div()
+            .flex_none()
+            .w(px(24.0))
+            .h(px(30.0))
+            .rounded(px(3.0))
+            .bg(theme::brand())
+            .into_any_element(),
+    };
+
+    let mut title = div()
+        .text_size(px(if compact { 12.0 } else { 13.0 }))
+        .font_weight(theme::weight_medium())
+        .text_color(theme::fg())
+        .child(SharedString::from(reader.title.to_string()));
+    title = if compact {
+        title.line_clamp(2)
+    } else {
+        title.whitespace_nowrap().text_ellipsis()
+    };
+
+    let mut meta = div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(30.0))
+        .gap(px(2.0))
+        .child(title);
+    if !compact && !reader.byline.is_empty() {
+        meta = meta.child(
+            div()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(11.0))
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(reader.byline.to_string())),
+        );
+    }
+
+    let chip_or_field: AnyElement = if reader.asking {
+        let jump_key = reader.on_jump_key.clone();
+        let field = div()
+            .id("reader-jump")
+            .track_focus(reader.jump_focus)
+            .flex()
+            .items_center()
+            .flex_none()
+            .w(px(56.0))
+            .h(px(26.0))
+            .px(px(6.0))
+            .border_1()
+            .border_color(theme::line_strong())
+            .rounded(theme::r_xs())
+            .bg(theme::surface_1())
+            .text_size(px(12.0))
+            .text_color(theme::fg())
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(move |event, window, cx| {
+                cx.stop_propagation();
+                jump_key(text_input::field_key(event), window, cx);
+            })
+            .child(SharedString::from(reader.typed.to_string()));
+        let mut ask = div().flex().flex_none().items_center().gap(px(6.0));
+        if !compact {
+            ask = ask.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(t.get("reader.jump"))),
+            );
+        }
+        ask.child(field).into_any_element()
+    } else {
+        let open = reader.on_jump_open.clone();
+        let label = match reader.total {
+            Some(total) => format!(
+                "{}: {} / {}",
+                t.get("reader.jump"),
+                reader.page,
+                total
+            ),
+            None => format!("{}: {}", t.get("reader.jump"), reader.page),
+        };
+        let mut chip = div()
+            .id("reader-jump-chip")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(3.0))
+            .h(px(26.0))
+            .px(px(9.0))
+            .border_1()
+            .border_color(theme::line())
+            .rounded(theme::r_sm())
+            .bg(theme::surface_1())
+            .text_size(px(12.0))
+            .text_color(theme::fg())
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+            .aria_label(SharedString::from(label))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_event, window, cx| open(window, cx))
+            .child(
+                div()
+                    .font_weight(theme::weight_semibold())
+                    .child(SharedString::from(reader.page.to_string())),
+            );
+        if let Some(total) = reader.total {
+            chip = chip
+                .child(
+                    div()
+                        .text_color(theme::fg_muted())
+                        .child(SharedString::from("/")),
+                )
+                .child(
+                    div()
+                        .text_color(theme::fg_muted())
+                        .child(SharedString::from(total.to_string())),
+                );
+        }
+        chip.into_any_element()
+    };
+
+    let mut work = div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(back_button)
+        .child(cover)
+        .child(meta)
+        .child(chip_or_field);
+    if let Some(view_controls) = reader.view_controls {
+        work = work.child(view_controls);
+    }
+    work.into_any_element()
 }

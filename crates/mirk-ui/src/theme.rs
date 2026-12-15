@@ -126,6 +126,49 @@ pub fn field_bg() -> Rgba {
     rgba(0xffffff0f)
 }
 
+/// The reader's paper: a printed page is not the theme's dark glass, so the sheet keeps its own warm
+/// off-white (`ReaderPages.svelte` `.slot`).
+pub fn paper() -> Rgba {
+    rgb(0xf7f4ef)
+}
+
+/// The sheet's own lift off the canvas (`ReaderPages.svelte` `.slot`).
+pub fn page_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.0), px(18.0), rgba(0x00000073).into()).blur_radius(px(40.0))]
+}
+
+/// The scrim over a page that is still being drawn: the dark theme laid over the paper so the status
+/// line keeps the contrast the rest of the interface has (`ReaderPages.svelte` `.page-loading`).
+pub fn page_loading_scrim() -> Rgba {
+    rgba(0x0a07148c)
+}
+
+/// The scrim over a page that could not be drawn, denser than the loading one (`ReaderPages.svelte`
+/// `.page-failure`).
+pub fn page_failure_scrim() -> Rgba {
+    rgba(0x0a0714e6)
+}
+
+/// The reading-progress fill, horizontal (the footer's meter): the brand running into its mid-pink
+/// (`ReaderScreen.svelte` `.meter i`).
+pub fn progress_fill() -> Background {
+    linear_gradient(
+        90.0,
+        linear_color_stop(brand(), 0.0),
+        linear_color_stop(brand_mid(), 1.0),
+    )
+}
+
+/// The reading-progress fill, vertical (the gutter's rail): the same pair running down the rail
+/// (`ReaderScreen.svelte` `.rail i`).
+pub fn rail_fill() -> Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(brand(), 0.0),
+        linear_color_stop(brand_mid(), 1.0),
+    )
+}
+
 /// The dense pane a list of choices opens on (L6): it has to end the layer, not tint it.
 pub fn menu_bg() -> Rgba {
     rgba(0x0c0818f5)

@@ -25,5 +25,11 @@ mirk-i18n = { workspace = true }
 mirk-app = { workspace = true }
 mirk-library-model = { workspace = true }
 mirk-platform = { workspace = true }
+mirk-scan = { workspace = true }
 mirk-store = { workspace = true }
 mirk-ui-model = { workspace = true }
+# `gpui::RenderImage` wraps `image::Frame`s, and the reader builds a page texture straight from
+# pdfium's pixel buffer in the channel order GPUI paints, with no PNG encode or decode in between.
+# `image` is already in the lock as gpui's own decoder; declaring it here only makes the one type the
+# texture constructor asks for nameable. Default features stay off; gpui's own features still apply.
+image = { version = "0.25.1", default-features = false }
