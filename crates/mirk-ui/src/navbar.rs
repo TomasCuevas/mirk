@@ -19,7 +19,7 @@ const ICON_SETTINGS: &[u8] = include_bytes!("../assets/icons/nav_settings.svg");
 
 /// The sidebar's visual width in the full-screen arrangement: 10.5 rem at the 18 px full-screen root
 /// (`Navbar.svelte` L15), which is what leaves the grid its column for a page of fourteen documents.
-const SIDEBAR_WIDTH: f32 = 189.0;
+pub(crate) const SIDEBAR_WIDTH: f32 = 189.0;
 
 /// The drawing for one destination, in the navigation's lighter 1.2 hand.
 fn icon_for(screen: Screen) -> &'static [u8] {

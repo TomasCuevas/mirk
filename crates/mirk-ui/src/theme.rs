@@ -85,6 +85,42 @@ pub fn modal_backdrop() -> Rgba {
 }
 
 /// The modal's own shadow: 30 px down, 80 px of blur, over the already dark canvas.
+/// The neutral track a progress fill is drawn on (9 % white), never a themed hue.
+pub fn track() -> Rgba {
+    rgba(0xffffff17)
+}
+
+/// The progress marker's own ground: a near-opaque pane over the coloured bar.
+pub fn marker_bg() -> Rgba {
+    rgba(0x0a0714db)
+}
+pub fn marker_border() -> Rgba {
+    rgba(0xffffff38)
+}
+/// The completed marker's dark ink on its green pill.
+pub fn complete_text() -> Rgba {
+    rgb(0x06281a)
+}
+
+/// A dark glass pane over cover art, which the application does not own.
+pub fn cover_pill_bg() -> Rgba {
+    rgba(0x0a07148c)
+}
+pub fn cover_pill_bg_hover() -> Rgba {
+    rgba(0x0a0714b8)
+}
+pub fn cover_pill_border() -> Rgba {
+    rgba(0xffffff29)
+}
+pub fn cover_badge_bg() -> Rgba {
+    rgba(0x0d0321d1)
+}
+
+/// The carousel arrow's floating ground (`BookGrid.svelte` `.strip-arrow`).
+pub fn carousel_arrow_bg() -> Rgba {
+    rgba(0x0d0321c7)
+}
+
 pub fn modal_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow::new(px(0.0), px(30.0), rgba(0x04020a8c).into()).blur_radius(px(80.0)),
@@ -181,6 +217,11 @@ pub fn r_xl() -> Pixels {
 }
 pub fn r_full() -> Pixels {
     px(999.0)
+}
+
+/// Inicio's panel radius: 14 px, the value all four boards draw.
+pub fn r_panel() -> Pixels {
+    px(14.0)
 }
 
 pub fn space_1() -> Pixels {

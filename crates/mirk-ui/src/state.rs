@@ -8,7 +8,10 @@
 
 use mirk_app::commands;
 use mirk_i18n::Translate;
-use mirk_library_model::library::{CoverSource, FailureReason, LibraryEntry, Progress};
+use mirk_library_model::library::{
+    category_entries, CoverSource, FailureReason, HomeCategory, LibraryEntry, Progress,
+    HOME_CATEGORIES,
+};
 use mirk_library_model::suggestions::{self, DetectorBelief, Suggestion};
 use mirk_store::Store;
 use mirk_ui_model::screens::{
@@ -338,6 +341,16 @@ impl AppState {
         self.select_screen(screen);
     }
 
+    /// The three Inicio carousels, measured against one instant so "a long time" cannot differ between them.
+    pub(crate) fn home_sections(&self, now: i64) -> [(HomeCategory, Vec<LibraryEntry>); 3] {
+        HOME_CATEGORIES.map(|category| (category, category_entries(&self.entries, category, now)))
+    }
+
+    /// One category's full list, measured against the same instant as Inicio's carousels.
+    pub(crate) fn category_items(&self, category: HomeCategory, now: i64) -> Vec<LibraryEntry> {
+        category_entries(&self.entries, category, now)
+    }
+
     /// The periodic re-read: the listing silently and the queue, never the history again.
     pub(crate) fn refresh_periodic(&mut self, store: &Store) {
         self.refresh_library(store);
@@ -590,6 +603,58 @@ mod tests {
         assert_eq!(state.nav_mode(), window_model::NavMode::Side);
         state.window_layout = WindowLayout::Columns4;
         assert_eq!(state.nav_mode(), window_model::NavMode::Bottom);
+    }
+
+    #[test]
+    fn groups_the_library_into_the_three_carousels_with_the_models_own_rules() {
+        use mirk_library_model::library::Progress;
+        let mut state = AppState::new();
+        let now = 1_000_000_000i64;
+        let progress = |page: u32, read_at: Option<i64>| {
+            Some(Progress {
+                page,
+                total: Some(10),
+                source: "native".to_string(),
+                confidence: "exact".to_string(),
+                recorded_at: read_at,
+                read_at,
+            })
+        };
+        let entry = |id: i64, title: &str, progress| LibraryEntry {
+            id,
+            path: format!("/library/{id}.pdf"),
+            title: title.to_string(),
+            user_title: None,
+            authors: Vec::new(),
+            reader_authors: Vec::new(),
+            pages: Some(10),
+            progress,
+            cover_page: None,
+            cover_image: None,
+            cover_source: None,
+        };
+        state.entries = vec![
+            entry(1, "Reading", progress(2, Some(now))),
+            entry(2, "Done", progress(9, Some(now))),
+            entry(3, "Forgotten", progress(2, Some(now - 31 * 24 * 60 * 60))),
+        ];
+
+        let sections = state.home_sections(now);
+        assert_eq!(
+            sections.each_ref().map(|(category, _)| *category),
+            HOME_CATEGORIES
+        );
+        let titles: Vec<Vec<String>> = sections
+            .iter()
+            .map(|(_, items)| items.iter().map(|item| item.title.clone()).collect())
+            .collect();
+        assert_eq!(titles[0], ["Reading", "Forgotten"]);
+        assert_eq!(titles[1], ["Done"]);
+        assert_eq!(titles[2], ["Forgotten"]);
+        assert_eq!(
+            state.category_items(HomeCategory::Finished, now).len(),
+            1
+        );
     }
 
     #[test]
