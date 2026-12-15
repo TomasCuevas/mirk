@@ -24,12 +24,15 @@
 //! canvases and drops them exactly when the model clears a canvas, which is what makes eviction free
 //! the page's memory instead of holding it "in case".
 //!
-//! # Bookkeeping is T11's
+//! # Bookkeeping
 //!
-//! This screen opens at the stored page and zoom (`commands::reader_position`,
-//! `commands::reader_zoom`) and stops there. The quiet-period recorder, the reading-session clock and
-//! the three writes are T11; [`Bookkeeping`] names the exact moments they will plug into and records
-//! nothing yet.
+//! The screen opens at the stored page and zoom (`commands::reader_position`,
+//! `commands::reader_zoom`) and records what the reader did through the pure models:
+//! `reader_progress::PageRecorder` for the page with a 1200 ms quiet period,
+//! `reader_session::ReadingSession` for visible-and-focused reading time and page visits, and the
+//! reader's chosen zoom. [`Bookkeeping`] owns those models and queues each write; the shell applies
+//! the queue through `commands::reader_remember_page`, `commands::reader_remember_zoom` and
+//! `commands::reader_record_session`, the same commands the Tauri shell called.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -58,9 +61,11 @@ use mirk_ui_model::reader_pages::{
     clamp_scale, fit_scale, offset_for_anchor, page_layout, page_window, with_page_size,
     PAGE_STACK_PADDING,
 };
+use mirk_ui_model::reader_progress::{PageRecorder, RecorderClock};
+use mirk_ui_model::reader_session::{ReadingSession, SessionFacts};
 use mirk_ui_model::window::{
-    FitRule, ReaderFit, ReaderZoom, WindowLayout, auto_fit_rule, parse_reader_zoom, reader_wide_mode,
-    reader_zoom,
+    FitRule, ReaderFit, ReaderZoom, WindowLayout, auto_fit_rule, encode_reader_zoom,
+    parse_reader_zoom, reader_wide_mode, reader_zoom,
 };
 
 use crate::book_card;
@@ -753,28 +758,291 @@ impl ReaderHost for GpuiHost {
     }
 }
 
-/// The bookkeeping moments this unit leaves inert (T11).
+/// One write the reader's bookkeeping produced for the shell to apply with the store.
 ///
-/// T10C opens at the stored page and zoom and shows the document; recording is T11. These are the exact
-/// points where T11 plugs `reader_progress::PageRecorder` (the 1200 ms quiet period),
-/// `reader_session::ReadingSession` (the clock and the visits) and
-/// `mirk_app::commands::{reader_remember_page, reader_remember_zoom, reader_record_session}`:
+/// The models decide when a page, a zoom or a session is worth recording; this is the small queue the
+/// shell drains and hands to `mirk_app::commands` with the store the shell owns.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BookkeepingWrite {
+    /// The quiet-period recorder committed one zero-based page.
+    Page { id: i64, page: u32 },
+    /// The reader chose a zoom for this page, or closed after choosing one.
+    Zoom { id: i64, page: u32, zoom: ReaderZoom },
+    /// The reading session finished; its visits travel inside the facts.
+    Session { id: i64, facts: SessionFacts },
+}
+
+/// A recorder clock the shell can also poll for the deadline at which it must wake the recorder.
 ///
-/// - [`opened`](Bookkeeping::opened): the document settled and the first page is on screen.
-/// - [`page_reported`](Bookkeeping::page_reported): the first visible page changed (what the recorder
-///   observes and the session visits).
-/// - [`zoom_chosen`](Bookkeeping::zoom_chosen): the reader named a zoom in the control (only a choice is
-///   written — an untouched zoom writes nothing).
-/// - [`closed`](Bookkeeping::closed): the reader is leaving; the last quiet period is flushed and the
-///   session's facts are written once.
-#[derive(Default)]
-pub struct Bookkeeping;
+/// `PageRecorder` schedules at most one wake-up at a time; this is the same injectable clock shape the
+/// model already exposes, with the one query a GPUI timer task needs to know how long to wait.
+pub trait BookkeepingClock: RecorderClock {
+    /// The instant the pending wake-up is due, or `None` when nothing is scheduled.
+    fn next_deadline(&self) -> Option<Instant>;
+    /// Reports whether the pending wake-up is due now, clearing it so it is reported once.
+    fn take_due(&mut self) -> bool;
+}
+
+/// The production recorder clock: a monotonic deadline for the one pending quiet period.
+#[derive(Debug, Default)]
+pub struct DeadlineClock {
+    next_handle: u64,
+    pending: Option<(u64, Instant)>,
+}
+
+impl DeadlineClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl RecorderClock for DeadlineClock {
+    fn set_timeout(&mut self, ms: u64) -> u64 {
+        self.next_handle += 1;
+        let handle = self.next_handle;
+        self.pending = Some((handle, Instant::now() + Duration::from_millis(ms)));
+        handle
+    }
+
+    fn clear_timeout(&mut self, handle: u64) {
+        if self.pending.is_some_and(|(scheduled, _)| scheduled == handle) {
+            self.pending = None;
+        }
+    }
+}
+
+impl BookkeepingClock for DeadlineClock {
+    fn next_deadline(&self) -> Option<Instant> {
+        self.pending.map(|(_, deadline)| deadline)
+    }
+
+    fn take_due(&mut self) -> bool {
+        let due = self
+            .pending
+            .is_some_and(|(_, deadline)| deadline <= Instant::now());
+        if due {
+            self.pending = None;
+        }
+        due
+    }
+}
+
+/// Unix milliseconds, the instant unit `ReadingSession` integrates in.
+fn system_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// The reader's bookkeeping moments, wired to the already-ported pure models.
+///
+/// - [`opened`](Bookkeeping::opened): the document settled and the first page is on screen; the
+///   recorder starts and the session takes its first visit.
+/// - [`page_reported`](Bookkeeping::page_reported): the first visible page changed, which the
+///   recorder observes after the quiet period and the session records as a visit and an interaction.
+/// - [`zoom_chosen`](Bookkeeping::zoom_chosen): the reader named a zoom in the control (only a choice
+///   is written — an untouched zoom writes nothing).
+/// - [`closed`](Bookkeeping::closed): the reader is leaving; the last quiet period is flushed, the
+///   chosen zoom is written again and the session's facts are written once.
+///
+/// The writes are queued in [`BookkeepingWrite`] order and drained by the shell; nothing here touches
+/// the store, so the rules stay testable with injected clocks.
+pub struct Bookkeeping {
+    id: Option<i64>,
+    last_page: Option<u32>,
+    recorder: Option<PageRecorder>,
+    session: Option<ReadingSession>,
+    writes: Rc<RefCell<Vec<BookkeepingWrite>>>,
+    clock: Box<dyn BookkeepingClock>,
+    now: Rc<dyn Fn() -> i64>,
+    zoom_chosen: bool,
+}
+
+impl Default for Bookkeeping {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Bookkeeping {
-    pub fn opened(&mut self, _id: i64, _page: u32) {}
-    pub fn page_reported(&mut self, _id: i64, _page: u32) {}
-    pub fn zoom_chosen(&mut self, _id: i64, _page: u32, _zoom: ReaderZoom) {}
-    pub fn closed(&mut self, _id: i64) {}
+    /// The production bookkeeping: monotonic recorder deadlines and the Unix wall clock.
+    pub fn new() -> Self {
+        Self::with_clock_and_now(
+            Box::new(DeadlineClock::new()),
+            Rc::new(system_now_ms) as Rc<dyn Fn() -> i64>,
+        )
+    }
+
+    /// The bookkeeping over an injected recorder clock and session clock, for tests.
+    pub fn with_clock_and_now(
+        clock: Box<dyn BookkeepingClock>,
+        now: Rc<dyn Fn() -> i64>,
+    ) -> Self {
+        Self {
+            id: None,
+            last_page: None,
+            recorder: None,
+            session: None,
+            writes: Rc::new(RefCell::new(Vec::new())),
+            clock,
+            now,
+            zoom_chosen: false,
+        }
+    }
+
+    /// The document settled and the first page is on screen.
+    pub fn opened(&mut self, id: i64, page: u32) {
+        self.id = Some(id);
+        self.last_page = Some(page);
+        let writes = Rc::clone(&self.writes);
+        self.recorder = Some(PageRecorder::new(
+            Box::new(move |changed| {
+                writes
+                    .borrow_mut()
+                    .push(BookkeepingWrite::Page { id, page: changed });
+                Ok(())
+            }),
+            None,
+        ));
+        let now = Rc::clone(&self.now);
+        let mut session = ReadingSession::new(move || now());
+        session.page(page);
+        self.session = Some(session);
+    }
+
+    /// The first visible page changed.
+    pub fn page_reported(&mut self, id: i64, page: u32) {
+        if self.id != Some(id) || self.last_page == Some(page) {
+            return;
+        }
+        self.last_page = Some(page);
+        let Self {
+            recorder,
+            session,
+            clock,
+            ..
+        } = self;
+        if let Some(recorder) = recorder.as_mut() {
+            let recorder_clock: &mut dyn RecorderClock = &mut **clock;
+            recorder.observe(page, recorder_clock);
+        }
+        if let Some(session) = session.as_mut() {
+            session.page(page);
+            session.interact();
+        }
+    }
+
+    /// The window is visible and focused, or it is not.
+    pub fn set_active(&mut self, active: bool) {
+        if let Some(session) = self.session.as_mut() {
+            session.set_active(active);
+        }
+    }
+
+    /// The reader did something: a scroll, a key, a click.
+    pub fn interact(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.interact();
+        }
+    }
+
+    /// The reader named a zoom in the control; only a choice is ever written.
+    pub fn zoom_chosen(&mut self, id: i64, page: u32, zoom: ReaderZoom) {
+        self.zoom_chosen = true;
+        self.writes
+            .borrow_mut()
+            .push(BookkeepingWrite::Zoom { id, page, zoom });
+    }
+
+    /// The quiet period elapsed: write the pending page, if any.
+    pub fn timeout_elapsed(&mut self) {
+        if self.clock.take_due() {
+            if let Some(recorder) = self.recorder.as_mut() {
+                recorder.timeout_elapsed();
+            }
+        }
+    }
+
+    /// The reader is leaving: flush the pending page, remember a chosen zoom and finish the session.
+    pub fn closed(&mut self, id: i64, page: u32, zoom: ReaderZoom) {
+        if self.id != Some(id) {
+            return;
+        }
+        if self.zoom_chosen {
+            self.writes
+                .borrow_mut()
+                .push(BookkeepingWrite::Zoom { id, page, zoom });
+        }
+        {
+            let Self { recorder, clock, .. } = self;
+            if let Some(recorder) = recorder.as_mut() {
+                let recorder_clock: &mut dyn RecorderClock = &mut **clock;
+                recorder.flush(recorder_clock);
+                recorder.stop(recorder_clock);
+            }
+        }
+        self.recorder = None;
+        if let Some(mut session) = self.session.take() {
+            let facts = session.finish();
+            self.writes
+                .borrow_mut()
+                .push(BookkeepingWrite::Session { id, facts });
+        }
+        self.id = None;
+        self.last_page = None;
+    }
+
+    /// The deadline the shell's timer task must wake at, if any.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.clock.next_deadline()
+    }
+
+    /// Drains the writes queued since the last drain.
+    pub fn take_writes(&mut self) -> Vec<BookkeepingWrite> {
+        std::mem::take(&mut *self.writes.borrow_mut())
+    }
+}
+
+/// Applies one bookkeeping write through the commands the Tauri shell exposed.
+///
+/// `reader_remember_page` records the page with the built-in reader's provenance (`Native`, `Exact`)
+/// and a `read_at`, so this path cannot confuse it with a manual or external position; the command owns
+/// that decision and this helper does not re-derive it. A failed write is reported to stderr and not
+/// retried, the same stance a page recorder takes.
+pub fn apply_bookkeeping_write(store: &Store, write: BookkeepingWrite) {
+    match write {
+        BookkeepingWrite::Page { id, page } => {
+            if let Err(error) = commands::reader_remember_page(store, id, page) {
+                eprintln!("the reader's page could not be stored: {error}");
+            }
+        }
+        BookkeepingWrite::Zoom { id, page, zoom } => {
+            let encoded = encode_reader_zoom(&zoom);
+            if let Err(error) = commands::reader_remember_zoom(store, id, page, &encoded) {
+                eprintln!("the reader's zoom could not be stored: {error}");
+            }
+        }
+        BookkeepingWrite::Session { id, facts } => {
+            let facts = commands::ReaderSessionFacts {
+                started_at: facts.started_at,
+                ended_at: facts.ended_at,
+                active_ms: facts.active_ms,
+                visits: facts
+                    .visits
+                    .into_iter()
+                    .map(|visit| commands::ReaderSessionVisit {
+                        page: visit.page,
+                        observed_at: visit.observed_at,
+                        visible_ms: visit.visible_ms,
+                    })
+                    .collect(),
+            };
+            if let Err(error) = commands::reader_record_session(store, id, facts) {
+                eprintln!("the reading session could not be stored: {error}");
+            }
+        }
+    }
 }
 
 /// One document's layout, render session and scroll state (`ReaderPages.svelte`).
@@ -994,7 +1262,7 @@ pub struct Reader {
     pub pinned: Option<f64>,
     /// Whether the zoom menu is open.
     pub zooming: bool,
-    /// Whether the reader actually chose a zoom (T11 writes only a choice).
+    /// Whether the reader actually chose a zoom (only a choice is written).
     pub zoom_chosen: bool,
     /// Whether the bar's page field is open.
     pub asking: bool,
@@ -1012,7 +1280,7 @@ pub struct Reader {
     pub initial_page: u32,
     /// The screen's device pixel ratio, captured when the reader opened.
     pub pixel_ratio: f64,
-    /// The T11 bookkeeping hook: inert in this unit.
+    /// The reader's page recorder, session clock and chosen zoom.
     pub bookkeeping: Bookkeeping,
     doc: Option<Document>,
     /// Keeps the page field's blur subscription alive for exactly as long as the reader is open.
@@ -1086,7 +1354,7 @@ impl Reader {
             area: reading_area(0.0, 0.0, WindowLayout::Auto, false),
             initial_page,
             pixel_ratio,
-            bookkeeping: Bookkeeping,
+            bookkeeping: Bookkeeping::new(),
             doc: None,
             _jump_blur: Some(jump_blur),
         }
@@ -1379,7 +1647,9 @@ impl Reader {
 
     /// Retires the session and runs the leaving hook; called once, when the reader closes.
     pub fn retire(&mut self) {
-        self.bookkeeping.closed(self.id);
+        let page = self.current_page;
+        let zoom = self.current_zoom();
+        self.bookkeeping.closed(self.id, page, zoom);
         if let Some(doc) = self.doc.as_mut() {
             doc.session.retire();
         }
@@ -1641,6 +1911,8 @@ pub struct ReaderActions {
     pub key: Rc<dyn Fn(ReaderKey, &mut Window, &mut App)>,
     /// One wheel gesture's vertical delta in pixels.
     pub wheel: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    /// The reader did something: a key, a click, a scroll.
+    pub interact: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Tries one failed page again.
     pub retry: Rc<dyn Fn(u32, &mut Window, &mut App)>,
 }
@@ -1650,6 +1922,8 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
     let concentrating = reader.concentrating;
     let key_action = actions.key.clone();
     let pointer_action = actions.pointer_moved.clone();
+    let interact_mouse = actions.interact.clone();
+    let interact_key = actions.interact.clone();
 
     let mut root = div()
         .id("reader-screen")
@@ -1666,6 +1940,12 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
         })
         .when(concentrating, |screen| screen.rounded(px(0.0)))
         .when(!concentrating, |screen| screen.rounded(theme::r_lg()))
+        .capture_any_mouse_down(move |_event, window, cx| {
+            interact_mouse(window, cx);
+        })
+        .capture_key_down(move |_event, window, cx| {
+            interact_key(window, cx);
+        })
         .on_key_down(move |event, window, cx| {
             if let Some(key) = reader_key(event) {
                 key_action(key, window, cx);
@@ -2709,5 +2989,288 @@ mod tests {
         let failure = geometry_on_worker(&missing).expect_err("a missing document has no geometry");
         assert!(!failure.reason.is_empty());
         assert_eq!(failure.reason_code, mirk_scan::reason::DOCUMENT_MISSING);
+    }
+
+    /// A recorder clock the test moves by hand; the bookkeeping keeps the production deadline shape.
+    struct FakeClockCore {
+        now_ms: u64,
+        next_handle: u64,
+        pending: Option<(u64, u64)>,
+    }
+
+    #[derive(Clone)]
+    struct FakeClock {
+        base: Instant,
+        state: Rc<RefCell<FakeClockCore>>,
+    }
+
+    impl FakeClock {
+        fn new() -> Self {
+            Self {
+                base: Instant::now(),
+                state: Rc::new(RefCell::new(FakeClockCore {
+                    now_ms: 0,
+                    next_handle: 0,
+                    pending: None,
+                })),
+            }
+        }
+
+        fn advance(&self, ms: u64) {
+            self.state.borrow_mut().now_ms += ms;
+        }
+    }
+
+    impl RecorderClock for FakeClock {
+        fn set_timeout(&mut self, ms: u64) -> u64 {
+            let mut state = self.state.borrow_mut();
+            state.next_handle += 1;
+            let handle = state.next_handle;
+            state.pending = Some((handle, state.now_ms + ms));
+            handle
+        }
+
+        fn clear_timeout(&mut self, handle: u64) {
+            let mut state = self.state.borrow_mut();
+            if state.pending.is_some_and(|(h, _)| h == handle) {
+                state.pending = None;
+            }
+        }
+    }
+
+    impl BookkeepingClock for FakeClock {
+        fn next_deadline(&self) -> Option<Instant> {
+            let state = self.state.borrow();
+            state
+                .pending
+                .map(|(_, at)| self.base + Duration::from_millis(at))
+        }
+
+        fn take_due(&mut self) -> bool {
+            let mut state = self.state.borrow_mut();
+            let due = state.pending.is_some_and(|(_, at)| at <= state.now_ms);
+            if due {
+                state.pending = None;
+            }
+            due
+        }
+    }
+
+    /// A bookkeeping over the fake recorder clock and a movable Unix-millisecond clock.
+    fn test_bookkeeping() -> (Bookkeeping, FakeClock, Rc<std::cell::Cell<i64>>) {
+        let clock = FakeClock::new();
+        let now = Rc::new(std::cell::Cell::new(1_700_000_000_000i64));
+        let read = {
+            let now = Rc::clone(&now);
+            Rc::new(move || now.get()) as Rc<dyn Fn() -> i64>
+        };
+        let bookkeeping = Bookkeeping::with_clock_and_now(Box::new(clock.clone()), read);
+        (bookkeeping, clock, now)
+    }
+
+    #[test]
+    fn a_reported_page_is_written_only_after_the_quiet_period() {
+        let (mut book, clock, _now) = test_bookkeeping();
+        book.opened(7, 0);
+        book.set_active(true);
+
+        book.page_reported(7, 1);
+        assert!(book.take_writes().is_empty());
+
+        clock.advance(1199);
+        book.timeout_elapsed();
+        assert!(book.take_writes().is_empty());
+
+        clock.advance(1);
+        book.timeout_elapsed();
+        assert_eq!(
+            book.take_writes(),
+            vec![BookkeepingWrite::Page { id: 7, page: 1 }]
+        );
+        assert!(book.next_deadline().is_none());
+    }
+
+    #[test]
+    fn closing_flushes_the_pending_page_and_writes_the_session_once() {
+        let (mut book, clock, now) = test_bookkeeping();
+        let start = now.get();
+        book.opened(7, 0);
+        book.set_active(true);
+        now.set(start + 2000);
+
+        book.page_reported(7, 1);
+        clock.advance(1000);
+        book.closed(7, 1, ReaderZoom::Fit { rule: ReaderFit::Page });
+
+        let writes = book.take_writes();
+        assert_eq!(writes.first(), Some(&BookkeepingWrite::Page { id: 7, page: 1 }));
+        let facts = match writes.get(1) {
+            Some(BookkeepingWrite::Session { id, facts }) => {
+                assert_eq!(*id, 7);
+                facts.clone()
+            }
+            other => panic!("expected a session write second, got {other:?}"),
+        };
+        assert_eq!(facts.started_at, start / 1000);
+        assert_eq!(facts.ended_at, (start + 2000) / 1000);
+        assert_eq!(facts.active_ms, 2000);
+        assert_eq!(
+            facts.visits.iter().map(|visit| visit.page).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert!(book.take_writes().is_empty());
+    }
+
+    #[test]
+    fn reporting_the_page_already_on_screen_writes_nothing() {
+        let (mut book, clock, _now) = test_bookkeeping();
+        book.opened(7, 4);
+        book.set_active(true);
+
+        book.page_reported(7, 4);
+        assert!(book.next_deadline().is_none());
+        clock.advance(5000);
+        book.timeout_elapsed();
+        assert!(book.take_writes().is_empty());
+
+        book.page_reported(7, 5);
+        clock.advance(1200);
+        book.timeout_elapsed();
+        assert_eq!(
+            book.take_writes(),
+            vec![BookkeepingWrite::Page { id: 7, page: 5 }]
+        );
+
+        book.page_reported(7, 5);
+        clock.advance(1200);
+        book.timeout_elapsed();
+        assert!(book.take_writes().is_empty());
+    }
+
+    #[test]
+    fn the_session_counts_only_while_the_window_is_visible_and_focused() {
+        let (mut book, _clock, now) = test_bookkeeping();
+        let start = now.get();
+        book.opened(7, 0);
+        book.set_active(true);
+        now.set(start + 10_000);
+
+        book.set_active(false);
+        now.set(start + 70_000);
+        book.set_active(true);
+        now.set(start + 75_000);
+        book.closed(7, 0, ReaderZoom::Fit { rule: ReaderFit::Page });
+
+        let facts = book
+            .take_writes()
+            .into_iter()
+            .find_map(|write| match write {
+                BookkeepingWrite::Session { facts, .. } => Some(facts),
+                _ => None,
+            })
+            .expect("the session facts");
+        assert_eq!(facts.active_ms, 15_000);
+        assert_eq!(facts.visits[0].visible_ms, 15_000);
+    }
+
+    #[test]
+    fn a_chosen_zoom_is_written_when_chosen_and_again_on_close() {
+        let (mut book, _clock, _now) = test_bookkeeping();
+        book.opened(7, 2);
+        book.set_active(true);
+        let chosen = ReaderZoom::Percent { value: 150.0 };
+
+        book.zoom_chosen(7, 2, chosen);
+        assert_eq!(
+            book.take_writes(),
+            vec![BookkeepingWrite::Zoom {
+                id: 7,
+                page: 2,
+                zoom: chosen,
+            }]
+        );
+
+        book.closed(7, 3, chosen);
+        let writes = book.take_writes();
+        assert_eq!(
+            writes.first(),
+            Some(&BookkeepingWrite::Zoom {
+                id: 7,
+                page: 3,
+                zoom: chosen,
+            })
+        );
+
+        let (mut untouched, _clock, _now) = test_bookkeeping();
+        untouched.opened(7, 2);
+        untouched.closed(7, 2, ReaderZoom::Percent { value: 100.0 });
+        assert!(
+            untouched
+                .take_writes()
+                .iter()
+                .all(|write| !matches!(write, BookkeepingWrite::Zoom { .. })),
+            "an untouched zoom is not written back"
+        );
+    }
+
+    #[test]
+    fn the_readers_writes_keep_their_provenance_and_refresh_the_library_rows() {
+        let scratch = Scratch::new("bookkeeping-store");
+        let pdf = scratch.0.join("book.pdf");
+        std::fs::write(&pdf, two_page_pdf()).expect("write the fixture");
+        let store = Store::open_in_memory().expect("in-memory store");
+        let identity = mirk_platform::backends().file_identity;
+        commands::scan_path(&store, identity.as_ref(), &scratch.0).expect("scan the folder");
+        let id = commands::library_entries(&store)
+            .expect("entries")
+            .into_iter()
+            .next()
+            .expect("the scanned document")
+            .id;
+
+        let (mut book, clock, now) = test_bookkeeping();
+        book.opened(id, 0);
+        book.set_active(true);
+        now.set(now.get() + 5000);
+        book.page_reported(id, 1);
+        clock.advance(1200);
+        book.timeout_elapsed();
+        book.zoom_chosen(id, 1, ReaderZoom::Percent { value: 150.0 });
+        book.closed(id, 1, ReaderZoom::Percent { value: 150.0 });
+        for write in book.take_writes() {
+            apply_bookkeeping_write(&store, write);
+        }
+        assert_eq!(
+            commands::reader_zoom(&store, id).expect("read the zoom"),
+            Some("percent:150".to_string())
+        );
+
+        let entry = commands::library_entries(&store)
+            .expect("entries")
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .expect("the document row");
+        let progress = entry.progress.expect("progress recorded");
+        assert_eq!(progress.page, 1);
+        assert_eq!(progress.source, "native");
+        assert_eq!(progress.confidence, "exact");
+        assert!(progress.read_at.is_some());
+
+        let mut state = crate::state::AppState::new();
+        state.refresh_library(&store);
+        let row = state
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .expect("the refreshed row");
+        let progress = row.progress.as_ref().expect("progress on the row");
+        assert_eq!(progress.page, 1);
+        assert_eq!(progress.source, "native");
+        assert_eq!(progress.confidence, "exact");
+
+        let sessions = store
+            .reading_sessions_for_document(id)
+            .expect("read the sessions");
+        assert_eq!(sessions.len(), 1);
     }
 }

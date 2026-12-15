@@ -26,7 +26,7 @@ mod window_bar;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ScrollHandle, Task, TitlebarOptions,
@@ -76,6 +76,12 @@ pub struct Shell {
     screen_scroller: ScrollHandle,
     /// The open document's reader, or `None` while no document has the window (T10C).
     reader: Option<reader::Reader>,
+    /// Whether the window is visible and focused, as the reading session counts it.
+    window_visible_active: bool,
+    /// The quiet-period timer task for the open reader's page recorder.
+    reader_timer: Option<Task<()>>,
+    /// The deadline `reader_timer` is waiting for.
+    reader_timer_deadline: Option<Instant>,
     /// The fifteen-second refresh loop, kept alive with the window.
     _refresh_task: Task<()>,
 }
@@ -100,6 +106,7 @@ impl Shell {
 
         state.window_width = Some(window.viewport_size().width.to_f64());
         state.window_maximized = Some(window.is_maximized());
+        let window_visible_active = window.is_visible() && window.is_window_active();
 
         let refresh = cx.spawn(async move |this, cx| {
             loop {
@@ -126,6 +133,14 @@ impl Shell {
             cx.notify();
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, _cx| {
+            this.reader_activity_changed(window);
+        })
+        .detach();
+        cx.observe_window_visibility(window, |this, _visibility, window, _cx| {
+            this.reader_activity_changed(window);
+        })
+        .detach();
 
         let data_directory = mirk_store::database_path()
             .ok()
@@ -144,8 +159,87 @@ impl Shell {
             editor: None,
             screen_scroller: ScrollHandle::new(),
             reader: None,
+            window_visible_active,
+            reader_timer: None,
+            reader_timer_deadline: None,
             _refresh_task: refresh,
         }
+    }
+
+    /// Records whether the reader's window is visible and focused, which is the session's active rule.
+    fn reader_activity_changed(&mut self, window: &mut Window) {
+        self.window_visible_active = window.is_visible() && window.is_window_active();
+        if let Some(reader) = self.reader.as_mut() {
+            reader.bookkeeping.set_active(self.window_visible_active);
+        }
+    }
+
+    /// Feeds one reader interaction to the session clock.
+    fn reader_interact(&mut self) {
+        if let Some(reader) = self.reader.as_mut() {
+            reader.bookkeeping.interact();
+        }
+    }
+
+    /// Applies the writes the reader's bookkeeping queued through the shared commands and refreshes the
+    /// library rows so the card's progress reflects them the next time a screen reads them.
+    fn apply_bookkeeping_writes(&mut self, writes: Vec<reader::BookkeepingWrite>) {
+        if writes.is_empty() {
+            return;
+        }
+        if let Some(store) = self.store.as_ref() {
+            for write in writes {
+                reader::apply_bookkeeping_write(store, write);
+            }
+            self.state.refresh_library(store);
+        }
+    }
+
+    /// Drains the open reader's pending writes, if any.
+    fn drain_reader_writes(&mut self) {
+        let writes = match self.reader.as_mut() {
+            Some(reader) => reader.bookkeeping.take_writes(),
+            None => Vec::new(),
+        };
+        self.apply_bookkeeping_writes(writes);
+    }
+
+    /// Schedules the one quiet-period wake-up the page recorder asked for, cancelling any replaced one.
+    fn sync_reader_timer(&mut self, cx: &mut Context<Self>) {
+        let deadline = self
+            .reader
+            .as_ref()
+            .and_then(|reader| reader.bookkeeping.next_deadline());
+        if deadline == self.reader_timer_deadline {
+            return;
+        }
+        self.reader_timer = None;
+        self.reader_timer_deadline = deadline;
+        let Some(deadline) = deadline else {
+            return;
+        };
+        let weak = cx.entity().downgrade();
+        let delay = deadline.saturating_duration_since(Instant::now());
+        let task = cx.spawn(async move |_this, cx| {
+            cx.background_executor().timer(delay).await;
+            weak.update(cx, |shell, cx| {
+                shell.reader_quiet_period_elapsed(cx);
+            })
+            .ok();
+        });
+        self.reader_timer = Some(task);
+    }
+
+    /// The quiet period elapsed: write the pending page and schedule whatever the recorder asks next.
+    fn reader_quiet_period_elapsed(&mut self, cx: &mut Context<Self>) {
+        self.reader_timer = None;
+        self.reader_timer_deadline = None;
+        if let Some(reader) = self.reader.as_mut() {
+            reader.bookkeeping.timeout_elapsed();
+        }
+        self.drain_reader_writes();
+        self.sync_reader_timer(cx);
+        cx.notify();
     }
 
     fn t(&self) -> Translate {
@@ -649,6 +743,7 @@ impl Shell {
     fn open_reader(&mut self, entry: LibraryEntry, window: &mut Window, cx: &mut Context<Self>) {
         // A second open before the window repainted replaces the first reader without leaking its
         // session or leaving the window fullscreen.
+        let mut previous_writes = Vec::new();
         if let Some(mut previous) = self.reader.take() {
             if previous.concentrating {
                 previous.leave_concentration();
@@ -657,7 +752,12 @@ impl Shell {
                 }
             }
             previous.retire();
+            previous_writes = previous.bookkeeping.take_writes();
         }
+        self.reader_timer = None;
+        self.reader_timer_deadline = None;
+        self.apply_bookkeeping_writes(previous_writes);
+        self.window_visible_active = window.is_visible() && window.is_window_active();
         self.state.open_document(entry.clone());
         let focus = cx.focus_handle();
         let jump_focus = cx.focus_handle();
@@ -706,9 +806,11 @@ impl Shell {
         generation: u32,
         outcome: Result<mirk_scan::DocumentGeometry, reader::WorkerFailure>,
     ) {
+        let active = self.window_visible_active;
         if let Some(reader) = self.reader.as_mut() {
             if reader.generation == generation {
                 reader.adopt_geometry(outcome);
+                reader.bookkeeping.set_active(active);
             }
         }
     }
@@ -722,6 +824,7 @@ impl Shell {
             None => return,
         };
         self.spawn_reader_requests(requests, cx);
+        self.sync_reader_timer(cx);
     }
 
     /// Starts the page renders the model asked for on the background executor, one worker per page.
@@ -859,6 +962,7 @@ impl Shell {
     /// Closes the reader for good, restoring the window when concentration owned it, and returns to the
     /// screen the document was opened from.
     fn close_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut writes = Vec::new();
         if let Some(reader) = self.reader.as_mut() {
             if reader.concentrating {
                 reader.leave_concentration();
@@ -867,8 +971,12 @@ impl Shell {
                 }
             }
             reader.retire();
+            writes = reader.bookkeeping.take_writes();
         }
         self.reader = None;
+        self.reader_timer = None;
+        self.reader_timer_deadline = None;
+        self.apply_bookkeeping_writes(writes);
         self.state.close_reader();
         cx.notify();
     }
@@ -912,6 +1020,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             })
         },
         zoom_toggle: window_action(weak, |shell, _window, _cx| {
+            shell.reader_interact();
             if let Some(reader) = shell.reader.as_mut() {
                 reader.toggle_zoom_menu();
             }
@@ -920,9 +1029,11 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |fit: ReaderFit, _window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     if let Some(reader) = shell.reader.as_mut() {
                         reader.choose_fit(fit);
                     }
+                    shell.drain_reader_writes();
                     cx.notify();
                 })
                 .ok();
@@ -932,9 +1043,11 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |value: f64, _window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     if let Some(reader) = shell.reader.as_mut() {
                         reader.choose_percent(value);
                     }
+                    shell.drain_reader_writes();
                     cx.notify();
                 })
                 .ok();
@@ -944,6 +1057,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     shell.enter_concentration(window, cx);
                     cx.notify();
                 })
@@ -954,6 +1068,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     shell.leave_concentration(window);
                     cx.notify();
                 })
@@ -977,6 +1092,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     if let Some(reader) = shell.reader.as_mut() {
                         reader.open_jump_field();
                         let handle = reader.jump_focus.clone();
@@ -988,6 +1104,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             })
         },
         jump_key: field_key_action(weak, |shell, key, window, cx| {
+            shell.reader_interact();
             let closed = match shell.reader.as_mut() {
                 Some(reader) => reader.jump_field_key(&key),
                 None => false,
@@ -1004,6 +1121,8 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             Rc::new(move |key: reader::ReaderKey, window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
                     shell.reader_key(key, window, cx);
+                    shell.drain_reader_writes();
+                    shell.sync_reader_timer(cx);
                     cx.notify();
                 })
                 .ok();
@@ -1013,8 +1132,20 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |delta: f32, _window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     shell.reader_wheel(delta);
+                    shell.drain_reader_writes();
+                    shell.sync_reader_timer(cx);
                     cx.notify();
+                })
+                .ok();
+            })
+        },
+        interact: {
+            let weak = weak.clone();
+            Rc::new(move |_window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, _cx| {
+                    shell.reader_interact();
                 })
                 .ok();
             })
@@ -1023,6 +1154,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             let weak = weak.clone();
             Rc::new(move |page: u32, _window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
                     let requests = match shell.reader.as_mut() {
                         Some(reader) => reader.retry(page),
                         None => Vec::new(),
