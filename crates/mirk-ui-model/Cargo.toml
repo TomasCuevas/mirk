@@ -1,0 +1,9 @@
+[package]
+name = "mirk-ui-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The interface's pure logic: routing, window geometry, update state and reader bookkeeping"
+
+[dependencies]
+mirk-i18n = { workspace = true }
