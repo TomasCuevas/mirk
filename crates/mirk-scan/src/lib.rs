@@ -72,8 +72,7 @@
 //!
 //! Size/mtime-based incremental rescan and the metadata columns it needs (`size`, `mtime`,
 //! `discovered_via`, `platform`, `status`); the application that consumes [`WatchOutcome`]s and
-//! decides what to show the user; the suggestion queue for PDFs
-//! found outside watched folders; and scanning a folder the user has not nominated. Each is a
+//! decides what to show the user; and scanning a folder the user has not nominated. Each is a
 //! separate work unit, not an omission here.
 //!
 //! # Reader pages (T10A)

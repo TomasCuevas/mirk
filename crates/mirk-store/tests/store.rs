@@ -13,7 +13,7 @@ use mirk_core::{
 use mirk_store::{
     adopt_legacy_data_dir, covering_folder, database_file_in, database_path, user_data_dir_for,
     AuthorEdit, PageVisit, ReadingSession, Store, StoredPageVisit, StoredReadingSession,
-    SuggestionDecision, WatchedFolder,
+    WatchedFolder,
 };
 
 fn temp_db() -> (tempfile::TempDir, PathBuf) {
@@ -4125,162 +4125,6 @@ fn the_library_is_ordered_deterministically_by_path() {
     );
 }
 
-// --- R4: the suggestion queue -----------------------------------------------------------------
-
-#[test]
-fn recording_the_same_suggestion_twice_counts_the_sightings_without_duplicating_it() {
-    // The detector can see the same document open on every tick, so the queue must remember it once
-    // and count the sightings rather than grow a row per sighting.
-    let (_dir, path) = temp_db();
-    let store = Store::open(&path).expect("open");
-
-    let first = store
-        .record_suggestion("/library/suggested.pdf")
-        .expect("record the first sighting");
-    let second = store
-        .record_suggestion("/library/suggested.pdf")
-        .expect("record the second sighting");
-    assert_eq!(first, second, "one path is one suggestion, not two");
-
-    let suggestions = store.suggestions().expect("list the queue");
-    assert_eq!(suggestions.len(), 1);
-    assert_eq!(suggestions[0].path, PathBuf::from("/library/suggested.pdf"));
-    assert_eq!(suggestions[0].seen_count, 2);
-    assert!(suggestions[0].decision.is_none(), "nothing decided it");
-    assert!(suggestions[0].decided_at.is_none());
-}
-
-#[test]
-fn a_suggestion_is_decided_once_and_a_second_decision_is_refused() {
-    let (_dir, path) = temp_db();
-    let store = Store::open(&path).expect("open");
-    let id = store
-        .record_suggestion("/library/decided.pdf")
-        .expect("record");
-
-    let decided = store
-        .decide_suggestion(id, SuggestionDecision::Accepted)
-        .expect("accept");
-    assert_eq!(decided.decision, Some(SuggestionDecision::Accepted));
-    assert!(
-        decided.decided_at.is_some(),
-        "the decision records when it happened"
-    );
-
-    // The queue offers only what still needs an answer, so the decided row is absent now.
-    assert!(store.suggestions().expect("list").is_empty());
-
-    // And the first answer is the one on record: a second write must be refused, never overwrite it.
-    let error = store
-        .decide_suggestion(id, SuggestionDecision::Discarded)
-        .expect_err("a second decision must be refused");
-    let MirkError::SuggestionAlreadyDecided { path, decision } = error else {
-        panic!("expected a decided-suggestion error, got {error:?}");
-    };
-    assert_eq!(path, "/library/decided.pdf");
-    assert_eq!(decision, "accepted");
-
-    let existing = store.suggestion(id).expect("read").expect("present");
-    assert_eq!(existing.decision, Some(SuggestionDecision::Accepted));
-}
-
-#[test]
-fn re_detecting_a_decided_suggestion_cannot_erase_what_the_reader_decided() {
-    // The load-bearing rule the queue shares with the reader's title, author and cover: observing
-    // the same file again is not a reason to revisit a decision the reader already made. The row is
-    // returned untouched — no new sighting, no cleared decision, no new decision time.
-    let (_dir, path) = temp_db();
-    let store = Store::open(&path).expect("open");
-    let id = store
-        .record_suggestion("/library/dismissed.pdf")
-        .expect("record");
-    let decided_at = store
-        .decide_suggestion(id, SuggestionDecision::Discarded)
-        .expect("dismiss")
-        .decided_at;
-
-    let again = store
-        .record_suggestion("/library/dismissed.pdf")
-        .expect("re-detect");
-    assert_eq!(again, id);
-
-    let existing = store.suggestion(id).expect("read").expect("present");
-    assert_eq!(existing.decision, Some(SuggestionDecision::Discarded));
-    assert_eq!(existing.decided_at, decided_at);
-    assert_eq!(
-        existing.seen_count, 1,
-        "a decided suggestion is not observed again"
-    );
-    assert!(
-        store.suggestions().expect("list").is_empty(),
-        "a decided suggestion is never offered again"
-    );
-}
-
-#[test]
-fn the_queue_is_ordered_by_when_each_document_was_first_seen() {
-    let (_dir, path) = temp_db();
-    let store = Store::open(&path).expect("open");
-    for name in ["/library/b.pdf", "/library/a.pdf", "/library/c.pdf"] {
-        store.record_suggestion(name).expect("record");
-    }
-
-    let paths: Vec<PathBuf> = store
-        .suggestions()
-        .expect("list")
-        .into_iter()
-        .map(|suggestion| suggestion.path)
-        .collect();
-    assert_eq!(
-        paths,
-        vec![
-            PathBuf::from("/library/b.pdf"),
-            PathBuf::from("/library/a.pdf"),
-            PathBuf::from("/library/c.pdf"),
-        ],
-        "insertion order, never the machine's locale"
-    );
-}
-
-#[test]
-fn deciding_a_suggestion_that_does_not_exist_is_a_storage_error() {
-    let (_dir, path) = temp_db();
-    let store = Store::open(&path).expect("open");
-
-    let error = store
-        .decide_suggestion(404, SuggestionDecision::Accepted)
-        .expect_err("an unknown id cannot be decided");
-    assert!(matches!(error, MirkError::Storage(_)), "got {error:?}");
-}
-
-#[test]
-fn a_stored_decision_this_build_does_not_know_is_an_error_not_an_undecided_row() {
-    // A value a newer build wrote must not be presented as "still awaiting a decision": the reader
-    // could then decide again and overwrite the answer already on record. The row is unreadable
-    // rather than readable and wrong, exactly as an unknown confidence is.
-    let (_dir, path) = temp_db();
-    {
-        let store = Store::open(&path).expect("open");
-        store
-            .record_suggestion("/library/future.pdf")
-            .expect("record");
-    }
-    {
-        let raw = rusqlite::Connection::open(&path).expect("open raw");
-        raw.execute(
-            "UPDATE suggestions SET decision = 'maybe' WHERE path = '/library/future.pdf'",
-            [],
-        )
-        .expect("write a decision this build does not know");
-    }
-
-    let store = Store::open(&path).expect("reopen");
-    let error = store
-        .suggestion(1)
-        .expect_err("an unknown decision must not read as undecided");
-    assert!(matches!(error, MirkError::Storage(_)), "got {error:?}");
-}
-
 #[test]
 fn a_step_that_fails_on_the_way_to_v8_leaves_the_database_at_v7_untouched() {
     // The same shape as the V4–V7 atomicity tests, one version later. A database is built with the
@@ -4292,7 +4136,6 @@ fn a_step_that_fails_on_the_way_to_v8_leaves_the_database_at_v7_untouched() {
     // untouched, including the reader's decision.
     let (_dir, path) = temp_db();
 
-    let suggestion_id;
     {
         let store = Store::open(&path).expect("build a current database");
         let document_id = store
@@ -4312,12 +4155,19 @@ fn a_step_that_fails_on_the_way_to_v8_leaves_the_database_at_v7_untouched() {
                 ),
             )
             .expect("record the position");
-        suggestion_id = store
-            .record_suggestion("/library/open-outside.pdf")
-            .expect("record a suggestion");
-        store
-            .decide_suggestion(suggestion_id, SuggestionDecision::Discarded)
-            .expect("dismiss it");
+    }
+    let suggestion_id: i64;
+    {
+        // A decided row in the dormant suggestions table, written exactly as the old build wrote
+        // it, so the failed V8 step is proven to leave it untouched.
+        let raw = rusqlite::Connection::open(&path).expect("open raw");
+        raw.execute(
+            "INSERT INTO suggestions (path, seen_count, first_seen_at, decided_at, decision) \
+             VALUES ('/library/open-outside.pdf', 1, 1700000000, 1700000001, 'discarded')",
+            [],
+        )
+        .expect("record a decided suggestion the way the old build did");
+        suggestion_id = raw.last_insert_rowid();
     }
     {
         let raw = rusqlite::Connection::open(&path).expect("open raw");

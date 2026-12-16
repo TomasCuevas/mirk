@@ -27,8 +27,6 @@ mod settings_app_screen;
 mod settings_library_screen;
 mod settings_screen;
 mod state;
-mod suggestion_cover;
-mod suggestions_screen;
 mod text_input;
 mod theme;
 mod tray;
@@ -52,7 +50,6 @@ use mirk_library_model::library::{
     current_unix_seconds, library_authors, FailureReason, LibraryEntry, SortKey,
     LIBRARY_REFRESH_MS, SORT_KEYS,
 };
-use mirk_library_model::suggestions::{SuggestionSort, SUGGESTION_SORTS};
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
@@ -66,7 +63,6 @@ use crate::library_screen::{LibraryActions, LibraryState, SelectKind, WindowActi
 use crate::popover::PopoverKey;
 use crate::reconcile::ReconcileDebounce;
 use crate::state::AppState;
-use crate::suggestions_screen::{SuggestionsActions, SuggestionsState};
 use crate::text_input::{
     FieldImeOp, FieldKey, FieldKeyAction, FieldLink, FieldPointer, FieldPointerAction,
     FieldSnapshot,
@@ -105,8 +101,6 @@ pub struct Shell {
     covers: CoverCache,
     /// Biblioteca's own controls: the query, the author, the order and the page.
     library: LibraryState,
-    /// Sugerencias' own controls, page and per-document previews.
-    suggestions: SuggestionsState,
     /// Ajustes → Biblioteca's own controls, the scan's outcome and the confirmations it opens.
     settings_library: settings_library_screen::SettingsLibraryState,
     /// The open document editor, one dialog for the whole window (BookGrid's own editor).
@@ -303,21 +297,6 @@ impl Shell {
                 search_edit.apply_ime(&mut controls.query, op);
             },
         );
-        let suggestions_link = field_link(
-            &weak,
-            |shell| FieldSnapshot {
-                text: shell.suggestions.controls.query.clone(),
-                edit: shell.suggestions.search_edit.clone(),
-            },
-            |shell, op| {
-                let SuggestionsState {
-                    controls,
-                    search_edit,
-                    ..
-                } = &mut shell.suggestions;
-                search_edit.apply_ime(&mut controls.query, op);
-            },
-        );
         let folder_link = field_link(
             &weak,
             |shell| FieldSnapshot {
@@ -338,7 +317,6 @@ impl Shell {
             data_directory,
             covers,
             library: LibraryState::new(cx, library_link),
-            suggestions: SuggestionsState::new(cx, suggestions_link),
             settings_library: settings_library_screen::SettingsLibraryState::new(cx, folder_link),
             editor: None,
             screen_scroller: ScrollHandle::new(),
@@ -830,40 +808,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Applies one keystroke to Sugerencias' open order selector (T15).
-    fn suggestions_sort_key(&mut self, key: PopoverKey, cx: &mut Context<Self>) {
-        if !self.suggestions.sort_open {
-            return;
-        }
-        match key {
-            PopoverKey::Up | PopoverKey::Down => {
-                let highlight =
-                    popover::step(self.suggestions.sort_highlight, SUGGESTION_SORTS.len(), key);
-                self.suggestions.sort_highlight = highlight;
-                if let Some(index) = highlight {
-                    self.suggestions.sort_scroll.scroll_to_item(index);
-                }
-            }
-            PopoverKey::Enter => {
-                if let Some(sort) = self
-                    .suggestions
-                    .sort_highlight
-                    .and_then(|index| SUGGESTION_SORTS.get(index).copied())
-                {
-                    self.suggestions.controls.sort = sort;
-                }
-                self.suggestions.sort_open = false;
-                self.suggestions.sort_highlight = None;
-            }
-            PopoverKey::Escape => {
-                self.suggestions.sort_open = false;
-                self.suggestions.sort_highlight = None;
-            }
-            PopoverKey::None => {}
-        }
-        cx.notify();
-    }
-
     /// The screen area over the current route, wiring its actions to this shell.
     fn screen_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.t();
@@ -991,17 +935,10 @@ impl Shell {
                     })
                 }
                 View::Screen(Screen::Library) => {
-                    let suggestions_count = self.state.suggestions.as_ref().map(Vec::len);
                     let actions = LibraryActions {
                         open_document: on_open_document.clone(),
                         open_folder: on_open_folder.clone(),
                         edit_document: on_edit_document.clone(),
-                        open_suggestions: window_action(&weak, |shell, _window, _cx| {
-                            // Leaving the screen remounts it on the web shell, so its controls open
-                            // afresh; the previews stay, because they are a fact about the documents.
-                            shell.suggestions.reset();
-                            shell.state.navigate(View::Suggestions);
-                        }),
                         search_focus: window_action(&weak, |shell, window, cx| {
                             let handle = shell.library.search_focus.clone();
                             window.focus(&handle, cx);
@@ -1109,140 +1046,9 @@ impl Shell {
                         locale: self.state.locale.as_str(),
                         t,
                         covers: &self.covers,
-                        suggestions_enabled: self.state.suggestions_enabled,
-                        suggestions_count,
                         actions: &actions,
                         window: &mut *window,
                     })
-                }
-                View::Suggestions => {
-                    self.request_suggestion_covers(cx);
-                    let actions = SuggestionsActions {
-                        back: window_action(&weak, |shell, _window, _cx| {
-                            shell.select_screen(Screen::Library);
-                        }),
-                        decide: {
-                            let weak = weak.clone();
-                            Rc::new(
-                                move |id: i64, accept: bool, _window: &mut Window, cx: &mut App| {
-                                    weak.update(cx, |shell, cx| {
-                                        let outside = shell.t().get("app.outsideTauri");
-                                        shell.state.run_decision(
-                                            shell.store.as_ref(),
-                                            id,
-                                            accept,
-                                            outside,
-                                        );
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                },
-                            )
-                        },
-                        open_folder: Rc::new(
-                            move |path: &str, _window: &mut Window, _cx: &mut App| {
-                                let launcher = mirk_platform::backends().launcher;
-                                if let Err(error) = commands::open_containing_folder(
-                                    launcher.as_ref(),
-                                    Path::new(path),
-                                ) {
-                                    eprintln!("the folder could not be opened: {error}");
-                                }
-                            },
-                        ),
-                        search_focus: window_action(&weak, |shell, window, cx| {
-                            let handle = shell.suggestions.search_focus.clone();
-                            window.focus(&handle, cx);
-                            shell.suggestions.sort_open = false;
-                            shell.suggestions.sort_highlight = None;
-                        }),
-                        search_key: field_key_action(&weak, |shell, key, _window, cx| {
-                            let SuggestionsState {
-                                controls,
-                                search_edit,
-                                ..
-                            } = &mut shell.suggestions;
-                            if !text_input::handle_clipboard_key(
-                                &mut controls.query,
-                                search_edit,
-                                &key,
-                                cx,
-                            ) {
-                                text_input::apply_field_key(&mut controls.query, search_edit, &key);
-                            }
-                        }),
-                        search_pointer: field_pointer_action(
-                            &weak,
-                            |shell, pointer, _window, _cx| {
-                                let SuggestionsState {
-                                    controls,
-                                    search_edit,
-                                    ..
-                                } = &mut shell.suggestions;
-                                search_edit.pointer(&controls.query, &pointer);
-                            },
-                        ),
-                        sort_key: {
-                            let weak = weak.clone();
-                            Rc::new(move |key: PopoverKey, _window: &mut Window, cx: &mut App| {
-                                weak.update(cx, |shell, cx| {
-                                    shell.suggestions_sort_key(key, cx);
-                                })
-                                .ok();
-                            })
-                        },
-                        toggle_sort: window_action(&weak, |shell, window, cx| {
-                            shell.suggestions.sort_highlight = None;
-                            let opening = !shell.suggestions.sort_open;
-                            shell.suggestions.sort_open = opening;
-                            if opening {
-                                let handle = shell.suggestions.sort_focus.clone();
-                                window.focus(&handle, cx);
-                            }
-                        }),
-                        choose_sort: {
-                            let weak = weak.clone();
-                            Rc::new(
-                                move |sort: SuggestionSort, _window: &mut Window, cx: &mut App| {
-                                    weak.update(cx, |shell, cx| {
-                                        shell.suggestions.controls.sort = sort;
-                                        shell.suggestions.sort_open = false;
-                                        shell.suggestions.sort_highlight = None;
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                },
-                            )
-                        },
-                        turn_to: {
-                            let weak = weak.clone();
-                            Rc::new(move |page: i64, _window: &mut Window, cx: &mut App| {
-                                weak.update(cx, |shell, cx| {
-                                    shell.suggestions.controls.turn_to(page);
-                                    // L73: turning a page returns the shell's one scrolling
-                                    // container to the top.
-                                    shell.screen_scroller.set_offset(point(px(0.0), px(0.0)));
-                                    cx.notify();
-                                })
-                                .ok();
-                            })
-                        },
-                    };
-                    suggestions_screen::render(
-                        &self.suggestions,
-                        self.state.suggestions.as_deref(),
-                        self.state.suggestion_read_error.as_deref(),
-                        self.state.suggestion_decision_error.as_deref(),
-                        self.state.history_error.as_deref(),
-                        self.state.detector,
-                        self.state.deciding,
-                        self.state.window_layout,
-                        self.state.window_width,
-                        self.state.locale.as_str(),
-                        t,
-                        &actions,
-                        window,
-                    )
                 }
                 View::Screen(Screen::Settings) => {
                     let open = {
@@ -1318,7 +1124,6 @@ impl Shell {
                         &self.settings_library,
                         self.state.folders.as_deref(),
                         self.state.folders_error.as_deref(),
-                        self.state.suggestions_enabled,
                         self.state.window_layout,
                         self.state.window_width,
                         t,
@@ -1343,57 +1148,6 @@ impl Shell {
             .pl(theme::space_4())
             .pr(theme::space_4())
             .child(content)
-    }
-
-    /// Asks for the first-page preview of every suggestion on the current page that has not answered.
-    ///
-    /// The preview belongs to one document and is asked exactly once (L60): the queue is re-read on the
-    /// interval, and a card that asked again on every read would render the same first page over and
-    /// over for no new information. The render runs on a background thread so a preview never blocks
-    /// the window.
-    fn request_suggestion_covers(&mut self, cx: &mut Context<Self>) {
-        let Some(list) = self.state.suggestions.as_deref() else {
-            return;
-        };
-        let page = self.suggestions.controls.paged(
-            list,
-            self.state.locale.as_str(),
-            self.state.window_layout,
-        );
-        let executor = cx.background_executor().clone();
-        for suggestion in page.items {
-            if self.suggestions.covers.contains_key(&suggestion.path) {
-                continue;
-            }
-            if !self
-                .suggestions
-                .cover_requests
-                .insert(suggestion.path.clone())
-            {
-                continue;
-            }
-            let path = suggestion.path.clone();
-            let key = suggestion.path;
-            let executor = executor.clone();
-            cx.spawn(async move |this, cx| {
-                let settled = executor
-                    .spawn(async move {
-                        commands::suggestion_cover(Path::new(&path))
-                            .map_err(|error| error.to_string())
-                    })
-                    .await;
-                this.update(cx, move |shell, cx| {
-                    shell.suggestions.cover_requests.remove(&key);
-                    shell
-                        .suggestions
-                        .covers
-                        .insert(key.clone(), suggestion_cover::cover_preview(settled));
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-        }
     }
 
     /// Opens one document in the reader: reads the stored page and zoom, takes the focus for the page
@@ -2143,21 +1897,6 @@ fn settings_library_actions(
         close_refusal: window_action(weak, |shell, _window, _cx| {
             shell.settings_library.refusal = None;
         }),
-        set_suggestions: {
-            // T23: the switch takes effect at once in the shell — the entry leaves Biblioteca and
-            // the queue leaves the state — and the store is written first so what the screen shows
-            // cannot disagree with what was stored. The tray, updater and watcher keep running: this
-            // is the suggestions queue's own consent, nothing else's.
-            let weak = weak.clone();
-            Rc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-                weak.update(cx, |shell, cx| {
-                    let store = shell.store.as_ref();
-                    shell.state.choose_suggestions_enabled(store, enabled);
-                    cx.notify();
-                })
-                .ok();
-            })
-        },
         scan: window_action(weak, |shell, window, cx| {
             run_scan(shell, window, cx);
         }),
@@ -2265,10 +2004,6 @@ fn run_scan(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
             if let Some(store) = shell.store.as_ref() {
                 shell.state.load_library(store);
                 shell.state.load_folders(store);
-                // The queue is read against the library, so the scan that just filled it has put any
-                // suggestion for those documents out of date: re-read it now instead of leaving the
-                // stale rows on screen until the next periodic tick (T21).
-                shell.state.load_suggestions(store);
             }
         }
         Err(failure) => {

@@ -31,8 +31,8 @@ source a number came from rather than pretending all progress is equally trustwo
 page from the built-in reader are not the same kind of fact, and mirk stores them as different
 kinds of fact.
 
-**Ingestion is hybrid.** Folders you nominate are the source of truth. PDFs discovered elsewhere
-land in a review queue instead of silently joining your library.
+**Your folders are the source of truth.** mirk reads the folders you nominate, and a PDF outside
+them never joins your library silently.
 
 ## Architecture
 
@@ -43,8 +43,8 @@ crates/
   mirk-store/           SQLite persistence, migrations, portable file identity
   mirk-scan/            folder scanning, watching, page counting and page rendering through pdfium
   mirk-app/             commands, window layout and shell actions shared by the interface
-  mirk-i18n/            the English and Spanish catalogues (254 keys each)
-  mirk-library-model/   library search, sort, pagination, home categories, suggestions
+  mirk-i18n/            the English and Spanish catalogues (229 keys each)
+  mirk-library-model/   library search, sort, pagination, home categories
   mirk-ui-model/        screens, window keys, reader page stack, updater states
   mirk-ui/              the desktop application: the GPUI window, every screen, the reader, the tray
 ```
@@ -56,11 +56,10 @@ in [`design/`](design/) describe. Two typefaces ship inside the binary, both und
 License: **Inter** for the interface and **Instrument Serif** for screen titles. Their static TTFs are
 in `crates/mirk-ui/assets/fonts/` and their licence texts in `scripts/licenses/`.
 
-Three axes are abstracted per platform, each behind a trait:
+Two axes are abstracted per platform, each behind a trait:
 
 | Axis | Linux | Windows | macOS |
 | --- | --- | --- | --- |
-| Recent-document ingestion | `recently-used.xbel` | `IApplicationDocumentLists` | `com.apple.sharedfilelist` |
 | Live open-file detection | `/proc/<pid>/fd` | handle enumeration | `libproc` |
 | Launch / resume | `xdg-open`, viewer CLI | `ShellExecute` | Launch Services |
 
@@ -141,10 +140,10 @@ mockups of the same screens, at the same window sizes, with the tokens that now 
 | Phase | Scope | State |
 | --- | --- | --- |
 | 0 | Validation spikes (progress sources, metadata cost, rendering) | **Done** |
-| 1 | Rust core: store, scanner, watcher, provider registry | **In progress** — everything but recent-document ingestion from `recently-used.xbel` in the GPUI shell |
+| 1 | Rust core: store, scanner, watcher, provider registry | **In progress** — store, scanner, watcher and provider registry are in |
 | 2 | First-party reader in the shell, over pdfium, with live progress | **Done** — continuous stack, zoom/fit, session clock and progress provenance |
 | 3 | System tray, quick menu | **Done** — tray, localized menu and the `open-screen` action |
-| 4 | Library UI, filters, manual override, review queue | **In progress** — library, filters, sort, review queue and the document editor are in; text fields still append and backspace only |
+| 4 | Library UI, filters, manual override | **In progress** — library, filters, sort and the document editor are in; text fields still append and backspace only |
 | 5 | Packaging, Windows/macOS backends, viewer adapters | **In progress** — Linux `.deb`/`.rpm`/`.AppImage` with a signed updater ship from CI; Windows and macOS are compiled, not packaged |
 
 ## License

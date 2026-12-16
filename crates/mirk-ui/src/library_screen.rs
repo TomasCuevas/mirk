@@ -173,34 +173,6 @@ pub fn no_matches_line(query: &str, author: &str, t: &Translate) -> Option<Strin
     describe_no_matches(query, author, t)
 }
 
-/// The suggestions entry's label as Biblioteca draws it, or `None` when no entry is drawn (T23).
-///
-/// While suggestions are disabled the entry is not drawn at all — there is no way in, because the
-/// route falls back to Biblioteca — not even as a count of zero.
-pub fn suggestions_entry_label(
-    suggestions_enabled: bool,
-    count: Option<usize>,
-    t: &Translate,
-) -> Option<String> {
-    if !suggestions_enabled {
-        return None;
-    }
-    Some(suggestions_label(count, t))
-}
-
-/// The suggestions entry's own words in its three states (S8): "not answered", "nothing waiting",
-/// and the count.
-pub fn suggestions_label(count: Option<usize>, t: &Translate) -> String {
-    match count {
-        None => t.get("library.suggestions"),
-        Some(0) => t.get("library.suggestionsNone"),
-        Some(count) => t.with(
-            "library.suggestionsPending",
-            &[("count", &count.to_string())],
-        ),
-    }
-}
-
 /// Whether the two opening sections share one band: both V2 layouts do.
 pub fn band_is_wide(layout: WindowLayout) -> bool {
     matches!(layout, WindowLayout::Columns3 | WindowLayout::Auto)
@@ -313,8 +285,6 @@ pub struct LibraryActions {
     pub open_folder: CardAction,
     /// Opens the document editor for one row.
     pub edit_document: CardAction,
-    /// Routes to the suggestions screen.
-    pub open_suggestions: WindowAction,
     /// Focuses the search field.
     pub search_focus: WindowAction,
     /// One keystroke in the search field.
@@ -344,8 +314,6 @@ pub struct LibraryScreenView<'a> {
     pub locale: &'a str,
     pub t: Translate,
     pub covers: &'a CoverCache,
-    pub suggestions_enabled: bool,
-    pub suggestions_count: Option<usize>,
     pub actions: &'a LibraryActions,
     pub window: &'a mut Window,
 }
@@ -362,8 +330,6 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
         locale,
         t,
         covers,
-        suggestions_enabled,
-        suggestions_count,
         actions,
         window,
     } = view;
@@ -396,7 +362,7 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
                 ))),
         );
     }
-    let mut title_row = div()
+    let title_row = div()
         .flex()
         .flex_row()
         .items_start()
@@ -404,26 +370,6 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
         .gap(px(0.75 * root))
         .w_full()
         .child(title_text);
-    // T23: with suggestions disabled there is no way in, so the entry is not drawn at all.
-    if let Some(label) = suggestions_entry_label(suggestions_enabled, suggestions_count, &t) {
-        let open_suggestions = actions.open_suggestions.clone();
-        title_row = title_row.child(
-            div()
-                .id("library-suggestions-entry")
-                .flex_none()
-                .px(px(0.7 * root))
-                .py(px(0.4 * root))
-                .rounded(theme::r_sm())
-                .bg(theme::surface_2())
-                .text_size(theme::text_xs())
-                .font_weight(theme::weight_semibold())
-                .text_color(theme::fg())
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::brand_mid()).text_color(theme::fg_on_loud()))
-                .on_click(move |_event, window, cx| open_suggestions(window, cx))
-                .child(SharedString::from(label)),
-        );
-    }
 
     let mut screen = div()
         .flex()
@@ -715,8 +661,6 @@ pub(crate) fn field_label(text: String) -> impl IntoElement {
 }
 
 /// One selector: the label, the field that names the current choice, and the list it opens.
-///
-/// Shared with the suggestions screen, whose order selector is the same control.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn selector(
     id_prefix: &str,
@@ -1189,8 +1133,8 @@ fn recent_section(
 
 /// One copy of the page controls (R10, L27), drawn above and below the grid.
 ///
-/// Shared with the suggestions screen so a page means the same thing on both: `id_prefix` names the
-/// screen whose element ids these are and `pagination_label` is the catalogue's name for its pager.
+/// `id_prefix` names the screen whose element ids these are and `pagination_label` is the
+/// catalogue's name for its pager.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pager<T>(
     id_prefix: &str,
@@ -1450,37 +1394,6 @@ mod tests {
             library_body(&entries(1), false, None, &t),
             LibraryBody::Content
         );
-    }
-
-    #[test]
-    fn offers_the_suggestions_entry_in_the_three_queue_states() {
-        let t = english();
-        assert_eq!(suggestions_label(None, &t), "Suggestions");
-        assert_eq!(suggestions_label(Some(0), &t), "No suggestions to review");
-        assert_eq!(suggestions_label(Some(3), &t), "Suggestions: 3");
-    }
-
-    #[test]
-    fn the_suggestions_entry_is_not_drawn_while_the_feature_is_off() {
-        // T23: with suggestions disabled there is no way in, so Biblioteca draws no entry at all —
-        // not even an empty one, and whatever the shell last held as a count.
-        let en = english();
-        let es = Locale::Es.translate();
-        assert_eq!(
-            suggestions_entry_label(true, None, &en).as_deref(),
-            Some("Suggestions")
-        );
-        assert_eq!(
-            suggestions_entry_label(true, Some(3), &en).as_deref(),
-            Some("Suggestions: 3")
-        );
-        assert_eq!(
-            suggestions_entry_label(true, Some(0), &es).as_deref(),
-            Some("No hay sugerencias para revisar")
-        );
-        assert_eq!(suggestions_entry_label(false, Some(3), &en), None);
-        assert_eq!(suggestions_entry_label(false, Some(0), &es), None);
-        assert_eq!(suggestions_entry_label(false, None, &en), None);
     }
 
     #[test]

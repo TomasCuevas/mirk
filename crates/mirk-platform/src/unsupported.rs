@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use mirk_core::{
     FileId, FileIdentity, FolderWatcher, LaunchOutcome, Launcher, MirkError, OpenDocument,
-    OpenDocumentDetector, Platform, RecentDocument, RecentDocumentsSource, WatchEvent, WatchTarget,
+    OpenDocumentDetector, Platform, WatchEvent, WatchTarget,
 };
 
 use crate::{not_supported, Backends};
@@ -22,10 +22,9 @@ fn platform() -> Platform {
     Platform::current()
 }
 
-/// Backends for an unsupported platform. All five report `NotSupported`.
+/// Backends for an unsupported platform. All four report `NotSupported`.
 pub(super) fn backends() -> Backends {
     Backends {
-        recent_documents: Box::new(UnsupportedRecentDocuments),
         open_documents: Box::new(UnsupportedOpenDocuments),
         launcher: Box::new(UnsupportedLauncher),
         file_identity: Box::new(UnsupportedFileIdentity),
@@ -34,23 +33,6 @@ pub(super) fn backends() -> Backends {
 }
 
 /// Axis A, unimplemented here.
-pub struct UnsupportedRecentDocuments;
-
-impl RecentDocumentsSource for UnsupportedRecentDocuments {
-    fn id(&self) -> &'static str {
-        "unsupported-recent"
-    }
-
-    fn platform(&self) -> Platform {
-        platform()
-    }
-
-    fn recent(&self, _limit: usize) -> Result<Vec<RecentDocument>, MirkError> {
-        Err(not_supported("recent-document ingestion", platform()))
-    }
-}
-
-/// Axis B, unimplemented here.
 pub struct UnsupportedOpenDocuments;
 
 impl OpenDocumentDetector for UnsupportedOpenDocuments {
@@ -67,7 +49,7 @@ impl OpenDocumentDetector for UnsupportedOpenDocuments {
     }
 }
 
-/// Axis C, unimplemented here.
+/// Axis B, unimplemented here.
 pub struct UnsupportedLauncher;
 
 impl Launcher for UnsupportedLauncher {

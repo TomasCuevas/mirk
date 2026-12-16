@@ -22,7 +22,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use crate::domain::{Document, FileId, OpenDocument, Platform, RecentDocument};
+use crate::domain::{Document, FileId, OpenDocument, Platform};
 use crate::error::MirkError;
 use crate::progress::{ProgressCapability, StoredProgress};
 
@@ -106,29 +106,11 @@ pub trait ProgressProvider: Send + Sync {
     fn resume(&self, doc: &Document, page: u32) -> Result<LaunchOutcome, MirkError>;
 }
 
-/// Axis A — the desktop's own list of recently opened documents.
-///
-/// Better than process inspection for the question "what did the user actually open?", because
-/// the desktop maintains this list from real user actions rather than from file access.
-pub trait RecentDocumentsSource: Send + Sync {
-    /// Stable identifier for this source.
-    fn id(&self) -> &'static str;
-
-    /// The platform this source reads.
-    fn platform(&self) -> Platform;
-
-    /// The most recently used documents, newest first, at most `limit` entries.
-    ///
-    /// Entries whose file no longer exists should be omitted rather than returned with a dead
-    /// path.
-    fn recent(&self, limit: usize) -> Result<Vec<RecentDocument>, MirkError>;
-}
-
 /// Axis B — what is open right now.
 ///
-/// Deliberately separate from [`RecentDocumentsSource`]: this answers "what is the user reading at
-/// this moment", which is what makes a live progress indicator possible. It is heuristic on every
-/// supported platform and its output is expected to contain noise.
+/// This answers "what is the user reading at this moment", which is what makes a live progress
+/// indicator possible. It is heuristic on every supported platform and its output is expected to
+/// contain noise.
 pub trait OpenDocumentDetector: Send + Sync {
     /// Stable identifier for this detector.
     fn id(&self) -> &'static str;
