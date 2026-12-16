@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Estados, avisos y confirmaciones</title>
+<style>
+:root{
+  --canvas:#0a0714;
+  --surface:rgba(255,255,255,0.035);
+  --surface-1:rgba(255,255,255,0.05);
+  --surface-2:rgba(255,255,255,0.075);
+  --surface-3:rgba(255,255,255,0.11);
+  --glass:rgba(18,13,32,0.5);
+  --glass-strong:rgba(24,18,40,0.68);
+  --glass-border:rgba(255,255,255,0.1);
+  --glass-highlight:rgba(255,255,255,0.12);
+  --glass-blur:20px;
+  --line:rgba(255,255,255,0.07);
+  --line-strong:rgba(255,255,255,0.13);
+  --line-focus:#a9b8f0;
+  --fg:#f2eef9;
+  --fg-muted:#a79fbb;
+  --fg-subtle:#7b7391;
+  --fg-on-loud:#0b0714;
+  --brand:#e6a3c9;
+  --brand-glow:rgba(230,163,201,0.35);
+  --brand-mid:#c47aa8;
+  --brand-mid-soft:rgba(196,122,168,0.22);
+  --danger:#e58a95;
+  --success:#8fd6b4;
+  --warning:#e0b78d;
+  --info:#a9b8f0;
+  --font-sans:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-display:"Instrument Serif",Georgia,serif;
+  --text-xs:11px;
+  --text-sm:13px;
+  --text-base:14px;
+  --text-lg:16px;
+  --text-xl:18px;
+  --display:30px;
+  --tracking-tight:-0.012em;
+  --tracking-wide:0.14em;
+  --weight-regular:400;
+  --weight-medium:500;
+  --weight-semibold:600;
+  --r-xs:4px;
+  --r-sm:6px;
+  --r-md:8px;
+  --r-lg:12px;
+  --r-xl:16px;
+  --r-full:999px;
+  --space-1:4px;
+  --space-2:8px;
+  --space-3:12px;
+  --space-4:16px;
+  --space-5:20px;
+  --space-6:24px;
+  --ease:cubic-bezier(0.2,0.8,0.2,1);
+  --fast:120ms;
+  --shadow-modal:0 30px 80px rgba(4,2,10,0.55),0 0 0 1px var(--glass-border);
+}
+*{box-sizing:border-box}
+html{background:var(--canvas)}
+body{margin:0;padding:0 48px 48px;background:var(--canvas);color:var(--fg);font-family:var(--font-sans);
+  font-size:var(--text-base);line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--line-focus);outline-offset:2px}
+svg{display:block}
+.ico{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+.gal-head{display:flex;align-items:center;gap:14px;padding:38px 0 24px}
+.gal-head h1{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:var(--display);
+  letter-spacing:var(--tracking-tight);line-height:1.1;margin:0}
+.gal-mark{flex:none;width:24px;height:28px}
+.gal-mark svg{width:24px;height:28px}
+.c-line{fill:none;stroke:var(--fg-muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.c-ribbon{fill:var(--brand-mid-soft);stroke:var(--brand-mid);stroke-width:1.2;stroke-linejoin:round}
+
+.gal{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:22px 20px}
+.plate{display:flex;flex-direction:column;min-width:0;margin:0}
+.s7{grid-column:span 7}.s6{grid-column:span 6}.s5{grid-column:span 5}.s4{grid-column:span 4}
+.cap{display:flex;align-items:center;gap:8px;margin:0 0 9px;font-size:var(--text-xs);letter-spacing:var(--tracking-wide);
+  text-transform:uppercase;color:var(--fg-muted);font-weight:var(--weight-medium);line-height:16px}
+.cap .n{color:var(--brand-mid);font-variant-numeric:tabular-nums}
+.cap .rule{flex:1;height:1px;background:var(--line);margin-left:2px}
+.stage{flex:1;position:relative;display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);
+  border-radius:var(--r-md);background:var(--canvas);overflow:hidden}
+.scene{flex:1;position:relative;display:flex;flex-direction:column;min-width:0;min-height:0}
+.lib-scene{padding:20px 22px}
+.center{justify-content:center}
+.panel-scene{align-items:center;justify-content:center;padding:22px 20px}
+.reader-scene{padding:20px 22px}
+.scene-empty{align-items:center;justify-content:center;text-align:center;padding:24px 28px}
+.scene-conf{align-items:center;justify-content:center;padding:22px 24px}
+
+/* etched folder illustrations */
+
+/* mini contexts */
+.mini-sec{display:flex;align-items:baseline;gap:10px;margin-bottom:2px}
+.mini-sec h3{margin:0;font-size:var(--text-xs);letter-spacing:var(--tracking-wide);text-transform:uppercase;
+  color:var(--fg-muted);font-weight:var(--weight-medium)}
+.mini-sec .rule{flex:1;height:1px;background:var(--line)}
+.mini-sec .meta{font-size:var(--text-sm);color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.mini-list{list-style:none;margin:0;padding:0}
+.mrow{position:relative;display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.mini-list .mrow:last-child{border-bottom:0}
+.mico{flex:none;width:36px;height:36px;margin-top:2px}
+.mico svg{width:36px;height:36px}
+.mmeta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.mname{font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:1.35;letter-spacing:-.005em}
+.mpath{font-size:var(--text-sm);color:var(--fg-muted);line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mfacts{display:flex;align-items:center;gap:6px;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.45}
+.mfacts strong{color:var(--fg);font-weight:var(--weight-medium)}
+.mfacts .sep{width:3px;height:3px;border-radius:50%;background:var(--fg-subtle);flex:none}
+.mremove{flex:none;align-self:center;font-size:var(--text-sm);color:var(--fg-muted);padding:6px 8px;border-radius:var(--r-sm)}
+.mrow.flag{padding-left:12px}
+.mrow.flag::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;border-radius:2px;background:var(--accent)}
+.mrow.warn{--accent:var(--warning)}
+.mrow.err{--accent:var(--danger)}
+.imsg{display:flex;gap:8px;align-items:flex-start;margin:5px 0 0;font-size:var(--text-sm);line-height:1.45;color:var(--fg)}
+.sig{flex:none;display:inline-grid;place-items:center;margin-top:2px}
+.sig svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sig.warn{color:var(--warning)}
+.sig.err{color:var(--danger)}
+.macts{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+
+/* controls */
+.loud{display:inline-flex;align-items:center;gap:var(--space-2);background:var(--fg);color:var(--fg-on-loud);
+  font-size:var(--text-sm);font-weight:var(--weight-semibold);padding:9px 14px;border-radius:var(--r-sm);white-space:nowrap;
+  transition:opacity var(--fast) var(--ease)}
+.loud:hover{opacity:.9}
+.loud[disabled]{background:var(--surface-2);color:var(--fg-muted);cursor:default;opacity:1}
+.loud .ico{width:16px;height:16px;stroke-width:1.7}
+.btn-ghost{display:inline-flex;align-items:center;font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--fg);
+  padding:6px 10px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);
+  transition:background var(--fast) var(--ease)}
+.btn-ghost:hover{background:var(--surface-2)}
+.btn-quiet{display:inline-flex;align-items:center;font-size:var(--text-sm);color:var(--fg-muted);padding:6px 9px;
+  border-radius:var(--r-sm);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+.btn-quiet:hover{background:var(--surface-1);color:var(--fg)}
+.cancel{display:inline-flex;align-items:center;font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--fg);
+  padding:8px 14px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface)}
+.cancel:hover{background:var(--surface-2)}
+.confirm{display:inline-flex;align-items:center;font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--fg-on-loud);
+  padding:8px 14px;border-radius:var(--r-sm);background:var(--danger)}
+.confirm:hover{opacity:.92}
+.is-focus{outline:2px solid var(--line-focus);outline-offset:2px}
+
+/* surfaces that float: dialog and update panels */
+.glass{background:var(--glass-strong);border:1px solid var(--glass-border);border-radius:var(--r-lg);
+  box-shadow:var(--shadow-modal),inset 0 1px 0 var(--glass-highlight);
+  -webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));overscroll-behavior:contain}
+.scene-conf .bg-lib{position:absolute;inset:0;padding:22px 24px;opacity:.5;pointer-events:none}
+.scrim{position:absolute;inset:0;background:var(--glass);-webkit-backdrop-filter:blur(1.5px);backdrop-filter:blur(1.5px)}
+.dialog-box{position:relative;z-index:2;width:min(410px,100%);padding:20px 22px 18px}
+.qfig{width:50px;height:44px;margin-bottom:12px}
+.dialog-box h3{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:24px;line-height:1.18;
+  letter-spacing:var(--tracking-tight);margin:0 0 8px}
+.dp{margin:0;font-size:var(--text-sm);line-height:1.55;color:var(--fg-muted)}
+.dp strong{color:var(--fg);font-weight:var(--weight-medium)}
+.qpath{color:var(--fg);word-break:break-all}
+.qhint{margin-top:8px}
+.dacts{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:18px}
+
+.panel{width:100%;max-width:372px;padding:20px 20px 18px;border-radius:var(--r-lg)}
+.ptitle{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:21px;line-height:1.2;
+  letter-spacing:var(--tracking-tight);margin:0 0 6px}
+.pbody{margin:0;font-size:var(--text-sm);line-height:1.55;color:var(--fg-muted)}
+.phead{display:flex;gap:10px;align-items:flex-start;margin-bottom:6px}
+.phead .ptitle{margin:0}
+.phead .sig{margin-top:3px}
+.phead .sig svg{width:18px;height:18px}
+.pacts{display:flex;justify-content:flex-end;align-items:center;gap:var(--space-2);margin-top:16px;flex-wrap:wrap}
+.micro{margin:8px 0 0;text-align:right;font-size:var(--text-sm);line-height:1.45;color:var(--fg-muted)}
+.panel-err{box-shadow:var(--shadow-modal),inset 2px 0 0 var(--danger),inset 0 1px 0 var(--glass-highlight)}
+
+/* progress */
+.bar{height:2px;border-radius:2px;background:var(--surface-3);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--brand-mid);border-radius:2px}
+.bar.indet i{width:34%;animation:slide 1.4s var(--ease) infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(295%)}}
+.scan-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:var(--text-sm);
+  color:var(--fg-muted);line-height:1.45}
+.scan-line .btn-quiet{padding:3px 6px}
+.scan-row .bar{margin-top:6px}
+.pct{display:flex;justify-content:space-between;gap:var(--space-3);margin:var(--space-4) 0 var(--space-2);font-size:var(--text-sm);color:var(--fg-muted)}
+.pct strong{color:var(--fg);font-variant-numeric:tabular-nums;font-weight:var(--weight-medium)}
+
+/* contextual inline notices */
+.notice{display:flex;gap:10px;align-items:flex-start;padding:10px 0 10px 12px;border-left:2px solid var(--line-strong);margin-top:12px}
+.notice.ok{border-left-color:var(--success)}
+.notice.info{border-left-color:var(--info)}
+.notice.err{border-left-color:var(--danger)}
+.nsig{flex:none;display:inline-grid;place-items:center;margin-top:2px;color:var(--fg-muted)}
+.nsig svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.nsig.ok{color:var(--success)}
+.nsig.info{color:var(--info)}
+.nsig.err{color:var(--danger)}
+.nbody{flex:1;min-width:0}
+.nbody p{margin:0;font-size:var(--text-sm);line-height:1.5;color:var(--fg-muted)}
+.nbody p strong{display:block;color:var(--fg);font-weight:var(--weight-medium)}
+.nbody .macts{margin-top:8px}
+
+/* empty library */
+.empty-fig{width:168px;height:auto;margin-bottom:8px}
+.scene-empty h2{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:27px;line-height:1.15;
+  letter-spacing:var(--tracking-tight);margin:6px 0}
+.scene-empty p{margin:0;font-size:var(--text-sm);line-height:1.55;color:var(--fg-muted);max-width:36ch}
+.scene-empty .loud{margin-top:18px}
+
+/* reader context */
+.rtop{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.rtitle{font-size:var(--text-sm);font-weight:var(--weight-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rpage{font-size:var(--text-sm);color:var(--fg-muted);font-variant-numeric:tabular-nums;flex:none}
+.sheet-stub{margin-top:14px;flex:1;min-height:30px;background:var(--fg);border-radius:2px 2px 0 0;padding:12px 16px 0;
+  display:flex;flex-direction:column;gap:7px;overflow:hidden}
+.sheet-stub i{display:block;height:1px;background:var(--fg-on-loud);opacity:.16}
+.sheet-stub i:nth-child(1){width:64%}
+.sheet-stub i:nth-child(2){width:88%}
+.sheet-stub i:nth-child(3){width:72%}
+.sheet-stub.ghost{background:transparent;border:1px solid var(--line);border-bottom:0}
+.sheet-stub.ghost i{background:var(--line-strong);opacity:1}
+
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+  .bar.indet i{transform:none;width:34%}
+}
+</style>
+</head>
+<body style="width:1280px;min-height:1460px">
+
+<header class="gal-head">
+  <span class="gal-mark" aria-hidden="true">
+    <svg viewBox="0 0 24 28" aria-hidden="true">
+      <g transform="translate(2 0)" stroke-linejoin="round">
+        <path class="c-line" d="M3 2H13L18 7V24H3ZM13 2V7H18M6 16H15M6 20H12"/>
+        <path class="c-ribbon" d="M6 2V12L8.3 10.2 10.6 12V2Z"/>
+      </g>
+    </svg>
+  </span>
+  <h1>Estados, avisos y confirmaciones</h1>
+</header>
+
+<main class="gal">
+
+  <!-- 01 · Confirmación -->
+  <figure class="plate s7">
+    <figcaption class="cap"><span class="n">01</span><span>Confirmación</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene scene-conf">
+        <div class="bg-lib" aria-hidden="true">
+          <div class="mini-sec"><h3>Biblioteca</h3><span class="rule"></span><span class="meta">2 carpetas · 26 PDF</span></div>
+          <ul class="mini-list">
+            <li class="mrow">
+              <span class="mico">
+                <svg viewBox="0 0 48 48" aria-hidden="true">
+                  <g id="glyph-30"><g stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M5 30V15Q5 12 8 12H18L22 16H40Q43 16 43 19V30Z" fill="color-mix(in srgb, var(--brand-mid) 23%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.6"/>
+                    <g transform="translate(11 5)"><path d="M0 19V2Q0 0 2 0H15L21 6V19Z" fill="color-mix(in srgb, var(--fg-muted) 48%, var(--canvas))" stroke="var(--fg)" stroke-width="1.1"/><path d="M15 1V6H20M4 7H10M4 11H16" fill="none" stroke="var(--fg)" stroke-width="1.15" opacity="1"/></g>
+                    <path d="M3 24Q2.5 21 6 21H42Q45.5 21 45 24L42 39Q41.5 42 38 42H10Q6.5 42 6 39Z" fill="color-mix(in srgb, var(--brand-mid) 28%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.65"/>
+                    <path d="M27 21v13l3.5-2.7L34 34V21" fill="var(--brand)"/>
+                  </g></g>
+                </svg>
+              </span>
+              <div class="mmeta">
+                <span class="mname">Lecturas</span>
+                <span class="mpath">~/Documentos/Lecturas</span>
+                <span class="mfacts"><strong>18 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+              </div>
+              <span class="mremove">Quitar</span>
+            </li>
+            <li class="mrow">
+              <span class="mico">
+                <svg viewBox="0 0 48 48" aria-hidden="true">
+                  <g id="glyph-31"><g stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M5 30V15Q5 12 8 12H18L22 16H40Q43 16 43 19V30Z" fill="color-mix(in srgb, var(--brand-mid) 23%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.6"/>
+                    <g transform="translate(16 5)"><path d="M0 19V2Q0 0 2 0H15L21 6V19Z" fill="color-mix(in srgb, var(--fg-muted) 48%, var(--canvas))" stroke="var(--fg)" stroke-width="1.1"/><path d="M15 1V6H20M4 7H10M4 11H16" fill="none" stroke="var(--fg)" stroke-width="1.15" opacity="1"/></g>
+                    <path d="M3 24Q2.5 21 6 21H42Q45.5 21 45 24L42 39Q41.5 42 38 42H10Q6.5 42 6 39Z" fill="color-mix(in srgb, var(--brand-mid) 28%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.65"/>
+                    <path d="M12 29H27M12 34H22" fill="none" stroke="var(--fg-muted)" stroke-width="1.7" opacity="1"/>
+                  </g></g>
+                </svg>
+              </span>
+              <div class="mmeta">
+                <span class="mname">Ensayos</span>
+                <span class="mpath">~/Documentos/Ensayos</span>
+                <span class="mfacts"><strong>8 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+              </div>
+              <span class="mremove">Quitar</span>
+            </li>
+          </ul>
+        </div>
+        <div class="scrim" aria-hidden="true"></div>
+        <div class="dialog-box glass" aria-labelledby="q-title" aria-describedby="q-desc">
+          <svg class="qfig" viewBox="0 0 52 46" aria-hidden="true">
+            <g stroke-linejoin="round" stroke-linecap="round">
+              <path d="M5 30V15Q5 12 8 12H18L22 16H40Q43 16 43 19V30Z" fill="color-mix(in srgb, var(--brand-mid) 23%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.6"/>
+              <g transform="translate(16 5)"><path d="M0 19V2Q0 0 2 0H15L21 6V19Z" fill="color-mix(in srgb, var(--fg-muted) 48%, var(--canvas))" stroke="var(--fg)" stroke-width="1.1"/><path d="M15 1V6H20M4 7H10M4 11H16" fill="none" stroke="var(--fg)" stroke-width="1.15" opacity="1"/></g>
+              <path d="M3 24Q2.5 21 6 21H42Q45.5 21 45 24L42 39Q41.5 42 38 42H10Q6.5 42 6 39Z" fill="color-mix(in srgb, var(--brand-mid) 28%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.65"/>
+              <circle cx="40" cy="34" r="10.5" fill="color-mix(in srgb, var(--danger) 22%, var(--canvas))" stroke="var(--danger)" stroke-width="1.7"/><path d="M35.5 34h9" fill="none" stroke="var(--danger)" stroke-width="2.2" opacity="1"/>
+            </g>
+          </svg>
+          <h3 id="q-title">¿Quitar Lecturas de Mirk?</h3>
+          <p class="dp" id="q-desc">Los <strong>18 PDF</strong> de <span class="qpath">~/Documentos/Lecturas</span> salen de tu biblioteca. Los archivos siguen en su carpeta.</p>
+          <p class="dp qhint">Podés volver a agregarla cuando quieras.</p>
+          <div class="dacts">
+            <button class="cancel is-focus" type="button">Cancelar</button>
+            <button class="confirm" type="button">Quitar carpeta</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 02 · Biblioteca vacía -->
+  <figure class="plate s5">
+    <figcaption class="cap"><span class="n">02</span><span>Biblioteca vacía</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene scene-empty">
+        <svg class="empty-fig" viewBox="0 0 168 132" aria-hidden="true">
+          <defs><linearGradient id="pocket" x2=".32" y2="1"><stop offset="0" stop-color="color-mix(in srgb, var(--brand-mid) 44%, var(--canvas))"/><stop offset="0.08" stop-color="color-mix(in srgb, var(--brand-mid) 36%, var(--canvas))"/><stop offset="0.8" stop-color="color-mix(in srgb, var(--fg-muted) 20%, var(--canvas))"/><stop offset="1" stop-color="color-mix(in srgb, var(--info) 22%, var(--canvas))"/></linearGradient><linearGradient id="silk" x2="0" y2="1"><stop offset="0" stop-color="var(--brand)"/><stop offset="0.18" stop-color="var(--brand-mid)"/><stop offset="1" stop-color="var(--brand)"/></linearGradient></defs>
+          <g transform="scale(1.57692)" stroke-linejoin="round" stroke-linecap="round">
+            <path transform="translate(13 20) scale(0.833333)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(95 26) scale(0.666667)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(87 17) scale(0.333333)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/>
+            <path d="M14 52V32Q14 27 19 27H37L43 33H85Q90 33 90 38V52Z" fill="color-mix(in srgb, var(--brand-mid) 20%, var(--canvas))" stroke="var(--brand-mid)" stroke-width="1.5"/>
+            <path d="M34 40V9H62L72 19V40M62 10V19H71" fill="none" stroke="var(--fg-muted)" stroke-width="1.25" stroke-dasharray="3 3"/>
+            <path d="M17 74L9 46Q8 41 13 41H91Q96 41 95 46L87 74Q86 77 82 77H22Q18 77 17 74Z" fill="url(#pocket)" stroke="var(--fg-muted)" stroke-width="1.6"/>
+            <g transform="translate(68 41)">
+            <path d="M0 0h9v22l-4.5 -3.2399999999999998L0 22Z" fill="url(#silk)" stroke="var(--brand)" stroke-width=".8"/>
+            <path d="M3 2V16" fill="none" stroke="var(--fg)" stroke-width="0.9" opacity="0.45"/>
+          </g>
+            <path d="M24 67l6-6m0 6l6-6" fill="none" stroke="var(--fg-muted)" stroke-width="1.25" opacity="1"/>
+          </g>
+        </svg>
+        <h2>Todavía no hay documentos</h2>
+        <p>Agregá una carpeta y Mirk lee los PDF que encuentre. No los copia ni los mueve.</p>
+        <button class="loud" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Agregar carpeta</button>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 03 · Carpeta que ya no está -->
+  <figure class="plate s6">
+    <figcaption class="cap"><span class="n">03</span><span>Carpeta que ya no está</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene lib-scene">
+        <div class="mini-sec"><h3>Biblioteca</h3><span class="rule"></span><span class="meta">2 carpetas · 26 PDF</span></div>
+        <ul class="mini-list">
+          <li class="mrow">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-30"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Lecturas</span>
+              <span class="mpath">~/Documentos/Lecturas</span>
+              <span class="mfacts"><strong>18 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+            </div>
+            <button class="mremove" type="button">Quitar</button>
+          </li>
+          <li class="mrow flag warn">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-31"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Ensayos</span>
+              <span class="mpath">~/Documentos/Ensayos</span>
+              <p class="imsg"><span class="sig warn" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5Q12 1.8 13.5 4.5L22 19Q23 21 20.5 21H3.5Q1 21 2 19Z"/><path d="M12 9v5" stroke-width="2"/><circle cx="12" cy="17.3" r="1.15" fill="currentColor" stroke="none"/></svg></span><span>La carpeta ya no está en esa ruta. Mirk no puede leer sus 8 PDF.</span></p>
+              <div class="macts">
+                <button class="btn-ghost" type="button">Elegir otra…</button>
+                <button class="btn-quiet" type="button">Olvidar</button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 04 · Sin permiso de lectura -->
+  <figure class="plate s6">
+    <figcaption class="cap"><span class="n">04</span><span>Sin permiso de lectura</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene lib-scene">
+        <div class="mini-sec"><h3>Biblioteca</h3><span class="rule"></span><span class="meta">2 carpetas · 26 PDF</span></div>
+        <ul class="mini-list">
+          <li class="mrow">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-30"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Lecturas</span>
+              <span class="mpath">~/Documentos/Lecturas</span>
+              <span class="mfacts"><strong>18 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+            </div>
+            <button class="mremove" type="button">Quitar</button>
+          </li>
+          <li class="mrow flag err">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-31"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Revistas</span>
+              <span class="mpath">~/Documentos/Revistas</span>
+              <p class="imsg"><span class="sig err" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="glyph-39"><circle cx="12" cy="12" r="9.6"/><g stroke-width="2"><path d="M12 7.2v6.1"/><circle cx="12" cy="16.8" r="1.25" fill="currentColor" stroke="none"/></g></g></svg></span><span>No tenés permiso para leer esta carpeta. No se agregó nada a tu biblioteca.</span></p>
+              <div class="macts">
+                <button class="btn-ghost" type="button">Reintentar</button>
+                <button class="btn-quiet" type="button">Elegir otra…</button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 05 · Escaneo en curso -->
+  <figure class="plate s4">
+    <figcaption class="cap"><span class="n">05</span><span>Escaneo en curso</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene lib-scene center">
+        <div class="mini-sec"><h3>Biblioteca</h3><span class="rule"></span><span class="meta">2 carpetas · 26 PDF</span></div>
+        <ul class="mini-list">
+          <li class="mrow">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-30"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Lecturas</span>
+              <span class="mpath">~/Documentos/Lecturas</span>
+              <span class="mfacts"><strong>18 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+            </div>
+            <button class="mremove" type="button">Quitar</button>
+          </li>
+          <li class="mrow scan-row">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-31"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Revistas</span>
+              <span class="mpath">~/Documentos/Revistas</span>
+              <div class="scan-line"><span>Buscando PDF…</span><button class="btn-quiet" type="button">Detener</button></div>
+              <div class="bar indet" role="progressbar" aria-label="Escaneando Revistas" aria-valuetext="En curso"><i></i></div>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 06 · Actualización en curso -->
+  <figure class="plate s4">
+    <figcaption class="cap"><span class="n">06</span><span>Actualización en curso</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene panel-scene">
+        <div class="panel glass">
+          <h3 class="ptitle">Actualización de Mirk</h3>
+          <p class="pbody">Versión instalada: 0.2.1</p>
+          <div class="pct"><span>Descargando Mirk 0.2.2</span><strong>38 %</strong></div>
+          <div class="bar" role="progressbar" aria-label="Descarga de la actualización" aria-valuemin="0" aria-valuemax="100" aria-valuenow="38"><i style="width:38%"></i></div>
+          <div class="pacts">
+            <button class="loud" type="button" disabled aria-describedby="upd-note">Reiniciar para actualizar</button>
+          </div>
+          <p class="micro" id="upd-note">Se habilita cuando termine la descarga.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 07 · Actualización fallida -->
+  <figure class="plate s4">
+    <figcaption class="cap"><span class="n">07</span><span>Actualización fallida</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene panel-scene">
+        <div class="panel glass panel-err">
+          <div class="phead">
+            <span class="sig err" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#glyph-39"/></svg></span>
+            <h3 class="ptitle">No se pudo descargar Mirk 0.2.2</h3>
+          </div>
+          <p class="pbody">Se cortó la conexión a mitad de la descarga. Seguís en 0.2.1 y no se instaló nada.</p>
+          <div class="pacts">
+            <button class="btn-quiet" type="button">Más tarde</button>
+            <button class="loud" type="button">Reintentar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 08 · Escaneo terminado -->
+  <figure class="plate s4">
+    <figcaption class="cap"><span class="n">08</span><span>Escaneo terminado</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene lib-scene">
+        <div class="mini-sec"><h3>Biblioteca</h3><span class="rule"></span><span class="meta">3 carpetas · 34 PDF</span></div>
+        <ul class="mini-list">
+          <li class="mrow">
+            <span class="mico" aria-hidden="true">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#glyph-31"/></svg>
+            </span>
+            <div class="mmeta">
+              <span class="mname">Revistas</span>
+              <span class="mpath">~/Documentos/Revistas</span>
+              <span class="mfacts"><strong>8 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+            </div>
+            <button class="mremove" type="button">Quitar</button>
+          </li>
+        </ul>
+        <div class="notice ok" role="status">
+          <span class="nsig ok" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.6"/><g stroke-width="2"><path d="m7.5 12 3 3.25 6.4-6.65"/></g></svg></span>
+          <div class="nbody">
+            <p><strong>Revistas se agregó a tu biblioteca.</strong>8 PDF nuevos disponibles.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 09 · Aviso en el lector -->
+  <figure class="plate s4">
+    <figcaption class="cap"><span class="n">09</span><span>Aviso en el lector</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene reader-scene">
+        <div class="rtop" aria-hidden="true">
+          <span class="rtitle">El arte de leer</span>
+          <span class="rpage">pág. 41 / 180</span>
+        </div>
+        <div class="notice info" role="status">
+          <span class="nsig info" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.6"/><g stroke-width="2"><path d="M10.4 11.2H12v5.5m-1.7 0h3.4"/><circle cx="12" cy="7.4" r="1.25" fill="currentColor" stroke="none"/></g></svg></span>
+          <div class="nbody">
+            <p><strong>Evince registró una posición nueva.</strong>Este PDF quedó en la página 42.</p>
+            <div class="macts">
+              <button class="btn-ghost" type="button">Ir a la página</button>
+              <button class="btn-quiet" type="button">Descartar</button>
+            </div>
+          </div>
+        </div>
+        <div class="sheet-stub" aria-hidden="true"><i></i><i></i><i></i></div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 10 · PDF no disponible -->
+  <figure class="plate s4">
+    <figcaption class="cap"><span class="n">10</span><span>PDF no disponible</span><span class="rule"></span></figcaption>
+    <div class="stage">
+      <div class="scene reader-scene">
+        <div class="rtop" aria-hidden="true">
+          <span class="rtitle">El arte de leer</span>
+        </div>
+        <div class="notice err" role="alert">
+          <span class="nsig err" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.6"/><g stroke-width="2"><path d="m8.5 8.5 7 7m0-7-7 7"/></g></svg></span>
+          <div class="nbody">
+            <p><strong>No se pudo abrir este PDF.</strong>El archivo se movió o ya no está en ~/Documentos/Lecturas.</p>
+            <div class="macts">
+              <button class="btn-ghost" type="button">Reintentar</button>
+              <button class="btn-quiet" type="button">Volver a la biblioteca</button>
+            </div>
+          </div>
+        </div>
+        <div class="sheet-stub ghost" aria-hidden="true"><i></i><i></i><i></i></div>
+      </div>
+    </div>
+  </figure>
+
+</main>
+</body>
+</html>

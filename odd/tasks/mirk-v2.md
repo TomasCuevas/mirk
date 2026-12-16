@@ -134,26 +134,43 @@ behaviour not named in S2/S3 stays unless it conflicts with the approved V2 boar
 
 ## Tasks
 
-- [ ] T1 (S4): Keep dev data and PDFs under `.dev/`, gitignored; never seed `~/mega/libros`; record the
-  isolated run/capture command. Route: inline.
-- [ ] T2 (S5, S6): Foundation: V2 assets/icons, tokens/helpers, split rail/shell and three window
-  controls. Route: inline/delegated.
-- [ ] T3 (S2, S3, S6): Window layout model only two states (634 windowed 3 columns, maximised 7
-  columns), migration of old stored presets, remove Ventana screen, maximise/restore behaviour. Route:
-  delegated/inline.
-- [ ] T4 (S7): V2 Inicio and Biblioteca layouts, cards with percentage-only progress and 3/7 grids.
-  Route: delegated.
-- [ ] T5 (S8): V2 Lector chrome, white sheet presentation, gutter, concentration, maximised cover.
-  Route: delegated.
-- [ ] T6 (S9, S11): Merged V2 Ajustes screen, scoped remove dialog and inline folder/update states.
-  Route: delegated.
-- [ ] T7 (S10): First-run onboarding logic, persistence and compact/regular screens. Route: delegated.
-- [ ] T8 (S5, S11): i18n Spanish/English parity for every new string, capture/screenshot checks and
-  final verification. Route: inline.
-- [ ] T9 (S1, S11): Review the finished candidate and report commit evidence. Route: parent.
-- [ ] T10 (S12): Remove the complete suggestions feature (route/screen, state/detector, commands,
+- [x] T1 (S4): Keep dev data and PDFs under `.dev/`, gitignored; never seed `~/mega/libros`; record the
+  isolated run/capture command (`MIRK_DATA_DIR=$PWD/.dev/data`, library `.dev/library`). Commit: `3be949b`.
+- [x] T2 (S5, S6): Foundation: V2 assets/icons, tokens/helpers, split rail/shell and three window
+  controls. Commit: `3be949b`.
+- [x] T3 (S2, S3, S6): Window layout model only two states (634 windowed 3 columns, maximised 7
+  columns), migration of old stored presets, remove Ventana screen, maximise/restore behaviour. Commit: `3be949b`.
+
+Slice boundary: commit `3be949b` is the foundation slice (T1–T3 plus V2 illustration assets and the
+feature document), 51 files / ~2051 authored lines because the model, mechanical callers and shell had
+to move together to keep every test target compiling. Commit `72ff4c5` is the separate suggestions
+removal slice (37 files, deletion-heavy, 5703 lines removed); not mixed with any V2 screen redesign.
+Commit `152cfa8` is the Inicio/Biblioteca screen slice (12 files, 3450 changed lines incl. deletions);
+commits `f3221ed` (reader), `21267c6` (onboarding + scan) and `40c1196` (merged Ajustes) are separate
+screen slices. Final polish commit `9f6d0d5` fixes color illustration decoding, singular folder count,
+the Home top crumb, compact onboarding capture and dev documentation. Design archive commit `7a99260`
+records V1/V2 boards and the pre-polish SVG backup. T8/T9 are final verification/review.
+- [x] T4 (S7): V2 Inicio and Biblioteca layouts, cards with percentage-only progress and 3/7 grids.
+  Commit: `152cfa8` (12 files, 1421 insertions/2029 deletions; separate screen slice). Verified with
+  workspace tests, fmt and clippy green.
+- [x] T5 (S8): V2 Lector chrome, white sheet presentation, gutter, concentration, maximised cover.
+  Commit: `f3221ed` (7 files, 389 insertions/499 deletions; workspace/fmt/clippy green).
+- [x] T6 (S9, S11): Merged V2 Ajustes screen, scoped remove dialog and inline folder/update states.
+  Commit: `40c1196` (13 files, workspace tests/fmt/clippy green; retired sub-screen file deleted).
+- [x] T7 (S10): First-run onboarding logic, persistence and compact/regular screens. Commit: `21267c6`
+  (11 files, 2300 insertions; background cancellable scan service; workspace/fmt/clippy green).
+- [x] T8 (S5, S11): i18n Spanish/English parity for every new string, capture/screenshot checks and
+  final verification. Commit: `9f6d0d5` (V2 multicolour SVG illustrations switched to GPUI
+  `img(ImageFormat::Svg)`, singular folder count, Home top crumb, compact onboarding capture,
+  isolated dev docs). Evidence: `cargo test --workspace -- --test-threads=1`,
+  `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` green;
+  headless capture produced and visually checked Welcome/Folder/Scanning/Ready/NoPDF plus compact
+  430 px Welcome/Ready, Home, Library windowed/maximized, Settings windowed/maximized and Reader.
+- [x] T9 (S1, S11): Review the finished candidate and report commit evidence. Route: parent.
+- [x] T10 (S12): Remove the complete suggestions feature (route/screen, state/detector, commands,
   store API/queue, catalog keys, tests, docs describing live UI behavior) while preserving existing
-  databases and all reading/folder behavior. Route: delegated/inline, separate work-unit commit.
+  databases and all reading/folder behavior. Commit: `72ff4c5`. Verified with `cargo test --workspace`,
+  `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ## Log
 
@@ -211,3 +228,5 @@ L7 — Owner noticed V2 artboards contain no suggestions and removed the feature
 
 Added S12 and T10. The implementation must delete suggestion logic end to end rather than leaving it
 route-hidden or disabled, and keep existing installed data readable.
+
+L8 — Implementation finished on `feat/mirk-v2-ui`: suggestions removed (`72ff4c5`); V2 shell/window (`3be949b`), Inicio/Biblioteca (`152cfa8`), Lector (`f3221ed`), Onboarding + cancellable background scan (`21267c6`), merged Ajustes (`40c1196`), final visual/copy/capture polish (`9f6d0d5`) and design archive (`7a99260`). Verification: workspace tests, rustfmt check and clippy all green; headless capture rendered the V2 screens at 634 windowed, maximized and compact onboarding 430 px. Development data stayed isolated under `.dev/` (repository PDF fixtures), never `~/mega/libros`.
