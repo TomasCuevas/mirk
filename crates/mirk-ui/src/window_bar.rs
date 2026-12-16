@@ -20,6 +20,7 @@ use gpui::{
     SharedString, Window,
 };
 use mirk_i18n::Translate;
+use mirk_ui_model::window::{reader_wide_mode, WindowLayout};
 
 use crate::actions::WindowAction;
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
@@ -30,6 +31,7 @@ const ICON_MAXIMIZE: &[u8] = include_bytes!("../assets/icons/maximize.svg");
 const ICON_RESTORE: &[u8] = include_bytes!("../assets/icons/restore.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
+const COVER_PLACEHOLDER: &[u8] = include_bytes!("../assets/illustrations/cover-ficciones-mini.svg");
 
 /// The height of the top row: 2.75 rem at the 16 px root the interface uses.
 pub const BAR_HEIGHT: f32 = 44.0;
@@ -98,8 +100,10 @@ pub struct ReaderChrome<'a> {
     pub jump_focus: &'a FocusHandle,
     /// Whether the page field holds focus, as the reader's window reports it.
     pub jump_focused: bool,
-    /// The reader's own view controls, or `None` when they are the footer's (the narrow modes).
-    pub view_controls: Option<AnyElement>,
+    /// The reader's own view controls, always drawn in this top row (no footer).
+    pub view_controls: AnyElement,
+    /// The window's mode; the miniature cover beside the title is drawn only maximized.
+    pub layout: WindowLayout,
     /// The way out: back to the screen the document was opened from.
     pub on_back: WindowAction,
     /// Opens the page field.
@@ -143,8 +147,8 @@ pub fn render(
         .gap(if reading { px(10.0) } else { theme::space_2() })
         .h(px(BAR_HEIGHT))
         .w_full()
-        .pl(if reading { px(8.0) } else { theme::space_4() })
-        .pr(if reading { px(6.0) } else { px(5.6) })
+        .pl(if reading { px(20.0) } else { theme::space_4() })
+        .pr(if reading { px(20.0) } else { px(5.6) })
         .bg(theme::canvas())
         .border_b_1()
         .border_color(theme::line())
@@ -160,14 +164,7 @@ pub fn render(
         });
 
     if let Some(reader) = reader {
-        bar = bar.justify_start().child(reader_work(reader, t)).child(
-            div()
-                .flex_none()
-                .w(px(1.0))
-                .h(px(18.0))
-                .mx(px(2.0))
-                .bg(theme::line_strong()),
-        );
+        bar = bar.justify_start().child(reader_work(reader, t));
     } else {
         // V2 normal screens draw no duplicate wordmark or glass: the rail carries the brand and this
         // hairline row only carries the three window controls.
@@ -252,6 +249,56 @@ pub fn render(
     bar.child(buttons).into_any_element()
 }
 
+/// Whether the miniature work cover beside the title is drawn: only in the maximized state (S8).
+pub fn cover_visible(layout: WindowLayout) -> bool {
+    reader_wide_mode(layout)
+}
+
+/// The two pieces the page field visually shows: the current page and `/ total`.
+pub fn page_field_parts(page: u32, total: Option<u32>) -> (String, Option<String>) {
+    (
+        page.to_string(),
+        total.map(|total_pages| format!("/ {total_pages}")),
+    )
+}
+
+/// The page field's full visual text, such as `63 / 174`.
+pub fn page_field_text(page: u32, total: Option<u32>) -> String {
+    let (current, total) = page_field_parts(page, total);
+    match total {
+        Some(total) => format!("{current} {total}"),
+        None => current,
+    }
+}
+
+/// The page field's accessible label: the localized jump control and the visual position.
+pub fn page_field_aria_label(page: u32, total: Option<u32>, t: &Translate) -> String {
+    format!("{}: {}", t.get("reader.jump"), page_field_text(page, total))
+}
+
+/// The miniature cover beside the title in the maximized reader, or the V2 placeholder when the
+/// work has no cover path.
+fn work_cover(path: Option<&Path>) -> AnyElement {
+    match path {
+        Some(path) => img(path.to_path_buf())
+            .flex_none()
+            .w(px(24.0))
+            .h(px(36.0))
+            .rounded(px(2.0))
+            .border_1()
+            .border_color(theme::line_strong())
+            .bg(theme::surface_1())
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => svg()
+            .data(COVER_PLACEHOLDER)
+            .flex_none()
+            .w(px(24.0))
+            .h(px(36.0))
+            .into_any_element(),
+    }
+}
+
 /// The work the bar carries while a reader has the window, and the page chip or field.
 fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
     let back = reader.on_back.clone();
@@ -278,27 +325,9 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
                 .group_hover("reader-back-icon", |style| style.text_color(theme::fg())),
         );
 
-    let cover: AnyElement = match reader.cover_path {
-        Some(path) => img(path.to_path_buf())
-            .flex_none()
-            .w(px(24.0))
-            .h(px(30.0))
-            .rounded(px(3.0))
-            .border_1()
-            .border_color(theme::line_strong())
-            .bg(theme::surface_1())
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        None => div()
-            .flex_none()
-            .w(px(24.0))
-            .h(px(30.0))
-            .rounded(px(3.0))
-            .bg(theme::brand())
-            .into_any_element(),
-    };
-
     let title = div()
+        .min_w(px(0.0))
+        .overflow_hidden()
         .text_size(px(13.0))
         .font_weight(theme::weight_medium())
         .text_color(theme::fg())
@@ -308,16 +337,16 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
 
     let mut meta = div()
         .flex()
-        .flex_col()
-        .justify_center()
+        .items_baseline()
+        .gap(px(10.0))
         .flex_1()
         .min_w(px(0.0))
         .h(px(30.0))
-        .gap(px(2.0))
         .child(title);
     if !reader.byline.is_empty() {
         meta = meta.child(
             div()
+                .flex_none()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(11.0))
@@ -335,7 +364,7 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             reader.typed_edit,
             reader.jump_input,
             None,
-            SharedString::from(jump_label.clone()),
+            SharedString::from(jump_label),
             reader.jump_focus,
             reader.jump_focused,
             text_input::FieldLook::Compact,
@@ -350,68 +379,56 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             ),
             reader.on_jump_pointer.clone(),
         );
-        let ask = div()
+        let mut ask = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.0))
-            .child(
+            .gap(px(5.0))
+            .child(field);
+        if let Some(total) = reader.total {
+            ask = ask.child(
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::fg_muted())
-                    .child(SharedString::from(jump_label)),
-            )
-            .child(field);
+                    .child(SharedString::from(format!("/ {total}"))),
+            );
+        }
         ask.into_any_element()
     } else {
         let open = reader.on_jump_open.clone();
-        let label = match reader.total {
-            Some(total) => format!("{}: {} / {}", t.get("reader.jump"), reader.page, total),
-            None => format!("{}: {}", t.get("reader.jump"), reader.page),
-        };
-        let mut chip = div()
-            .id("reader-jump-chip")
+        let label = page_field_aria_label(reader.page, reader.total, &t);
+        let (current, total) = page_field_parts(reader.page, reader.total);
+        let mut field = div()
+            .id("reader-page-field")
             .flex()
             .flex_none()
             .items_center()
-            .justify_center()
-            .gap(px(3.0))
+            .gap(px(5.0))
             .h(px(26.0))
-            .px(px(9.0))
-            .border_1()
-            .border_color(theme::line())
-            .rounded(theme::r_sm())
-            .bg(theme::surface_1())
-            .text_size(px(12.0))
-            .text_color(theme::fg())
-            .cursor_pointer()
-            .hover(|style| {
-                style
-                    .bg(theme::surface_2())
-                    .border_color(theme::line_strong())
-            })
+            .mx(px(8.0))
+            .px(px(2.0))
+            .border_b_1()
+            .border_color(theme::line_strong())
+            .text_size(px(11.0))
+            .text_color(theme::fg_muted())
+            .cursor_text()
             .aria_label(SharedString::from(label))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_event, window, cx| open(window, cx))
             .child(
                 div()
-                    .font_weight(theme::weight_semibold())
-                    .child(SharedString::from(reader.page.to_string())),
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .w(px(32.0))
+                    .text_size(px(13.0))
+                    .text_color(theme::fg())
+                    .child(SharedString::from(current)),
             );
-        if let Some(total) = reader.total {
-            chip = chip
-                .child(
-                    div()
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from("/")),
-                )
-                .child(
-                    div()
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from(total.to_string())),
-                );
+        if let Some(total) = total {
+            field = field.child(SharedString::from(total));
         }
-        chip.into_any_element()
+        field.into_any_element()
     };
 
     let mut work = div()
@@ -420,13 +437,14 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
         .gap(px(10.0))
         .flex_1()
         .min_w(px(0.0))
-        .child(back_button)
-        .child(cover)
-        .child(meta)
-        .child(chip_or_field);
-    if let Some(view_controls) = reader.view_controls {
-        work = work.child(view_controls);
+        .child(back_button);
+    if cover_visible(reader.layout) {
+        work = work.child(work_cover(reader.cover_path));
     }
+    work = work
+        .child(meta)
+        .child(reader.view_controls)
+        .child(chip_or_field);
     work.into_any_element()
 }
 
@@ -466,5 +484,26 @@ mod tests {
         assert_eq!(restored[1].label, t.get("window.restore"));
         assert_eq!(restored[1].icon, ICON_RESTORE);
         assert_ne!(ICON_MAXIMIZE, ICON_RESTORE);
+    }
+
+    #[test]
+    fn the_miniature_cover_is_drawn_beside_the_title_only_maximized() {
+        assert!(!cover_visible(WindowLayout::Columns3));
+        assert!(cover_visible(WindowLayout::Auto));
+    }
+
+    #[test]
+    fn the_page_field_reads_current_over_total() {
+        assert_eq!(
+            page_field_parts(63, Some(174)),
+            ("63".to_string(), Some("/ 174".to_string()))
+        );
+        assert_eq!(page_field_text(63, Some(174)), "63 / 174");
+        assert_eq!(page_field_text(7, None), "7");
+        let es = Locale::Es.translate();
+        assert_eq!(
+            page_field_aria_label(63, Some(174), &es),
+            "Ir a la página: 63 / 174"
+        );
     }
 }

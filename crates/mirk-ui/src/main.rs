@@ -53,9 +53,7 @@ use mirk_library_model::library::{
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
-use mirk_ui_model::window::{
-    reader_wide_mode, screen_padding, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT,
-};
+use mirk_ui_model::window::{screen_padding, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
 use crate::actions::{NavigateAction, StrAction};
 use crate::book_card::CardAction;
@@ -1344,7 +1342,7 @@ impl Shell {
     }
 
     /// Enters concentration: the chrome leaves and the window goes to real fullscreen (S8).
-    fn enter_concentration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter_concentration(&mut self, window: &mut Window) {
         let Some(reader) = self.reader.as_mut() else {
             return;
         };
@@ -1352,29 +1350,6 @@ impl Shell {
         if !window.is_fullscreen() {
             window.toggle_fullscreen();
         }
-        // One still-watch per concentration: the way out hides after two still seconds and reappears
-        // when the pointer moves.
-        let weak = cx.entity().downgrade();
-        cx.spawn(async move |_this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            let keep = weak
-                .update(cx, |shell, cx| match shell.reader.as_mut() {
-                    Some(reader) if reader.concentrating => {
-                        if reader.hide_pill_if_still() {
-                            cx.notify();
-                        }
-                        true
-                    }
-                    _ => false,
-                })
-                .unwrap_or(false);
-            if !keep {
-                break;
-            }
-        })
-        .detach();
     }
 
     /// Leaves concentration and restores the window.
@@ -1512,7 +1487,7 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
                     shell.reader_interact();
-                    shell.enter_concentration(window, cx);
+                    shell.enter_concentration(window);
                     cx.notify();
                 })
                 .ok();
@@ -1525,19 +1500,6 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
                     shell.reader_interact();
                     shell.leave_concentration(window);
                     cx.notify();
-                })
-                .ok();
-            })
-        },
-        pointer_moved: {
-            let weak = weak.clone();
-            Rc::new(move |_window: &mut Window, cx: &mut App| {
-                weak.update(cx, |shell, cx| {
-                    if let Some(reader) = shell.reader.as_mut() {
-                        if reader.reveal_pill() {
-                            cx.notify();
-                        }
-                    }
                 })
                 .ok();
             })
@@ -2428,11 +2390,7 @@ impl Render for Shell {
                 // S8: concentration draws no chrome at all, beginning with the strip that carries the
                 // work and the window's controls.
                 if !reader.concentrating {
-                    let view_controls = if reader_wide_mode(self.state.window_layout) {
-                        Some(reader::view_controls(reader, t, true, &actions))
-                    } else {
-                        None
-                    };
+                    let view_controls = reader::view_controls(reader, t, &actions);
                     root = root.child(window_bar::render(
                         t,
                         maximized,
@@ -2450,6 +2408,7 @@ impl Render for Shell {
                             jump_focus: &reader.jump_focus,
                             jump_focused: reader.jump_focus.is_focused(window),
                             view_controls,
+                            layout: self.state.window_layout,
                             on_back: actions.close.clone(),
                             on_jump_open: actions.jump_open.clone(),
                             on_jump_focus: actions.jump_focus.clone(),
