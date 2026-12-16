@@ -1177,9 +1177,7 @@ mod tests {
             reason::FOLDER_NOT_A_DIRECTORY
         );
         assert_eq!(
-            crate::error_reason_code(&MirkError::Storage(
-                "database is locked".to_string()
-            )),
+            crate::error_reason_code(&MirkError::Storage("database is locked".to_string())),
             reason::STORE_WRITE
         );
         assert_eq!(
@@ -1207,23 +1205,38 @@ mod tests {
         use std::io::ErrorKind;
 
         let password = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError);
-        assert_eq!(crate::pdfium_reason_code(&password), reason::DOCUMENT_ENCRYPTED);
+        assert_eq!(
+            crate::pdfium_reason_code(&password),
+            reason::DOCUMENT_ENCRYPTED
+        );
         let security = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError);
-        assert_eq!(crate::pdfium_reason_code(&security), reason::DOCUMENT_ENCRYPTED);
+        assert_eq!(
+            crate::pdfium_reason_code(&security),
+            reason::DOCUMENT_ENCRYPTED
+        );
 
         let format = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError);
         assert_eq!(crate::pdfium_reason_code(&format), reason::DOCUMENT_CORRUPT);
 
         let denied = PdfiumError::IoError(std::io::Error::from(ErrorKind::PermissionDenied));
-        assert_eq!(crate::pdfium_reason_code(&denied), reason::DOCUMENT_PERMISSION);
+        assert_eq!(
+            crate::pdfium_reason_code(&denied),
+            reason::DOCUMENT_PERMISSION
+        );
         let missing = PdfiumError::IoError(std::io::Error::from(ErrorKind::NotFound));
-        assert_eq!(crate::pdfium_reason_code(&missing), reason::DOCUMENT_MISSING);
+        assert_eq!(
+            crate::pdfium_reason_code(&missing),
+            reason::DOCUMENT_MISSING
+        );
 
         // StorageFull and ReadOnlyFilesystem reach a document through the same `IoError`.
         let full = PdfiumError::IoError(std::io::Error::from(ErrorKind::StorageFull));
         assert_eq!(crate::pdfium_reason_code(&full), reason::DISK_FULL);
         let read_only = PdfiumError::IoError(std::io::Error::from(ErrorKind::ReadOnlyFilesystem));
-        assert_eq!(crate::pdfium_reason_code(&read_only), reason::DISK_READ_ONLY);
+        assert_eq!(
+            crate::pdfium_reason_code(&read_only),
+            reason::DISK_READ_ONLY
+        );
     }
 
     /// A document that is not there, and one that is not a PDF, met through the real scan loop: the
@@ -1265,7 +1278,10 @@ mod tests {
             .iter()
             .map(|failure| failure.reason_code)
             .collect();
-        assert_eq!(codes, vec![reason::DOCUMENT_MISSING, reason::DOCUMENT_CORRUPT]);
+        assert_eq!(
+            codes,
+            vec![reason::DOCUMENT_MISSING, reason::DOCUMENT_CORRUPT]
+        );
         // The raw cause still travels for the log; it is simply not what the interface renders.
         for failure in &outcome.failures {
             assert!(!failure.reason.is_empty(), "the log keeps a reason");

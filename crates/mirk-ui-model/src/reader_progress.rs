@@ -167,7 +167,11 @@ mod tests {
 
         fn advance(&mut self, ms: u64) {
             self.clock.now += ms;
-            let due = self.clock.timers.iter().any(|(_, at)| *at <= self.clock.now);
+            let due = self
+                .clock
+                .timers
+                .iter()
+                .any(|(_, at)| *at <= self.clock.now);
             if due {
                 self.clock.timers.clear();
                 self.record.timeout_elapsed();

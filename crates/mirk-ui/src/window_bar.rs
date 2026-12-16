@@ -18,12 +18,13 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, FocusHandle, MouseButton, ObjectFit, SharedString, Window, div, img,
-    prelude::*, px, svg,
+    div, img, prelude::*, px, svg, AnyElement, App, Entity, FocusHandle, MouseButton, ObjectFit,
+    SharedString, Window,
 };
 use mirk_i18n::Translate;
 use mirk_ui_model::window::WindowLayout;
 
+use crate::actions::WindowAction;
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
 
@@ -54,8 +55,16 @@ fn controls(t: Translate, maximized: bool) -> [Control; 3] {
         },
         Control {
             id: "window-maximize",
-            label: t.get(if maximized { "window.restore" } else { "window.maximize" }),
-            icon: if maximized { ICON_RESTORE } else { ICON_MAXIMIZE },
+            label: t.get(if maximized {
+                "window.restore"
+            } else {
+                "window.maximize"
+            }),
+            icon: if maximized {
+                ICON_RESTORE
+            } else {
+                ICON_MAXIMIZE
+            },
         },
         Control {
             id: "window-close",
@@ -97,11 +106,11 @@ pub struct ReaderChrome<'a> {
     /// The reader's own view controls, or `None` when they are the footer's (the narrow modes).
     pub view_controls: Option<AnyElement>,
     /// The way out: back to the screen the document was opened from.
-    pub on_back: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_back: WindowAction,
     /// Opens the page field.
-    pub on_jump_open: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_jump_open: WindowAction,
     /// Focuses the open page field without clearing what is typed.
-    pub on_jump_focus: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_jump_focus: WindowAction,
     /// One keystroke in the page field.
     pub on_jump_key: FieldKeyAction,
     /// One pointer gesture in the page field (T15).
@@ -115,9 +124,9 @@ pub struct ReaderChrome<'a> {
 #[derive(Clone)]
 pub struct BarActions {
     /// Closes to the tray: flushes the reader and removes the window, the application stays alive.
-    pub close: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub close: WindowAction,
     /// Toggles between full screen and the reader's remembered preset.
-    pub toggle_maximize: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub toggle_maximize: WindowAction,
 }
 
 /// The bar itself. `maximized` is whether the window really is in the wide arrangement: the restore
@@ -156,17 +165,14 @@ pub fn render(
         });
 
     if let Some(reader) = reader {
-        bar = bar
-            .justify_start()
-            .child(reader_work(reader, t))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(18.0))
-                    .mx(px(2.0))
-                    .bg(theme::line_strong()),
-            );
+        bar = bar.justify_start().child(reader_work(reader, t)).child(
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(18.0))
+                .mx(px(2.0))
+                .bg(theme::line_strong()),
+        );
     } else {
         // The wordmark is the one place the product names itself. The dot is the mark: one accent,
         // small, and it is not a button and not a status.
@@ -175,12 +181,7 @@ pub fn render(
                 .flex()
                 .items_center()
                 .gap(theme::space_2())
-                .child(
-                    div()
-                        .size(px(6.4))
-                        .rounded_full()
-                        .bg(theme::brand()),
-                )
+                .child(div().size(px(6.4)).rounded_full().bg(theme::brand()))
                 .child(
                     div()
                         .text_size(px(15.2))
@@ -192,11 +193,12 @@ pub fn render(
         );
     }
 
-    let mut buttons = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(if reading { px(1.0) } else { px(2.0) });
+    let mut buttons =
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(if reading { px(1.0) } else { px(2.0) });
     for control in controls(t, maximized) {
         let is_close = control.id == "window-close";
         // The maximised state is a state, not only a label: the control stays lifted while the window is
@@ -222,8 +224,16 @@ pub fn render(
                 })
                 .hover(|style| {
                     style
-                        .bg(if is_close { theme::danger() } else { theme::surface_2() })
-                        .text_color(if is_close { theme::fg_on_loud() } else { theme::fg() })
+                        .bg(if is_close {
+                            theme::danger()
+                        } else {
+                            theme::surface_2()
+                        })
+                        .text_color(if is_close {
+                            theme::fg_on_loud()
+                        } else {
+                            theme::fg()
+                        })
                 })
                 .on_click(move |_, window, cx: &mut App| {
                     cx.stop_propagation();
@@ -242,7 +252,11 @@ pub fn render(
                     svg()
                         .data(control.icon)
                         .size(px(16.0))
-                        .text_color(if pressed { theme::fg() } else { theme::fg_muted() })
+                        .text_color(if pressed {
+                            theme::fg()
+                        } else {
+                            theme::fg_muted()
+                        })
                         .group_hover(icon_group, move |style| {
                             style.text_color(if is_close {
                                 theme::fg_on_loud()
@@ -350,12 +364,14 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             reader.jump_focused,
             text_input::FieldLook::Compact,
             reader.on_jump_focus.clone(),
-            Rc::new(move |key: text_input::FieldKey, window: &mut Window, cx: &mut App| {
-                // The page field is the reader's while it is open: the pages under it must not
-                // also page on the same key.
-                cx.stop_propagation();
-                jump_key(key, window, cx);
-            }),
+            Rc::new(
+                move |key: text_input::FieldKey, window: &mut Window, cx: &mut App| {
+                    // The page field is the reader's while it is open: the pages under it must not
+                    // also page on the same key.
+                    cx.stop_propagation();
+                    jump_key(key, window, cx);
+                },
+            ),
             reader.on_jump_pointer.clone(),
         );
         let mut ask = div().flex().flex_none().items_center().gap(px(6.0));
@@ -371,12 +387,7 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
     } else {
         let open = reader.on_jump_open.clone();
         let label = match reader.total {
-            Some(total) => format!(
-                "{}: {} / {}",
-                t.get("reader.jump"),
-                reader.page,
-                total
-            ),
+            Some(total) => format!("{}: {} / {}", t.get("reader.jump"), reader.page, total),
             None => format!("{}: {}", t.get("reader.jump"), reader.page),
         };
         let mut chip = div()
@@ -395,7 +406,11 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             .text_size(px(12.0))
             .text_color(theme::fg())
             .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+            .hover(|style| {
+                style
+                    .bg(theme::surface_2())
+                    .border_color(theme::line_strong())
+            })
             .aria_label(SharedString::from(label))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_event, window, cx| open(window, cx))

@@ -34,10 +34,8 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::ParentDir => {
-                let pops_a_name = matches!(
-                    out.components().next_back(),
-                    Some(Component::Normal(_))
-                );
+                let pops_a_name =
+                    matches!(out.components().next_back(), Some(Component::Normal(_)));
                 if pops_a_name {
                     out.pop();
                 } else if !out.has_root() {

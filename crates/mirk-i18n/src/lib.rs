@@ -153,7 +153,10 @@ fn interpolate(template: &str, params: &[(&str, &str)]) -> String {
                 }
             }
         }
-        let ch = template[index..].chars().next().expect("index is a char boundary");
+        let ch = template[index..]
+            .chars()
+            .next()
+            .expect("index is a char boundary");
         out.push(ch);
         index += ch.len_utf8();
     }
@@ -239,7 +242,10 @@ mod tests {
     fn an_unlisted_empty_or_missing_error_code_says_the_generic_phrase() {
         let t = Locale::Es.translate();
         let generic = t.get("error.unknown");
-        assert_eq!(t.error_sentence(Some("store-locked")), t.get("error.store-locked"));
+        assert_eq!(
+            t.error_sentence(Some("store-locked")),
+            t.get("error.store-locked")
+        );
         assert_eq!(t.error_sentence(Some("folder-imaginary")), generic);
         assert_eq!(t.error_sentence(Some("")), generic);
         assert_eq!(t.error_sentence(None), generic);

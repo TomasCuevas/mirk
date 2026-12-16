@@ -337,12 +337,7 @@ fn oklab_to_rgb(colour: Oklab) -> String {
     let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
     let b = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
 
-    format!(
-        "rgb({}, {}, {})",
-        to_byte(r),
-        to_byte(g),
-        to_byte(b)
-    )
+    format!("rgb({}, {}, {})", to_byte(r), to_byte(g), to_byte(b))
 }
 
 /// Linear sRGB to the sRGB transfer function the display expects.
@@ -366,9 +361,7 @@ fn srgb_to_linear(channel: f64) -> f64 {
 
 /// A linear channel to the 0..255 byte an `rgb()` string carries.
 fn to_byte(linear: f64) -> u8 {
-    (linear_to_srgb(linear) * 255.0)
-        .round()
-        .clamp(0.0, 255.0) as u8
+    (linear_to_srgb(linear) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// What the card draws and says about reading progress (R7).
@@ -513,13 +506,10 @@ pub fn describe_provider(provider: &Provider, t: &Translate) -> String {
 /// What to say about the provider registry.
 ///
 /// `None` means the registry has not arrived yet, which is not the same as "there are none".
-pub fn describe_provider_registry(
-    providers: Option<&[Provider]>,
-    t: &Translate,
-) -> Option<String> {
+pub fn describe_provider_registry(providers: Option<&[Provider]>, t: &Translate) -> Option<String> {
     match providers {
         None => Some(t.get("provider.loading")),
-        Some(list) if list.is_empty() => Some(t.get("provider.none")),
+        Some([]) => Some(t.get("provider.none")),
         Some(_) => None,
     }
 }
@@ -716,13 +706,11 @@ pub fn cover_editor(entry: &LibraryEntry) -> CoverEditor {
         .cover_image
         .as_deref()
         .is_some_and(|name| !name.trim().is_empty());
-    let source = entry
-        .cover_source
-        .unwrap_or(if has_image {
-            CoverSource::Image
-        } else {
-            CoverSource::Page
-        });
+    let source = entry.cover_source.unwrap_or(if has_image {
+        CoverSource::Image
+    } else {
+        CoverSource::Page
+    });
     CoverEditor {
         page: cover_page_input(entry),
         has_image,
@@ -970,16 +958,12 @@ pub fn sort_entries(entries: &[LibraryEntry], key: SortKey, locale: &str) -> Vec
         let primary = match key {
             SortKey::Title => locale_compare(display_title(left), display_title(right), locale),
             SortKey::Pages => compare_optional_number(left.pages, right.pages),
-            SortKey::Progress => {
-                match (progress_fraction(left), progress_fraction(right)) {
-                    (None, None) => Ordering::Equal,
-                    (None, Some(_)) => Ordering::Greater,
-                    (Some(_), None) => Ordering::Less,
-                    (Some(left), Some(right)) => right
-                        .partial_cmp(&left)
-                        .unwrap_or(Ordering::Equal),
-                }
-            }
+            SortKey::Progress => match (progress_fraction(left), progress_fraction(right)) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(left), Some(right)) => right.partial_cmp(&left).unwrap_or(Ordering::Equal),
+            },
         };
         primary
             .then_with(|| locale_compare(display_title(left), display_title(right), locale))
@@ -1021,7 +1005,7 @@ pub struct LibraryPage<T> {
 pub fn paginate<T: Clone>(items: &[T], page: i64, page_size: usize) -> LibraryPage<T> {
     let total = items.len();
     let size = page_size.max(1);
-    let page_count = ((total + size - 1) / size).max(1);
+    let page_count = total.div_ceil(size).max(1);
     let requested = page.max(1);
     let current = if requested > page_count as i64 {
         page_count
@@ -1184,7 +1168,9 @@ pub fn category_entries_with_stale_after(
     let mut selected: Vec<LibraryEntry> = entries
         .iter()
         .filter(|entry| match category {
-            HomeCategory::InProgress => progress_fraction(entry).is_some_and(|fraction| fraction < 1.0),
+            HomeCategory::InProgress => {
+                progress_fraction(entry).is_some_and(|fraction| fraction < 1.0)
+            }
             HomeCategory::Finished => progress_fraction(entry) == Some(1.0),
             HomeCategory::Stale => entry
                 .progress
@@ -1204,7 +1190,10 @@ pub fn category_entries_with_stale_after(
 /// not locale-aware so the order is a function of the data alone.
 fn by_most_recently_read(left: &LibraryEntry, right: &LibraryEntry) -> Ordering {
     let left_at = left.progress.as_ref().and_then(|progress| progress.read_at);
-    let right_at = right.progress.as_ref().and_then(|progress| progress.read_at);
+    let right_at = right
+        .progress
+        .as_ref()
+        .and_then(|progress| progress.read_at);
     match (left_at, right_at) {
         (Some(left_at), Some(right_at)) => {
             if left_at != right_at {
@@ -1258,9 +1247,7 @@ pub struct ContinueReading {
 pub fn continue_reading(entries: &[LibraryEntry], t: &Translate) -> Option<ContinueReading> {
     let mut in_progress: Vec<LibraryEntry> = entries
         .iter()
-        .filter(|entry| {
-            entry.progress.is_some() && progress_fraction(entry) != Some(1.0)
-        })
+        .filter(|entry| entry.progress.is_some() && progress_fraction(entry) != Some(1.0))
         .cloned()
         .collect();
     in_progress.sort_by(by_most_recently_read);

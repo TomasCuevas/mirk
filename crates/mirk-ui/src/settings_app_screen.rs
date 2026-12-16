@@ -9,13 +9,12 @@
 //! a check from rest, an install when a version waits, and a visibly inert label while either is
 //! already running (T12B).
 
-use std::rc::Rc;
-
-use gpui::{AnyElement, App, SharedString, Window, div, prelude::*, px};
+use gpui::{div, prelude::*, px, AnyElement, SharedString};
 use mirk_i18n::{Locale, Translate, LOCALES};
 use mirk_ui_model::screens::{settings_section_title, SettingsSection};
 use mirk_ui_model::update::{update_action, update_line, UpdateActionKind, UpdateState};
 
+use crate::actions::ValueAction;
 use crate::library_screen::WindowAction;
 use crate::settings_screen::{back_button, heading};
 use crate::theme;
@@ -25,11 +24,11 @@ pub struct SettingsAppActions {
     /// Returns to the Ajustes index.
     pub back: WindowAction,
     /// Chooses the interface language, storing it through the shell.
-    pub set_locale: Rc<dyn Fn(Locale, &mut Window, &mut App)>,
+    pub set_locale: ValueAction<Locale>,
     /// Starts the signed update check the state machine offers from rest.
-    pub check_update: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub check_update: WindowAction,
     /// Starts the verified install and relaunch the state machine offers when a version waits.
-    pub install_update: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub install_update: WindowAction,
 }
 
 /// The words the one update control shows: the state machine's own action label, or the label of the
@@ -87,7 +86,10 @@ pub fn render(
         let label = t.get(&format!("language.{}", option.as_str()));
         segment = segment.child(
             div()
-                .id(SharedString::from(format!("settings-language-{}", option.as_str())))
+                .id(SharedString::from(format!(
+                    "settings-language-{}",
+                    option.as_str()
+                )))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -157,12 +159,18 @@ pub fn render(
             control
                 .text_color(theme::fg())
                 .cursor_pointer()
-                .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+                .hover(|style| {
+                    style
+                        .bg(theme::surface_2())
+                        .border_color(theme::line_strong())
+                })
                 .on_click(move |_event, window, cx| handler(window, cx))
         }
         None => control.text_color(theme::fg_subtle()).cursor_default(),
     };
-    control = control.aria_label(SharedString::from(control_label.clone())).child(SharedString::from(control_label));
+    control = control
+        .aria_label(SharedString::from(control_label.clone()))
+        .child(SharedString::from(control_label));
     let update_row = div()
         .flex()
         .flex_row()
@@ -186,7 +194,11 @@ pub fn render(
                 .self_start()
                 .child(back_button(&t, move |window, cx| back(window, cx))),
         )
-        .child(div().mb(px(14.0)).child(heading(settings_section_title(SettingsSection::App, &t))))
+        .child(
+            div()
+                .mb(px(14.0))
+                .child(heading(settings_section_title(SettingsSection::App, &t))),
+        )
         .child(rows)
         .into_any_element()
 }
@@ -219,7 +231,11 @@ fn row(what: String, value: AnyElement, first: bool) -> impl IntoElement {
 fn value_line(text: String, ok: bool) -> impl IntoElement {
     div()
         .text_size(theme::text_xs())
-        .text_color(if ok { theme::success() } else { theme::fg_muted() })
+        .text_color(if ok {
+            theme::success()
+        } else {
+            theme::fg_muted()
+        })
         .child(SharedString::from(text))
 }
 

@@ -4,6 +4,7 @@
 //! screen decides lives in modules with no window in them, so the decisions can be tested without a
 //! display — the rule the Svelte interface already followed, kept.
 
+mod actions;
 mod book_card;
 mod book_grid;
 #[cfg(test)]
@@ -21,11 +22,11 @@ mod platform;
 mod popover;
 mod reader;
 mod reconcile;
+mod services;
 mod settings_app_screen;
 mod settings_library_screen;
 mod settings_screen;
 mod settings_window_screen;
-mod services;
 mod state;
 mod suggestion_cover;
 mod suggestions_screen;
@@ -41,35 +42,37 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, QuitMode, ScrollHandle, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, point, prelude::*, px,
-    size,
+    div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, Div, QuitMode,
+    ScrollHandle, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowDecorations,
+    WindowOptions,
 };
 use gpui_platform::application;
 use mirk_app::commands;
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    current_unix_seconds, library_authors, FailureReason, LibraryEntry, SORT_KEYS, SortKey,
-    LIBRARY_REFRESH_MS,
+    current_unix_seconds, library_authors, FailureReason, LibraryEntry, SortKey,
+    LIBRARY_REFRESH_MS, SORT_KEYS,
 };
-use mirk_library_model::suggestions::{SUGGESTION_SORTS, SuggestionSort};
+use mirk_library_model::suggestions::{SuggestionSort, SUGGESTION_SORTS};
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
 use mirk_ui_model::window::{
-    DEFAULT_WINDOW_LAYOUT, NavMode, ReaderFit, WindowLayout, reader_wide_mode,
+    reader_wide_mode, NavMode, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT,
 };
 
+use crate::actions::StrAction;
 use crate::book_card::CardAction;
 use crate::covers::{CoverCache, CoverRequest};
 use crate::document_editor::{Editor, EditorActions};
 use crate::library_screen::{LibraryActions, LibraryState, SelectKind, WindowAction};
+use crate::popover::PopoverKey;
 use crate::reconcile::ReconcileDebounce;
 use crate::state::AppState;
 use crate::suggestions_screen::{SuggestionsActions, SuggestionsState};
-use crate::popover::PopoverKey;
 use crate::text_input::{
-    FieldImeOp, FieldKey, FieldKeyAction, FieldLink, FieldPointer, FieldPointerAction, FieldSnapshot,
+    FieldImeOp, FieldKey, FieldKeyAction, FieldLink, FieldPointer, FieldPointerAction,
+    FieldSnapshot,
 };
 /// The application identifier the desktop entry and the Wayland/X11 window share (T20, S2).
 ///
@@ -213,22 +216,20 @@ impl Shell {
         })
         .detach();
 
-        let refresh = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(LIBRARY_REFRESH_MS))
-                    .await;
-                let alive = this
-                    .update(cx, |shell, cx| {
-                        if let Some(store) = shell.store.as_ref() {
-                            shell.state.refresh_periodic(store);
-                        }
-                        cx.notify();
-                    })
-                    .is_ok();
-                if !alive {
-                    break;
-                }
+        let refresh = cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(LIBRARY_REFRESH_MS))
+                .await;
+            let alive = this
+                .update(cx, |shell, cx| {
+                    if let Some(store) = shell.store.as_ref() {
+                        shell.state.refresh_periodic(store);
+                    }
+                    cx.notify();
+                })
+                .is_ok();
+            if !alive {
+                break;
             }
         });
 
@@ -579,7 +580,10 @@ impl Shell {
     /// foreground timer, the same shape the tray uses, because this workspace has no async runtime to
     /// bridge a foreign thread.
     fn start_update_install(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.state.update, UpdateState::Checking | UpdateState::Installing { .. }) {
+        if matches!(
+            self.state.update,
+            UpdateState::Checking | UpdateState::Installing { .. }
+        ) {
             return;
         }
         let Some(offered) = self.pending_update.take() else {
@@ -617,60 +621,58 @@ impl Shell {
         }
 
         let weak = cx.entity().downgrade();
-        cx.spawn(async move |_this, cx| {
+        cx.spawn(async move |_this, cx| loop {
+            let mut finished = false;
             loop {
-                let mut finished = false;
-                loop {
-                    match receiver.try_recv() {
-                        Ok(InstallEvent::Progress(percent)) => {
-                            weak.update(cx, |shell, cx| {
-                                shell.state.update = installing(offer.clone(), percent);
-                                cx.notify();
-                            })
-                            .ok();
-                        }
-                        Ok(InstallEvent::Restarting) => {
-                            weak.update(cx, |shell, cx| {
-                                shell.state.update = installing(offer.clone(), Some(100));
-                                cx.quit();
-                            })
-                            .ok();
-                            finished = true;
-                            break;
-                        }
-                        Ok(InstallEvent::Failed(failure)) => {
-                            weak.update(cx, |shell, cx| {
-                                eprintln!("the update could not be installed: {failure}");
-                                shell.state.update = updater::failure_state(failure);
-                                cx.notify();
-                            })
-                            .ok();
-                            finished = true;
-                            break;
-                        }
-                        Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => {
-                            weak.update(cx, |shell, cx| {
-                                shell.state.update =
-                                    updater::failure_state(updater::UpdateFailure::new(
-                                        "update-write",
-                                        "the update worker stopped without an answer",
-                                    ));
-                                cx.notify();
-                            })
-                            .ok();
-                            finished = true;
-                            break;
-                        }
+                match receiver.try_recv() {
+                    Ok(InstallEvent::Progress(percent)) => {
+                        weak.update(cx, |shell, cx| {
+                            shell.state.update = installing(offer.clone(), percent);
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                    Ok(InstallEvent::Restarting) => {
+                        weak.update(cx, |shell, cx| {
+                            shell.state.update = installing(offer.clone(), Some(100));
+                            cx.quit();
+                        })
+                        .ok();
+                        finished = true;
+                        break;
+                    }
+                    Ok(InstallEvent::Failed(failure)) => {
+                        weak.update(cx, |shell, cx| {
+                            eprintln!("the update could not be installed: {failure}");
+                            shell.state.update = updater::failure_state(failure);
+                            cx.notify();
+                        })
+                        .ok();
+                        finished = true;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        weak.update(cx, |shell, cx| {
+                            shell.state.update =
+                                updater::failure_state(updater::UpdateFailure::new(
+                                    "update-write",
+                                    "the update worker stopped without an answer",
+                                ));
+                            cx.notify();
+                        })
+                        .ok();
+                        finished = true;
+                        break;
                     }
                 }
-                if finished {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(50))
-                    .await;
             }
+            if finished {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
         })
         .detach();
     }
@@ -800,16 +802,11 @@ impl Shell {
                     .map(SelectChoice::Author)
                     .collect()
             }
-            SelectKind::Sort => SORT_KEYS
-                .iter()
-                .copied()
-                .map(SelectChoice::Sort)
-                .collect(),
+            SelectKind::Sort => SORT_KEYS.iter().copied().map(SelectChoice::Sort).collect(),
         };
         match key {
             PopoverKey::Up | PopoverKey::Down => {
-                let highlight =
-                    popover::step(self.library.select_highlight, choices.len(), key);
+                let highlight = popover::step(self.library.select_highlight, choices.len(), key);
                 self.library.select_highlight = highlight;
                 if let Some(index) = highlight {
                     self.library.select_scroll.scroll_to_item(index);
@@ -847,11 +844,8 @@ impl Shell {
         }
         match key {
             PopoverKey::Up | PopoverKey::Down => {
-                let highlight = popover::step(
-                    self.suggestions.sort_highlight,
-                    SUGGESTION_SORTS.len(),
-                    key,
-                );
+                let highlight =
+                    popover::step(self.suggestions.sort_highlight, SUGGESTION_SORTS.len(), key);
                 self.suggestions.sort_highlight = highlight;
                 if let Some(index) = highlight {
                     self.suggestions.sort_scroll.scroll_to_item(index);
@@ -893,15 +887,16 @@ impl Shell {
                 .ok();
             }
         });
-        let on_open_folder: CardAction =
-            Rc::new(move |entry: &LibraryEntry, _window: &mut Window, _cx: &mut App| {
+        let on_open_folder: CardAction = Rc::new(
+            move |entry: &LibraryEntry, _window: &mut Window, _cx: &mut App| {
                 let launcher = mirk_platform::backends().launcher;
                 if let Err(error) =
                     commands::open_containing_folder(launcher.as_ref(), Path::new(&entry.path))
                 {
                     eprintln!("the containing folder could not be opened: {error}");
                 }
-            });
+            },
+        );
         // The card's pencil opens the one document editor for the whole window (R31/R32).
         let on_edit_document: CardAction = Rc::new({
             let weak = weak.clone();
@@ -967,40 +962,40 @@ impl Shell {
                 View::Screen(Screen::Home) => {
                     let now = current_unix_seconds();
                     let sections = self.state.home_sections(now);
-                    home_screen::render(
-                        &self.state.entries,
-                        &sections,
-                        self.state.library_loading,
-                        self.state.library_error.as_ref(),
-                        self.state.window_layout,
-                        self.state.window_width,
+                    home_screen::render(home_screen::HomeView {
+                        entries: &self.state.entries,
+                        sections: &sections,
+                        in_flight: self.state.library_loading,
+                        error: self.state.library_error.as_ref(),
+                        layout: self.state.window_layout,
+                        window_width: self.state.window_width,
                         t,
-                        &self.carousel_scrollers,
-                        &self.covers,
-                        &on_open_document,
-                        &on_open_folder,
-                        &on_edit_document,
-                        &on_open_category,
-                        &on_navigate,
-                    )
+                        scrollers: &self.carousel_scrollers,
+                        covers: &self.covers,
+                        on_open_document: &on_open_document,
+                        on_open_folder: &on_open_folder,
+                        on_edit_document: &on_edit_document,
+                        on_open_category: &on_open_category,
+                        on_navigate: &on_navigate,
+                    })
                 }
                 View::Category(category) => {
                     let now = current_unix_seconds();
                     let items = self.state.category_items(category, now);
-                    category_screen::render(
+                    category_screen::render(category_screen::CategoryView {
                         category,
-                        &items,
-                        self.state.library_loading,
-                        self.state.library_error.as_ref(),
-                        self.state.window_layout,
-                        self.state.window_width,
+                        items: &items,
+                        in_flight: self.state.library_loading,
+                        error: self.state.library_error.as_ref(),
+                        layout: self.state.window_layout,
+                        window_width: self.state.window_width,
                         t,
-                        &self.covers,
-                        &on_open_document,
-                        &on_open_folder,
-                        &on_edit_document,
-                        &on_back,
-                    )
+                        covers: &self.covers,
+                        on_open_document: &on_open_document,
+                        on_open_folder: &on_open_folder,
+                        on_edit_document: &on_edit_document,
+                        on_back: &on_back,
+                    })
                 }
                 View::Screen(Screen::Library) => {
                     let suggestions_count = self.state.suggestions.as_ref().map(Vec::len);
@@ -1035,14 +1030,17 @@ impl Shell {
                                 text_input::apply_field_key(&mut controls.query, search_edit, &key);
                             }
                         }),
-                        search_pointer: field_pointer_action(&weak, |shell, pointer, _window, _cx| {
-                            let LibraryState {
-                                controls,
-                                search_edit,
-                                ..
-                            } = &mut shell.library;
-                            search_edit.pointer(&controls.query, &pointer);
-                        }),
+                        search_pointer: field_pointer_action(
+                            &weak,
+                            |shell, pointer, _window, _cx| {
+                                let LibraryState {
+                                    controls,
+                                    search_edit,
+                                    ..
+                                } = &mut shell.library;
+                                search_edit.pointer(&controls.query, &pointer);
+                            },
+                        ),
                         select_key: {
                             let weak = weak.clone();
                             Rc::new(move |key: PopoverKey, _window: &mut Window, cx: &mut App| {
@@ -1101,30 +1099,28 @@ impl Shell {
                                     shell.library.controls.turn_to(page);
                                     // L73: the shell owns the one scrolling container, so turning a
                                     // page returns to the top.
-                                    shell
-                                        .screen_scroller
-                                        .set_offset(point(px(0.0), px(0.0)));
+                                    shell.screen_scroller.set_offset(point(px(0.0), px(0.0)));
                                     cx.notify();
                                 })
                                 .ok();
                             })
                         },
                     };
-                    library_screen::render(
-                        &self.library,
-                        &self.state.entries,
-                        self.state.library_loading,
-                        self.state.library_error.as_ref(),
-                        self.state.window_layout,
-                        self.state.window_width,
-                        self.state.locale.as_str(),
+                    library_screen::render(library_screen::LibraryScreenView {
+                        state: &self.library,
+                        entries: &self.state.entries,
+                        in_flight: self.state.library_loading,
+                        error: self.state.library_error.as_ref(),
+                        layout: self.state.window_layout,
+                        window_width: self.state.window_width,
+                        locale: self.state.locale.as_str(),
                         t,
-                        &self.covers,
-                        self.state.suggestions_enabled,
+                        covers: &self.covers,
+                        suggestions_enabled: self.state.suggestions_enabled,
                         suggestions_count,
-                        &actions,
-                        window,
-                    )
+                        actions: &actions,
+                        window: &mut *window,
+                    })
                 }
                 View::Suggestions => {
                     self.request_suggestion_covers(cx);
@@ -1182,14 +1178,17 @@ impl Shell {
                                 text_input::apply_field_key(&mut controls.query, search_edit, &key);
                             }
                         }),
-                        search_pointer: field_pointer_action(&weak, |shell, pointer, _window, _cx| {
-                            let SuggestionsState {
-                                controls,
-                                search_edit,
-                                ..
-                            } = &mut shell.suggestions;
-                            search_edit.pointer(&controls.query, &pointer);
-                        }),
+                        search_pointer: field_pointer_action(
+                            &weak,
+                            |shell, pointer, _window, _cx| {
+                                let SuggestionsState {
+                                    controls,
+                                    search_edit,
+                                    ..
+                                } = &mut shell.suggestions;
+                                search_edit.pointer(&controls.query, &pointer);
+                            },
+                        ),
                         sort_key: {
                             let weak = weak.clone();
                             Rc::new(move |key: PopoverKey, _window: &mut Window, cx: &mut App| {
@@ -1293,9 +1292,7 @@ impl Shell {
                                       cx: &mut App| {
                                     weak.update(cx, |shell, cx| {
                                         match shell.store.as_ref() {
-                                            Some(store) => {
-                                                shell.state.choose_locale(store, locale)
-                                            }
+                                            Some(store) => shell.state.choose_locale(store, locale),
                                             None => shell.state.locale = locale,
                                         }
                                         // R1: the tray is re-worded so the language changes without a
@@ -1330,9 +1327,7 @@ impl Shell {
                         choose: {
                             let weak = weak.clone();
                             Rc::new(
-                                move |layout: WindowLayout,
-                                      window: &mut Window,
-                                      cx: &mut App| {
+                                move |layout: WindowLayout, window: &mut Window, cx: &mut App| {
                                     weak.update(cx, |shell, cx| {
                                         shell.choose_window_layout(layout, window, cx);
                                     })
@@ -1401,7 +1396,11 @@ impl Shell {
             if self.suggestions.covers.contains_key(&suggestion.path) {
                 continue;
             }
-            if !self.suggestions.cover_requests.insert(suggestion.path.clone()) {
+            if !self
+                .suggestions
+                .cover_requests
+                .insert(suggestion.path.clone())
+            {
                 continue;
             }
             let path = suggestion.path.clone();
@@ -1888,15 +1887,17 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
         }),
         key: {
             let weak = weak.clone();
-            Rc::new(move |key: reader::ReaderKey, window: &mut Window, cx: &mut App| {
-                weak.update(cx, |shell, cx| {
-                    shell.reader_key(key, window, cx);
-                    shell.drain_reader_writes();
-                    shell.sync_reader_timer(cx);
-                    cx.notify();
-                })
-                .ok();
-            })
+            Rc::new(
+                move |key: reader::ReaderKey, window: &mut Window, cx: &mut App| {
+                    weak.update(cx, |shell, cx| {
+                        shell.reader_key(key, window, cx);
+                        shell.drain_reader_writes();
+                        shell.sync_reader_timer(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                },
+            )
         },
         wheel: {
             let weak = weak.clone();
@@ -1959,13 +1960,15 @@ fn field_pointer_action(
     change: impl Fn(&mut Shell, FieldPointer, &mut Window, &mut Context<Shell>) + 'static,
 ) -> FieldPointerAction {
     let weak = weak.clone();
-    Rc::new(move |pointer: FieldPointer, window: &mut Window, cx: &mut App| {
-        weak.update(cx, |shell, cx| {
-            change(shell, pointer, window, cx);
-            cx.notify();
-        })
-        .ok();
-    })
+    Rc::new(
+        move |pointer: FieldPointer, window: &mut Window, cx: &mut App| {
+            weak.update(cx, |shell, cx| {
+                change(shell, pointer, window, cx);
+                cx.notify();
+            })
+            .ok();
+        },
+    )
 }
 
 /// Builds the two callbacks one field's text-input adapter uses to reach the shell's own state (T15).
@@ -2014,7 +2017,10 @@ fn editor_links(weak: &WeakEntity<Shell>) -> document_editor::EditorLinks {
             },
             |shell, op| {
                 if let Some(editor) = shell.editor.as_mut() {
-                    editor.state.draft_edit.apply_ime(&mut editor.state.draft, op);
+                    editor
+                        .state
+                        .draft_edit
+                        .apply_ime(&mut editor.state.draft, op);
                 }
             },
         ),
@@ -2082,7 +2088,7 @@ fn field_key_action(
 fn text_action(
     weak: &WeakEntity<Shell>,
     change: impl Fn(&mut Shell, &str, &mut Window, &mut Context<Shell>) + 'static,
-) -> Rc<dyn Fn(&str, &mut Window, &mut App)> {
+) -> StrAction {
     let weak = weak.clone();
     Rc::new(move |value: &str, window: &mut Window, cx: &mut App| {
         let value = value.to_string();
@@ -2231,11 +2237,7 @@ fn settings_library_actions(
                     &key,
                     cx,
                 ) {
-                    text_input::apply_field_key(
-                        &mut state.folder,
-                        &mut state.folder_edit,
-                        &key,
-                    );
+                    text_input::apply_field_key(&mut state.folder, &mut state.folder_edit, &key);
                 }
             }
             if key == FieldKey::Enter {
@@ -2356,10 +2358,8 @@ fn save_editor_title(shell: &mut Shell, t: &Translate) {
     };
     let outcome = match shell.store.as_ref() {
         None => Err(t.get("app.outsideTauri")),
-        Some(store) => {
-            commands::set_document_naming(store, id, Some(&title), Some(chips))
-                .map_err(|error| error.to_string())
-        }
+        Some(store) => commands::set_document_naming(store, id, Some(&title), Some(chips))
+            .map_err(|error| error.to_string()),
     };
     let Some(editor) = shell.editor.as_mut() else {
         return;
@@ -2448,8 +2448,9 @@ fn restore_editor_title(shell: &mut Shell, t: &Translate) {
     let id = editor.state.id();
     let outcome = match shell.store.as_ref() {
         None => Err(t.get("app.outsideTauri")),
-        Some(store) => commands::set_document_naming(store, id, None, None)
-            .map_err(|error| error.to_string()),
+        Some(store) => {
+            commands::set_document_naming(store, id, None, None).map_err(|error| error.to_string())
+        }
     };
     match outcome {
         Ok(()) => {
@@ -2591,7 +2592,9 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
         page_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
             if let Some(editor) = shell.editor.as_mut() {
                 let state = &mut editor.state;
-                state.cover_page_edit.pointer(&state.cover_page_draft, &pointer);
+                state
+                    .cover_page_edit
+                    .pointer(&state.cover_page_draft, &pointer);
             }
         }),
         save_page: window_action(weak, move |shell, _window, cx| {
@@ -2805,16 +2808,16 @@ impl Render for Shell {
         if let Some(editor) = self.editor.as_ref() {
             let known = library_authors(&self.state.entries, self.state.locale.as_str());
             let actions = editor_actions(&weak, t);
-            for modal in document_editor::modals(
+            for modal in document_editor::modals(document_editor::ModalsView {
                 editor,
-                &self.state.entries,
-                &known,
-                &self.covers,
-                self.state.window_width,
+                entries: &self.state.entries,
+                known_authors: &known,
+                covers: &self.covers,
+                window_width: self.state.window_width,
                 t,
-                &actions,
-                window,
-            ) {
+                actions: &actions,
+                window: &*window,
+            }) {
                 root = root.child(modal);
             }
         }
@@ -2892,7 +2895,10 @@ fn main_window_options(bounds: Bounds<gpui::Pixels>) -> WindowOptions {
 ///
 /// X11, Windows and macOS honour the position; Wayland has no client-set toplevel position, so
 /// there the compositor places the fresh window and this is only the size it asks for.
-pub(crate) fn reopen_bounds<F>(saved: Option<Bounds<gpui::Pixels>>, centred: F) -> Bounds<gpui::Pixels>
+pub(crate) fn reopen_bounds<F>(
+    saved: Option<Bounds<gpui::Pixels>>,
+    centred: F,
+) -> Bounds<gpui::Pixels>
 where
     F: FnOnce() -> Bounds<gpui::Pixels>,
 {
@@ -3053,9 +3059,18 @@ mod tests {
 
     #[test]
     fn a_window_opens_at_the_size_its_stored_layout_pins() {
-        assert_eq!(initial_window_size_for(WindowLayout::Columns2), (430.0, 844.0));
-        assert_eq!(initial_window_size_for(WindowLayout::Columns3), (634.0, 844.0));
-        assert_eq!(initial_window_size_for(WindowLayout::Columns4), (838.0, 844.0));
+        assert_eq!(
+            initial_window_size_for(WindowLayout::Columns2),
+            (430.0, 844.0)
+        );
+        assert_eq!(
+            initial_window_size_for(WindowLayout::Columns3),
+            (634.0, 844.0)
+        );
+        assert_eq!(
+            initial_window_size_for(WindowLayout::Columns4),
+            (838.0, 844.0)
+        );
         assert_eq!(initial_window_size_for(WindowLayout::Auto), (634.0, 844.0));
     }
 }

@@ -1,13 +1,13 @@
 //! The grid and strip arrangements cards are drawn in (`BookGrid.svelte`).
 
-use gpui::{App, ScrollHandle, SharedString, Window, div, point, prelude::*, px, svg};
+use gpui::{div, point, prelude::*, px, svg, App, ScrollHandle, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
 use mirk_ui_model::window::{
-    NavMode, WindowLayout, grid_card_minimum, grid_columns, interface_font_size, nav_mode,
+    grid_card_minimum, grid_columns, interface_font_size, nav_mode, NavMode, WindowLayout,
 };
 
-use crate::book_card::{self, CardAction};
+use crate::book_card::{self, CardActions};
 use crate::covers::CoverCache;
 use crate::navbar::SIDEBAR_WIDTH;
 use crate::theme;
@@ -101,9 +101,7 @@ pub fn render_grid(
     window_width: Option<f64>,
     t: Translate,
     covers: &CoverCache,
-    on_open_document: &CardAction,
-    on_open_folder: &CardAction,
-    on_edit_document: &CardAction,
+    actions: &CardActions<'_>,
 ) -> impl IntoElement {
     let geometry = grid_geometry(layout, window_width);
     let mut grid = div()
@@ -121,9 +119,7 @@ pub fn render_grid(
             t,
             geometry.card_width,
             covers,
-            on_open_document,
-            on_open_folder,
-            on_edit_document,
+            actions,
         ));
     }
     grid
@@ -133,15 +129,14 @@ pub fn render_grid(
 pub fn render_strip(
     id_prefix: &str,
     entries: &[LibraryEntry],
-    tile_width: f32,
-    gap: f32,
+    geometry: GridGeometry,
     t: Translate,
     scroll_handle: &ScrollHandle,
     covers: &CoverCache,
-    on_open_document: &CardAction,
-    on_open_folder: &CardAction,
-    on_edit_document: &CardAction,
+    actions: &CardActions<'_>,
 ) -> impl IntoElement {
+    let tile_width = geometry.card_width;
+    let gap = geometry.gap;
     let step = tile_width + 12.0;
     let offset = scroll_handle.offset();
     let max = scroll_handle.max_offset();
@@ -165,21 +160,9 @@ pub fn render_strip(
         .track_scroll(scroll_handle);
 
     for entry in visible_entries(entries, true) {
-        strip = strip.child(
-            div()
-                .flex_none()
-                .w(px(tile_width))
-                .child(book_card::render(
-                    id_prefix,
-                    entry,
-                    t,
-                    tile_width,
-                    covers,
-                    on_open_document,
-                    on_open_folder,
-                    on_edit_document,
-                )),
-        );
+        strip = strip.child(div().flex_none().w(px(tile_width)).child(book_card::render(
+            id_prefix, entry, t, tile_width, covers, actions,
+        )));
     }
 
     let previous = {
@@ -346,9 +329,18 @@ mod tests {
 
     #[test]
     fn honours_each_windows_exact_column_count() {
-        assert_eq!(grid_geometry(WindowLayout::Columns2, Some(430.0)).columns, 2);
-        assert_eq!(grid_geometry(WindowLayout::Columns3, Some(634.0)).columns, 3);
-        assert_eq!(grid_geometry(WindowLayout::Columns4, Some(838.0)).columns, 4);
+        assert_eq!(
+            grid_geometry(WindowLayout::Columns2, Some(430.0)).columns,
+            2
+        );
+        assert_eq!(
+            grid_geometry(WindowLayout::Columns3, Some(634.0)).columns,
+            3
+        );
+        assert_eq!(
+            grid_geometry(WindowLayout::Columns4, Some(838.0)).columns,
+            4
+        );
     }
 
     #[test]
@@ -391,6 +383,9 @@ mod tests {
         let full = grid_geometry(WindowLayout::Columns3, Some(634.0));
         assert_eq!(strip.columns, full.columns);
         assert_eq!(strip.gap, full.gap);
-        assert!(strip.card_width < full.card_width, "the panel takes its insets out of the row");
+        assert!(
+            strip.card_width < full.card_width,
+            "the panel takes its insets out of the row"
+        );
     }
 }

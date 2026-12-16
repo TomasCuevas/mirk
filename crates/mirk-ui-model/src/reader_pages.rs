@@ -369,9 +369,8 @@ pub fn page_layout(
     let mut previous_known = first_known;
     let mut resolved: Vec<(PageSize, bool)> = Vec::with_capacity(sizes.len());
     for entry in sizes {
-        match entry {
-            Some(size) => previous_known = *size,
-            None => {}
+        if let Some(size) = entry {
+            previous_known = *size;
         }
         resolved.push((previous_known, entry.is_none()));
     }
@@ -518,14 +517,14 @@ pub fn page_window(
         let after = last + 1;
         let before_fits =
             before.is_some_and(|index| touches(&boxes[index], overscan_start, overscan_end));
-        let after_fits = after < boxes.len() && touches(&boxes[after], overscan_start, overscan_end);
+        let after_fits =
+            after < boxes.len() && touches(&boxes[after], overscan_start, overscan_end);
         if !before_fits && !after_fits {
             break;
         }
 
-        let distance = |index: usize| -> f64 {
-            (boxes[index].top + boxes[index].height / 2.0 - centre).abs()
-        };
+        let distance =
+            |index: usize| -> f64 { (boxes[index].top + boxes[index].height / 2.0 - centre).abs() };
         if before_fits && (!after_fits || distance(before.unwrap_or(first)) <= distance(after)) {
             if let Some(index) = before {
                 first = index;
@@ -716,7 +715,7 @@ pub fn anchor_at(
         }
     }
 
-    let ratio = ((scroll_top - chosen.top) / chosen.height).max(0.0).min(1.0);
+    let ratio = ((scroll_top - chosen.top) / chosen.height).clamp(0.0, 1.0);
     Ok(Some(ScrollAnchor {
         page: chosen.page,
         ratio,
@@ -729,7 +728,7 @@ pub fn offset_for_anchor(layout: &PageLayout, anchor: ScrollAnchor) -> Option<f6
         .boxes
         .iter()
         .find(|candidate| candidate.page == anchor.page)?;
-    let ratio = anchor.ratio.max(0.0).min(1.0);
+    let ratio = anchor.ratio.clamp(0.0, 1.0);
     Some(box_.top + ratio * box_.height)
 }
 
@@ -1217,7 +1216,10 @@ impl PageRenderSet {
     }
 
     fn cancel_job(&mut self, ports: &mut dyn PageRenderPorts, job: &RenderJob) {
-        let current = self.jobs.get(&job.page).is_some_and(|entry| entry.id == job.id);
+        let current = self
+            .jobs
+            .get(&job.page)
+            .is_some_and(|entry| entry.id == job.id);
         if !current {
             return;
         }
@@ -1772,12 +1774,7 @@ impl SessionCore {
         Ok(measurement_id)
     }
 
-    fn begin_draw(
-        &mut self,
-        draw_id: u64,
-        page: u32,
-        scale: f64,
-    ) -> Result<(), PageDrawError> {
+    fn begin_draw(&mut self, draw_id: u64, page: u32, scale: f64) -> Result<(), PageDrawError> {
         if self.retired {
             return Err(PageDrawError::failed(format!(
                 "page {page} belongs to a document that has been replaced"
@@ -1874,10 +1871,7 @@ impl SessionCore {
         let acquisition_id = draw.acquisition_id;
         let cancelled = draw.cancelled;
         if cancelled || self.retired {
-            self.queue_settle_draw(
-                draw_id,
-                Err(format!("page {page} is no longer wanted")),
-            );
+            self.queue_settle_draw(draw_id, Err(format!("page {page} is no longer wanted")));
             return;
         }
         let status = self
@@ -1919,10 +1913,7 @@ impl SessionCore {
             width: size.width * scale * buffer.ratio,
             height: size.height * scale * buffer.ratio,
         };
-        match self
-            .host
-            .start_render(draw_id, page, canvas, viewport)
-        {
+        match self.host.start_render(draw_id, page, canvas, viewport) {
             Ok(()) => {
                 if let Some(entry) = self.draws.get_mut(&draw_id) {
                     entry.render_started = true;
@@ -1995,9 +1986,9 @@ impl SessionCore {
                         AcquisitionStatus::Failed(reason) => {
                             Err(ReaderPagesError::new(reason.clone()))
                         }
-                        AcquisitionStatus::Pending => Err(ReaderPagesError::new(
-                            "the page request did not settle",
-                        )),
+                        AcquisitionStatus::Pending => {
+                            Err(ReaderPagesError::new("the page request did not settle"))
+                        }
                     }
                 };
                 entry.result = Some(result);
@@ -2189,10 +2180,7 @@ impl PageSession {
     }
 
     fn pump(&mut self) {
-        loop {
-            let Some(op) = self.core.pending_ops.pop_front() else {
-                break;
-            };
+        while let Some(op) = self.core.pending_ops.pop_front() {
             match op {
                 SessionOp::ContinueDraw(draw_id) => self.core.continue_draw(draw_id),
                 SessionOp::SettleDraw(draw_id, outcome) => {
@@ -2305,7 +2293,12 @@ mod tests {
             .collect();
         assert_eq!(
             rows,
-            vec![(1, 0.0, 400.0), (2, 424.0, 400.0), (3, 848.0, 400.0), (4, 1272.0, 400.0)]
+            vec![
+                (1, 0.0, 400.0),
+                (2, 424.0, 400.0),
+                (3, 848.0, 400.0),
+                (4, 1272.0, 400.0)
+            ]
         );
         assert_eq!(result.height, 1672.0);
         assert_eq!(result.width, 300.0);
@@ -2352,7 +2345,8 @@ mod tests {
     }
 
     #[test]
-    fn keeps_its_breathing_room_inside_the_stack_so_scroll_offsets_and_page_coordinates_share_one_origin() {
+    fn keeps_its_breathing_room_inside_the_stack_so_scroll_offsets_and_page_coordinates_share_one_origin(
+    ) {
         let result = layout(&SIZES, 1.0, GAP)
             .boxes
             .iter()
@@ -2400,10 +2394,7 @@ mod tests {
     #[test]
     fn refuses_a_scale_it_cannot_lay_out() {
         for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let _ = layout_error(page_layout(
-                &SIZES,
-                LayoutOptions::new(scale).with_gap(GAP),
-            ));
+            let _ = layout_error(page_layout(&SIZES, LayoutOptions::new(scale).with_gap(GAP)));
         }
     }
 
@@ -2739,7 +2730,11 @@ mod tests {
 
     #[test]
     fn lays_an_unmeasured_page_out_at_the_last_measured_size_and_marks_the_box_as_estimated() {
-        let result = layout(&[some(300.0, 400.0), some(300.0, 400.0), None, None], 1.0, GAP);
+        let result = layout(
+            &[some(300.0, 400.0), some(300.0, 400.0), None, None],
+            1.0,
+            GAP,
+        );
         let rows: Vec<(u32, f64, f64, bool)> = result
             .boxes
             .iter()
@@ -2758,11 +2753,7 @@ mod tests {
 
     #[test]
     fn uses_a_measured_size_wherever_one_exists_however_different_it_is() {
-        let result = layout(
-            &[some(300.0, 400.0), some(600.0, 200.0), None],
-            1.0,
-            GAP,
-        );
+        let result = layout(&[some(300.0, 400.0), some(600.0, 200.0), None], 1.0, GAP);
         let rows: Vec<(f64, f64, bool)> = result
             .boxes
             .iter()
@@ -2770,7 +2761,11 @@ mod tests {
             .collect();
         assert_eq!(
             rows,
-            vec![(300.0, 400.0, false), (600.0, 200.0, false), (600.0, 200.0, true)]
+            vec![
+                (300.0, 400.0, false),
+                (600.0, 200.0, false),
+                (600.0, 200.0, true)
+            ]
         );
         assert_eq!(result.boxes[1].width / result.boxes[1].height, 3.0);
     }
@@ -2798,8 +2793,14 @@ mod tests {
     }
 
     #[test]
-    fn corrects_a_mixed_aspect_page_past_the_measurement_cap_and_keeps_the_reader_where_they_were() {
-        let sizes = vec![some(300.0, 400.0), some(300.0, 400.0), None, some(300.0, 400.0)];
+    fn corrects_a_mixed_aspect_page_past_the_measurement_cap_and_keeps_the_reader_where_they_were()
+    {
+        let sizes = vec![
+            some(300.0, 400.0),
+            some(300.0, 400.0),
+            None,
+            some(300.0, 400.0),
+        ];
         let before = layout(&sizes, 1.0, GAP);
         assert_eq!(before.boxes[2].width, 300.0);
         assert_eq!(before.boxes[2].height, 400.0);
@@ -2809,7 +2810,13 @@ mod tests {
             Ok(Some(anchor)) => anchor,
             _ => panic!("page 4 has no anchor"),
         };
-        assert_eq!(anchor, ScrollAnchor { page: 4, ratio: 0.5 });
+        assert_eq!(
+            anchor,
+            ScrollAnchor {
+                page: 4,
+                ratio: 0.5
+            }
+        );
         let corrected_sizes = match with_page_size(&sizes, 3, size(600.0, 200.0)) {
             Ok(next) => next,
             Err(error) => panic!("with_page_size failed: {error}"),
@@ -2823,34 +2830,97 @@ mod tests {
             Some(offset) => offset,
             None => panic!("page 4 has no offset"),
         };
-        assert_eq!(restored, corrected.boxes[3].top + corrected.boxes[3].height / 2.0);
+        assert_eq!(
+            restored,
+            corrected.boxes[3].top + corrected.boxes[3].height / 2.0
+        );
         assert_ne!(restored, page4_mid);
     }
 
     #[test]
     fn steps_in_and_out_by_one_factor_without_floating_point_dust() {
-        assert_eq!(match zoom_scale(1.0, ZoomDirection::In) { Ok(v) => v, Err(_) => panic!() }, 1.25);
-        assert_eq!(match zoom_scale(1.25, ZoomDirection::Out) { Ok(v) => v, Err(_) => panic!() }, 1.0);
-        assert_eq!(match zoom_scale(2.0, ZoomDirection::In) { Ok(v) => v, Err(_) => panic!() }, 2.5);
+        assert_eq!(
+            match zoom_scale(1.0, ZoomDirection::In) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            1.25
+        );
+        assert_eq!(
+            match zoom_scale(1.25, ZoomDirection::Out) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            1.0
+        );
+        assert_eq!(
+            match zoom_scale(2.0, ZoomDirection::In) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            2.5
+        );
     }
 
     #[test]
     fn stops_at_the_zoom_bounds_instead_of_running_past_them() {
-        assert_eq!(match zoom_scale(MAX_SCALE, ZoomDirection::In) { Ok(v) => v, Err(_) => panic!() }, MAX_SCALE);
-        assert_eq!(match zoom_scale(MIN_SCALE, ZoomDirection::Out) { Ok(v) => v, Err(_) => panic!() }, MIN_SCALE);
-        assert_eq!(match zoom_scale(3.9, ZoomDirection::In) { Ok(v) => v, Err(_) => panic!() }, MAX_SCALE);
+        assert_eq!(
+            match zoom_scale(MAX_SCALE, ZoomDirection::In) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            MAX_SCALE
+        );
+        assert_eq!(
+            match zoom_scale(MIN_SCALE, ZoomDirection::Out) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            MIN_SCALE
+        );
+        assert_eq!(
+            match zoom_scale(3.9, ZoomDirection::In) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            MAX_SCALE
+        );
     }
 
     #[test]
     fn clamps_a_scale_inside_the_range_and_refuses_one_that_is_not_a_scale() {
-        assert_eq!(match clamp_scale(0.1) { Ok(v) => v, Err(_) => panic!() }, MIN_SCALE);
-        assert_eq!(match clamp_scale(10.0) { Ok(v) => v, Err(_) => panic!() }, MAX_SCALE);
-        assert_eq!(match clamp_scale(1.5) { Ok(v) => v, Err(_) => panic!() }, 1.5);
+        assert_eq!(
+            match clamp_scale(0.1) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            MIN_SCALE
+        );
+        assert_eq!(
+            match clamp_scale(10.0) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            MAX_SCALE
+        );
+        assert_eq!(
+            match clamp_scale(1.5) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            1.5
+        );
         assert!(clamp_scale(0.0).is_err());
         assert!(clamp_scale(f64::NAN).is_err());
     }
 
-    fn fit(rule: FitRule, sizes: &[Option<PageSize>], width: f64, height: f64, padding: f64) -> Option<f64> {
+    fn fit(
+        rule: FitRule,
+        sizes: &[Option<PageSize>],
+        width: f64,
+        height: f64,
+        padding: f64,
+    ) -> Option<f64> {
         fit_scale(rule, sizes, width, height, padding)
     }
 
@@ -2866,7 +2936,9 @@ mod tests {
         assert!((scale - (column_height - 2.0 * padding) / 400.0).abs() < 1e-10);
         let result = match page_layout(
             &SIZES,
-            LayoutOptions::new(scale).with_gap(GAP).with_padding(padding),
+            LayoutOptions::new(scale)
+                .with_gap(GAP)
+                .with_padding(padding),
         ) {
             Ok(layout) => layout,
             Err(error) => panic!("layout failed: {error}"),
@@ -2897,7 +2969,9 @@ mod tests {
         assert!((scale - column_width / 300.0).abs() < 1e-10);
         let result = match page_layout(
             &SIZES,
-            LayoutOptions::new(scale).with_gap(GAP).with_padding(padding),
+            LayoutOptions::new(scale)
+                .with_gap(GAP)
+                .with_padding(padding),
         ) {
             Ok(layout) => layout,
             Err(error) => panic!("layout failed: {error}"),
@@ -2923,9 +2997,15 @@ mod tests {
 
     #[test]
     fn stays_inside_the_zoom_bounds() {
-        assert_eq!(fit(FitRule::Width, &SIZES, 100.0, 300.0, 0.0), Some(MIN_SCALE));
+        assert_eq!(
+            fit(FitRule::Width, &SIZES, 100.0, 300.0, 0.0),
+            Some(MIN_SCALE)
+        );
         let tiny = [some(10.0, 10.0)];
-        assert_eq!(fit(FitRule::Width, &tiny, 400.0, 400.0, 0.0), Some(MAX_SCALE));
+        assert_eq!(
+            fit(FitRule::Width, &tiny, 400.0, 400.0, 0.0),
+            Some(MAX_SCALE)
+        );
     }
 
     #[test]
@@ -3008,14 +3088,41 @@ mod tests {
     #[test]
     fn names_the_page_and_the_fraction_of_it_under_the_scroll_offset() {
         let base = base_layout();
-        assert_eq!(match anchor_at(&base, 624.0) { Ok(v) => v, Err(_) => panic!() }, Some(ScrollAnchor { page: 2, ratio: 0.5 }));
-        assert_eq!(match anchor_at(&base, 424.0) { Ok(v) => v, Err(_) => panic!() }, Some(ScrollAnchor { page: 2, ratio: 0.0 }));
+        assert_eq!(
+            match anchor_at(&base, 624.0) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            Some(ScrollAnchor {
+                page: 2,
+                ratio: 0.5
+            })
+        );
+        assert_eq!(
+            match anchor_at(&base, 424.0) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            Some(ScrollAnchor {
+                page: 2,
+                ratio: 0.0
+            })
+        );
     }
 
     #[test]
     fn reads_an_offset_before_the_first_page_as_its_top() {
         let base = base_layout();
-        assert_eq!(match anchor_at(&base, -20.0) { Ok(v) => v, Err(_) => panic!() }, Some(ScrollAnchor { page: 1, ratio: 0.0 }));
+        assert_eq!(
+            match anchor_at(&base, -20.0) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            Some(ScrollAnchor {
+                page: 1,
+                ratio: 0.0
+            })
+        );
     }
 
     #[test]
@@ -3042,16 +3149,52 @@ mod tests {
     #[test]
     fn answers_nothing_when_there_is_no_page_to_anchor_to() {
         let empty = layout(&[], 1.0, GAP);
-        assert_eq!(match anchor_at(&empty, 0.0) { Ok(v) => v, Err(_) => panic!() }, None);
-        assert_eq!(offset_for_anchor(&empty, ScrollAnchor { page: 1, ratio: 0.5 }), None);
-        assert_eq!(offset_for_anchor(&base_layout(), ScrollAnchor { page: 9, ratio: 0.0 }), None);
+        assert_eq!(
+            match anchor_at(&empty, 0.0) {
+                Ok(v) => v,
+                Err(_) => panic!(),
+            },
+            None
+        );
+        assert_eq!(
+            offset_for_anchor(
+                &empty,
+                ScrollAnchor {
+                    page: 1,
+                    ratio: 0.5
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            offset_for_anchor(
+                &base_layout(),
+                ScrollAnchor {
+                    page: 9,
+                    ratio: 0.0
+                }
+            ),
+            None
+        );
     }
 
     const PAGES: [PageSize; 4] = [
-        PageSize { width: 300.0, height: 400.0 },
-        PageSize { width: 200.0, height: 500.0 },
-        PageSize { width: 999.0, height: 999.0 },
-        PageSize { width: 999.0, height: 999.0 },
+        PageSize {
+            width: 300.0,
+            height: 400.0,
+        },
+        PageSize {
+            width: 200.0,
+            height: 500.0,
+        },
+        PageSize {
+            width: 999.0,
+            height: 999.0,
+        },
+        PageSize {
+            width: 999.0,
+            height: 999.0,
+        },
     ];
 
     fn measure_all(
@@ -3085,7 +3228,10 @@ mod tests {
         };
         assert_eq!(asked, vec![1, 2]);
         assert_eq!(progress.measured, 2);
-        assert_eq!(progress.sizes, vec![Some(PAGES[0]), Some(PAGES[1]), None, None]);
+        assert_eq!(
+            progress.sizes,
+            vec![Some(PAGES[0]), Some(PAGES[1]), None, None]
+        );
     }
 
     #[test]
@@ -3431,10 +3577,16 @@ mod tests {
     fn draws_the_window_in_order_up_to_the_concurrency_bound() {
         let mut world = RenderWorld::new(None);
         world.set_view(&[1, 2, 3], 1.0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         assert_eq!(world.set.snapshot().drawing, vec![1, 2]);
         world.settle_ok(0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
         assert_eq!(world.set.snapshot().drawn, vec![1]);
         assert_eq!(world.ports.most_active, 2);
     }
@@ -3443,9 +3595,15 @@ mod tests {
     fn never_runs_more_jobs_than_its_bound_and_keeps_the_pages_in_window_order() {
         let mut world = RenderWorld::new(Some(1));
         world.set_view(&[3, 4], 1.0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![3]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![3]
+        );
         world.settle_ok(0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![3, 4]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
         assert_eq!(world.ports.most_active, 1);
     }
 
@@ -3455,11 +3613,17 @@ mod tests {
         world.set_view(&[1], 1.0);
         world.set_view(&[2], 1.0);
         assert!(world.ports.draws[0].cancelled);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![1]
+        );
         assert!(world.set.snapshot().drawing.is_empty());
         assert!(world.set.snapshot().drawn.is_empty());
         world.settle_err(0, "cancelled");
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         assert!(world.set.snapshot().failed.is_empty());
     }
 
@@ -3474,7 +3638,12 @@ mod tests {
         world.settle_err(0, "cancelled");
         assert!(world.ports.overlaps.is_empty());
         assert_eq!(
-            world.ports.draws.iter().map(|d| (d.page, d.scale)).collect::<Vec<_>>(),
+            world
+                .ports
+                .draws
+                .iter()
+                .map(|d| (d.page, d.scale))
+                .collect::<Vec<_>>(),
             vec![(1, 1.0), (1, 2.0)]
         );
         assert_eq!(
@@ -3497,10 +3666,18 @@ mod tests {
         world.set_view(&[2], 1.0);
         world.set_view(&[1], 1.0);
         world.set_view(&[1, 2], 1.0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![2, 1]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![2, 1]
+        );
         world.settle_err(0, "cancelled");
         assert_eq!(
-            world.ports.draws.iter().map(|d| (d.page, d.scale)).collect::<Vec<_>>(),
+            world
+                .ports
+                .draws
+                .iter()
+                .map(|d| (d.page, d.scale))
+                .collect::<Vec<_>>(),
             vec![(2, 1.0), (1, 1.0), (2, 1.0)]
         );
         assert!(world.ports.overlaps.is_empty());
@@ -3592,7 +3769,12 @@ mod tests {
         );
         assert!(world.set.snapshot().drawn.is_empty());
         assert_eq!(
-            world.ports.draws.iter().map(|d| (d.page, d.scale)).collect::<Vec<_>>(),
+            world
+                .ports
+                .draws
+                .iter()
+                .map(|d| (d.page, d.scale))
+                .collect::<Vec<_>>(),
             vec![(1, 1.0), (1, 2.0)]
         );
         world.settle_ok(1);
@@ -3629,7 +3811,15 @@ mod tests {
         world.settle_err(0, "the page stream is broken");
         world.set_view(&[1], 1.25);
         assert!(world.set.snapshot().failed.is_empty());
-        assert_eq!(world.ports.draws.iter().map(|d| d.scale).collect::<Vec<_>>(), vec![1.0, 1.25]);
+        assert_eq!(
+            world
+                .ports
+                .draws
+                .iter()
+                .map(|d| d.scale)
+                .collect::<Vec<_>>(),
+            vec![1.0, 1.25]
+        );
     }
 
     #[test]
@@ -3659,14 +3849,20 @@ mod tests {
         world.settle_ok(0);
         world.set_view(&[1, 2], 1.0);
         world.set_view(&[1, 2], 1.0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
     }
 
     #[test]
     fn queues_every_page_of_a_tall_window_instead_of_dropping_the_ones_over_the_budget() {
         let mut world = RenderWorld::new(None);
         world.set_view(&[1, 2, 3, 4, 5, 6], 1.0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         world.settle_all();
         assert_eq!(
             world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
@@ -3704,7 +3900,12 @@ mod tests {
         assert_eq!(world.ports.changed_count, changes_after_dispose);
         world.settle_err(1, "cancelled");
         assert_eq!(
-            world.ports.releases.iter().map(|r| (r.page, r.canvas)).collect::<Vec<_>>(),
+            world
+                .ports
+                .releases
+                .iter()
+                .map(|r| (r.page, r.canvas))
+                .collect::<Vec<_>>(),
             vec![(1, 1), (2, 2)]
         );
         assert_eq!(world.ports.changed_count, changes_after_dispose);
@@ -3732,7 +3933,12 @@ mod tests {
             }]
         );
         assert_eq!(
-            world.ports.draws.iter().map(|d| (d.page, d.scale, d.canvas)).collect::<Vec<_>>(),
+            world
+                .ports
+                .draws
+                .iter()
+                .map(|d| (d.page, d.scale, d.canvas))
+                .collect::<Vec<_>>(),
             vec![(1, 1.0, 1), (1, 2.0, 2)]
         );
         assert!(world.ports.overlaps.is_empty());
@@ -3768,7 +3974,10 @@ mod tests {
     fn draws_a_page_once_when_the_window_names_it_twice() {
         let mut world = RenderWorld::new(None);
         world.set_view(&[2, 2], 1.0);
-        assert_eq!(world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(
+            world.ports.draws.iter().map(|d| d.page).collect::<Vec<_>>(),
+            vec![2]
+        );
         assert_eq!(world.set.snapshot().window, vec![2]);
     }
 
@@ -3992,17 +4201,20 @@ mod tests {
                     }
                 }
             };
-            self.local.borrow_mut().pending_acq.push_back(PendingAcq {
-                request_id,
-                plan,
-            });
+            self.local
+                .borrow_mut()
+                .pending_acq
+                .push_back(PendingAcq { request_id, plan });
         }
 
         fn cleanup_page(&mut self, page: u32) -> CleanupOutcome {
             let plan = {
                 let mut shared = self.shared.borrow_mut();
                 shared.cleanups.push(page);
-                shared.cleanup_plans.pop_front().unwrap_or(CleanupPlan::Clean)
+                shared
+                    .cleanup_plans
+                    .pop_front()
+                    .unwrap_or(CleanupPlan::Clean)
             };
             match plan {
                 CleanupPlan::Clean => CleanupOutcome::Cleaned,
@@ -4067,10 +4279,10 @@ mod tests {
                     }
                 }
             };
-            self.local.borrow_mut().pending_render.push_back(PendingRender {
-                render_id,
-                plan,
-            });
+            self.local
+                .borrow_mut()
+                .pending_render
+                .push_back(PendingRender { render_id, plan });
             Ok(())
         }
 
@@ -4231,7 +4443,10 @@ mod tests {
         assert_eq!(second, first);
         assert_eq!(h.asked(), vec![2]);
         h.settle();
-        assert_eq!(h.session.acquisition_result(first), Some(Ok(size(300.0, 400.0))));
+        assert_eq!(
+            h.session.acquisition_result(first),
+            Some(Ok(size(300.0, 400.0)))
+        );
     }
 
     #[test]
@@ -4242,8 +4457,14 @@ mod tests {
         let new_proxy = new.proxy(3);
         old.settle();
         new.settle();
-        assert_eq!(old.session.acquisition_result(old_proxy), Some(Ok(size(300.0, 400.0))));
-        assert_eq!(new.session.acquisition_result(new_proxy), Some(Ok(size(600.0, 200.0))));
+        assert_eq!(
+            old.session.acquisition_result(old_proxy),
+            Some(Ok(size(300.0, 400.0)))
+        );
+        assert_eq!(
+            new.session.acquisition_result(new_proxy),
+            Some(Ok(size(600.0, 200.0)))
+        );
         assert_eq!(old.asked(), vec![3]);
         assert_eq!(new.asked(), vec![3]);
     }
@@ -4288,7 +4509,10 @@ mod tests {
         old.session.release_measured_pages();
         let new_proxy = new.proxy(3);
         new.settle();
-        assert_eq!(new.session.acquisition_result(new_proxy), Some(Ok(size(600.0, 200.0))));
+        assert_eq!(
+            new.session.acquisition_result(new_proxy),
+            Some(Ok(size(600.0, 200.0)))
+        );
 
         gate.open();
         old.settle();
@@ -4387,7 +4611,10 @@ mod tests {
 
         let measurement = h.measure(1);
         h.settle();
-        assert_eq!(h.session.measurement_result(measurement), Some(Ok(size(300.0, 400.0))));
+        assert_eq!(
+            h.session.measurement_result(measurement),
+            Some(Ok(size(300.0, 400.0)))
+        );
         h.view(&[1], 1.0);
         h.settle();
         assert!(h.cleanups().is_empty());
@@ -4418,13 +4645,17 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_page_a_document_is_opened_at_whose_canvas_the_interface_registers_one_flush_later() {
+    fn draws_the_page_a_document_is_opened_at_whose_canvas_the_interface_registers_one_flush_later()
+    {
         let sizes: Vec<Option<PageSize>> = (0..5).map(|_| Some(size(300.0, 400.0))).collect();
         let layout = match page_layout(&sizes, LayoutOptions::new(1.0).with_gap(GAP)) {
             Ok(layout) => layout,
             Err(error) => panic!("layout failed: {error}"),
         };
-        let stored = ScrollAnchor { page: 4, ratio: 0.0 };
+        let stored = ScrollAnchor {
+            page: 4,
+            ratio: 0.0,
+        };
         let offset = match offset_for_anchor(&layout, stored) {
             Some(offset) => offset,
             None => panic!("page 4 has no offset"),
@@ -4487,8 +4718,14 @@ mod tests {
         first.settle();
         let second_measurement = second.measure(1);
         second.settle();
-        assert_eq!(first.session.measurement_result(first_measurement), Some(Ok(size(300.0, 400.0))));
-        assert_eq!(second.session.measurement_result(second_measurement), Some(Ok(size(300.0, 400.0))));
+        assert_eq!(
+            first.session.measurement_result(first_measurement),
+            Some(Ok(size(300.0, 400.0)))
+        );
+        assert_eq!(
+            second.session.measurement_result(second_measurement),
+            Some(Ok(size(300.0, 400.0)))
+        );
 
         first.session.release_measured_pages();
         first.settle();
@@ -4515,14 +4752,22 @@ mod tests {
         first.session.retire();
         again.view(&[1], 1.0);
         again.settle();
-        assert_eq!(first.session.acquisition_result(first_proxy), Some(Ok(size(300.0, 400.0))));
+        assert_eq!(
+            first.session.acquisition_result(first_proxy),
+            Some(Ok(size(300.0, 400.0)))
+        );
         assert!(shared.borrow().cleanups.is_empty());
 
         gate.open();
         first.settle();
         again.settle();
         assert!(shared.borrow().cleanups.is_empty());
-        let pages: Vec<u32> = shared.borrow().render_calls.iter().map(|c| c.page).collect();
+        let pages: Vec<u32> = shared
+            .borrow()
+            .render_calls
+            .iter()
+            .map(|c| c.page)
+            .collect();
         assert_eq!(pages, vec![1, 1]);
 
         again.session.retire();
@@ -4537,7 +4782,8 @@ mod tests {
         shared.borrow_mut().render_gate = Some(gate.clone());
         let ownership = Rc::new(PageOwnership::new());
         let mut drawing = session_harness(Rc::clone(&shared), Rc::clone(&ownership), 1, 1.0, true);
-        let mut measuring = session_harness(Rc::clone(&shared), Rc::clone(&ownership), 2, 1.0, false);
+        let mut measuring =
+            session_harness(Rc::clone(&shared), Rc::clone(&ownership), 2, 1.0, false);
 
         drawing.view(&[1], 1.0);
         drawing.settle();
@@ -4546,7 +4792,10 @@ mod tests {
         measuring.session.release_measured_pages();
         measuring.settle();
         assert!(shared.borrow().cleanups.is_empty());
-        assert_eq!(measuring.session.measurement_result(measurement), Some(Ok(size(300.0, 400.0))));
+        assert_eq!(
+            measuring.session.measurement_result(measurement),
+            Some(Ok(size(300.0, 400.0)))
+        );
 
         drawing.session.retire();
         gate.open();
@@ -4633,7 +4882,8 @@ mod tests {
     }
 
     #[test]
-    fn counts_one_claim_per_acquisition_when_a_rejected_request_is_also_released_by_its_render_handle() {
+    fn counts_one_claim_per_acquisition_when_a_rejected_request_is_also_released_by_its_render_handle(
+    ) {
         let reject_request = Gate::new();
         let hold_render = Gate::new();
         let shared = SharedDoc::new(4, &[(1, size(300.0, 400.0))]);
@@ -4718,7 +4968,10 @@ mod tests {
         second.settle();
         first.settle();
         assert!(shared.borrow().cleanups.is_empty());
-        assert_eq!(second.session.measurement_result(newer_claim), Some(Ok(size(300.0, 400.0))));
+        assert_eq!(
+            second.session.measurement_result(newer_claim),
+            Some(Ok(size(300.0, 400.0)))
+        );
 
         second.session.retire();
         second.settle();

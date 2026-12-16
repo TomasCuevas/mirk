@@ -105,7 +105,10 @@ fn uses_one_implementation_of_the_fraction_so_card_and_sort_cannot_disagree() {
         describe_progress_view(&malformed, &english()).fraction,
         progress_fraction(&malformed).unwrap_or_default()
     );
-    assert_eq!(describe_progress_view(&malformed, &english()).marker, "100%");
+    assert_eq!(
+        describe_progress_view(&malformed, &english()).marker,
+        "100%"
+    );
 }
 
 fn hue([r, g, b]: [i64; 3]) -> f64 {
@@ -135,7 +138,10 @@ fn channels(colour: &str) -> [i64; 3] {
         .unwrap_or_else(|| panic!("an rgb() triple, got {colour}"));
     let parts: Vec<i64> = body
         .split(", ")
-        .map(|part| part.parse::<i64>().unwrap_or_else(|_| panic!("a channel, got {part}")))
+        .map(|part| {
+            part.parse::<i64>()
+                .unwrap_or_else(|_| panic!("a channel, got {part}"))
+        })
         .collect();
     assert_eq!(parts.len(), 3, "an rgb() triple, got {colour}");
     [parts[0], parts[1], parts[2]]
@@ -294,32 +300,28 @@ fn renders_every_provenance_combination_differently() {
 
 #[test]
 fn names_the_known_sources_and_falls_back_to_the_raw_id_for_unknown_ones() {
-    assert!(describe_provenance(&progress(|p| p.source = "native".to_string()), &english())
-        .contains("Mirk"));
     assert!(
-        describe_provenance(
-            &progress(|p| {
-                p.source = "manual".to_string();
-                p.confidence = "manual".to_string();
-            }),
-            &english()
-        )
-        .contains("you")
+        describe_provenance(&progress(|p| p.source = "native".to_string()), &english())
+            .contains("Mirk")
     );
-    assert!(
-        describe_provenance(
-            &progress(|p| p.source = "evince-gvfs".to_string()),
-            &english()
-        )
-        .contains("Evince")
-    );
-    assert!(
-        describe_provenance(
-            &progress(|p| p.source = "zathura-history".to_string()),
-            &english()
-        )
-        .contains("zathura-history")
-    );
+    assert!(describe_provenance(
+        &progress(|p| {
+            p.source = "manual".to_string();
+            p.confidence = "manual".to_string();
+        }),
+        &english()
+    )
+    .contains("you"));
+    assert!(describe_provenance(
+        &progress(|p| p.source = "evince-gvfs".to_string()),
+        &english()
+    )
+    .contains("Evince"));
+    assert!(describe_provenance(
+        &progress(|p| p.source = "zathura-history".to_string()),
+        &english()
+    )
+    .contains("zathura-history"));
 }
 
 #[test]
@@ -332,10 +334,7 @@ fn says_the_library_is_empty_rather_than_rendering_nothing() {
 
 #[test]
 fn has_no_message_once_the_library_holds_something() {
-    assert_eq!(
-        describe_library_message(&[entry(|_| {})], &english()),
-        None
-    );
+    assert_eq!(describe_library_message(&[entry(|_| {})], &english()), None);
 }
 
 #[test]
@@ -401,10 +400,7 @@ fn reports_what_scanning_happened_including_partial_failures() {
     let sentence = describe_scan_summary(
         &ScanReport {
             root: "/library".to_string(),
-            discovered: vec![
-                "/library/a.pdf".to_string(),
-                "/library/b.pdf".to_string(),
-            ],
+            discovered: vec!["/library/a.pdf".to_string(), "/library/b.pdf".to_string()],
             counted: vec![CountedDocument {
                 path: "/library/a.pdf".to_string(),
                 pages: 12,
@@ -441,7 +437,10 @@ fn says_when_a_folder_held_no_pdfs() {
 
 #[test]
 fn provides_spanish_as_a_real_alternative_to_english() {
-    assert_ne!(spanish().get("library.heading"), english().get("library.heading"));
+    assert_ne!(
+        spanish().get("library.heading"),
+        english().get("library.heading")
+    );
     let rendered = |t| {
         describe_progress_view(
             &entry(|entry| {
@@ -477,21 +476,27 @@ fn prefills_the_title_editor_with_the_title_on_screen_whoever_it_belongs_to() {
 
 #[test]
 fn offers_to_restore_the_documents_own_title_exactly_when_the_reader_set_a_real_one() {
-    assert!(!title_editor(&entry(|entry| {
-        entry.title = "A".to_string();
-        entry.user_title = None;
-    }))
-    .yours);
-    assert!(title_editor(&entry(|entry| {
-        entry.title = "A".to_string();
-        entry.user_title = Some("A".to_string());
-    }))
-    .yours);
-    assert!(!title_editor(&entry(|entry| {
-        entry.title = "A".to_string();
-        entry.user_title = Some("   ".to_string());
-    }))
-    .yours);
+    assert!(
+        !title_editor(&entry(|entry| {
+            entry.title = "A".to_string();
+            entry.user_title = None;
+        }))
+        .yours
+    );
+    assert!(
+        title_editor(&entry(|entry| {
+            entry.title = "A".to_string();
+            entry.user_title = Some("A".to_string());
+        }))
+        .yours
+    );
+    assert!(
+        !title_editor(&entry(|entry| {
+            entry.title = "A".to_string();
+            entry.user_title = Some("   ".to_string());
+        }))
+        .yours
+    );
 }
 
 #[test]
@@ -848,11 +853,14 @@ fn by_author_matches_the_trimmed_name_so_a_stored_value_with_spaces_still_answer
 #[test]
 fn by_author_composes_with_the_text_filter_and_the_sort_in_that_order() {
     let entries = author_entries();
-    let visible: Vec<String> =
-        sort_entries(&filter_by_author(&filter_entries(&entries, "co"), "Carl Sagan"), SortKey::Title, "en")
-            .into_iter()
-            .map(|entry| entry.title)
-            .collect();
+    let visible: Vec<String> = sort_entries(
+        &filter_by_author(&filter_entries(&entries, "co"), "Carl Sagan"),
+        SortKey::Title,
+        "en",
+    )
+    .into_iter()
+    .map(|entry| entry.title)
+    .collect();
     assert_eq!(visible, ["Contact", "Cosmos"]);
     assert!(filter_by_author(&filter_entries(&entries, "ficciones"), "Carl Sagan").is_empty());
 }
@@ -892,15 +900,25 @@ fn by_author_clamps_the_page_when_the_narrowing_shrinks_the_listing_under_the_re
         PAGE_SIZE,
     );
     assert_eq!(narrowed.page, 1);
-    let titles: Vec<String> = narrowed.items.into_iter().map(|entry| entry.title).collect();
+    let titles: Vec<String> = narrowed
+        .items
+        .into_iter()
+        .map(|entry| entry.title)
+        .collect();
     assert_eq!(titles, ["El Aleph", "Ficciones"]);
 }
 
 #[test]
 fn says_one_author_name_as_itself_in_both_languages() {
     let names = vec!["Carl Sagan".to_string()];
-    assert_eq!(describe_authors(&names, &english()), Some("Carl Sagan".to_string()));
-    assert_eq!(describe_authors(&names, &spanish()), Some("Carl Sagan".to_string()));
+    assert_eq!(
+        describe_authors(&names, &english()),
+        Some("Carl Sagan".to_string())
+    );
+    assert_eq!(
+        describe_authors(&names, &spanish()),
+        Some("Carl Sagan".to_string())
+    );
 }
 
 #[test]
@@ -919,10 +937,24 @@ fn joins_two_authors_with_the_catalogues_connector_never_a_hardcoded_one() {
 #[test]
 fn joins_three_or_more_authors_with_commas_and_one_connector_before_the_last() {
     let three = vec!["A".to_string(), "B".to_string(), "C".to_string()];
-    let four = vec!["A".to_string(), "B".to_string(), "C".to_string(), "D".to_string()];
-    assert_eq!(describe_authors(&three, &english()), Some("A, B and C".to_string()));
-    assert_eq!(describe_authors(&four, &english()), Some("A, B, C and D".to_string()));
-    assert_eq!(describe_authors(&three, &spanish()), Some("A, B y C".to_string()));
+    let four = vec![
+        "A".to_string(),
+        "B".to_string(),
+        "C".to_string(),
+        "D".to_string(),
+    ];
+    assert_eq!(
+        describe_authors(&three, &english()),
+        Some("A, B and C".to_string())
+    );
+    assert_eq!(
+        describe_authors(&four, &english()),
+        Some("A, B, C and D".to_string())
+    );
+    assert_eq!(
+        describe_authors(&three, &spanish()),
+        Some("A, B y C".to_string())
+    );
 }
 
 #[test]
@@ -993,7 +1025,10 @@ fn matches_a_co_author_in_the_free_text_search() {
 #[test]
 fn author_filter_keeps_a_choice_the_listing_still_names_and_keeps_all_as_all() {
     let authors = vec!["Carl Sagan".to_string(), "Jorge Luis Borges".to_string()];
-    assert_eq!(author_filter(&authors, "Jorge Luis Borges"), "Jorge Luis Borges");
+    assert_eq!(
+        author_filter(&authors, "Jorge Luis Borges"),
+        "Jorge Luis Borges"
+    );
     assert_eq!(author_filter(&authors, ALL_AUTHORS), ALL_AUTHORS);
 }
 
@@ -1073,7 +1108,10 @@ fn card_title_carries_the_readers_title_as_a_separate_fact_from_the_displayed_on
         entry.user_title = Some("What the reader called it".to_string());
     });
     assert_eq!(display_title(&named), "What the reader called it");
-    assert_eq!(named.user_title.as_deref(), Some("What the reader called it"));
+    assert_eq!(
+        named.user_title.as_deref(),
+        Some("What the reader called it")
+    );
 
     let unnamed = entry(|entry| {
         entry.title = "The document's own title".to_string();
@@ -1288,16 +1326,21 @@ fn entry_with_progress(progress: Option<Progress>) -> LibraryEntry {
 
 #[test]
 fn progress_fraction_clamps_a_position_beyond_its_total_agreeing_with_the_domain() {
-    let malformed = entry(|entry| entry.progress = Some(progress(|p| {
-        p.page = 90;
-        p.total = Some(80);
-    })));
+    let malformed = entry(|entry| {
+        entry.progress = Some(progress(|p| {
+            p.page = 90;
+            p.total = Some(80);
+        }))
+    });
     assert_eq!(progress_fraction(&malformed), Some(1.0));
 }
 
 #[test]
 fn progress_fraction_is_null_without_a_position_or_without_a_total_never_a_guess() {
-    assert_eq!(progress_fraction(&entry(|entry| entry.progress = None)), None);
+    assert_eq!(
+        progress_fraction(&entry(|entry| entry.progress = None)),
+        None
+    );
     assert_eq!(
         progress_fraction(&entry(|entry| entry.progress = Some(progress(|p| {
             p.page = 3;
@@ -1372,7 +1415,11 @@ fn category_counts_a_recorded_position_at_the_end_as_finished() {
         entry.progress = Some(recorded(79, Some(80), Some(NOW)));
     });
     assert_eq!(
-        ids(category_entries(&[reading, done], HomeCategory::Finished, NOW)),
+        ids(category_entries(
+            &[reading, done],
+            HomeCategory::Finished,
+            NOW
+        )),
         [2]
     );
 }
@@ -1392,7 +1439,11 @@ fn category_counts_a_stale_record_from_when_it_was_read_and_not_without_that() {
         entry.progress = None;
     });
     assert_eq!(
-        ids(category_entries(&[stale, fresh, never], HomeCategory::Stale, NOW)),
+        ids(category_entries(
+            &[stale, fresh, never],
+            HomeCategory::Stale,
+            NOW
+        )),
         [1]
     );
 }
@@ -1420,9 +1471,18 @@ fn category_pulls_the_two_times_apart_in_both_directions() {
         }));
     });
 
-    assert!(category_entries(&[read_recently.clone()], HomeCategory::Stale, NOW).is_empty());
+    assert!(category_entries(
+        std::slice::from_ref(&read_recently),
+        HomeCategory::Stale,
+        NOW
+    )
+    .is_empty());
     assert_eq!(
-        ids(category_entries(&[read_long_ago.clone()], HomeCategory::Stale, NOW)),
+        ids(category_entries(
+            std::slice::from_ref(&read_long_ago),
+            HomeCategory::Stale,
+            NOW
+        )),
         [2]
     );
     assert_eq!(
@@ -1456,9 +1516,15 @@ fn category_re_evaluates_as_the_clock_advances_which_is_what_the_tick_drives() {
         entry.id = 1;
         entry.progress = Some(recorded(11, Some(80), Some(NOW - STALE_AFTER_SECONDS + 1)));
     });
-    assert!(category_entries(&[just_inside.clone()], HomeCategory::Stale, NOW).is_empty());
+    assert!(
+        category_entries(std::slice::from_ref(&just_inside), HomeCategory::Stale, NOW).is_empty()
+    );
     assert_eq!(
-        ids(category_entries(&[just_inside], HomeCategory::Stale, NOW + 1)),
+        ids(category_entries(
+            &[just_inside],
+            HomeCategory::Stale,
+            NOW + 1
+        )),
         [1]
     );
 }
@@ -1475,8 +1541,10 @@ fn clock_reads_unix_seconds_the_unit_recorded_at_and_the_threshold_share() {
 
 #[test]
 fn category_refresh_interval_is_cheap_enough_to_run_but_short_enough_to_notice() {
-    assert!(CATEGORY_REFRESH_MS >= 1_000);
-    assert!(CATEGORY_REFRESH_MS <= 5 * 60 * 1000);
+    const {
+        assert!(CATEGORY_REFRESH_MS >= 1_000);
+        assert!(CATEGORY_REFRESH_MS <= 5 * 60 * 1000);
+    }
 }
 
 #[test]
@@ -1539,8 +1607,10 @@ fn paginating_reports_one_page_for_an_empty_listing_so_the_controls_never_say_pa
 
 #[test]
 fn library_refresh_interval_is_fast_enough_to_look_alive_and_slow_enough_to_be_free() {
-    assert!(LIBRARY_REFRESH_MS >= 5_000);
-    assert!(LIBRARY_REFRESH_MS <= 60_000);
+    const {
+        assert!(LIBRARY_REFRESH_MS >= 5_000);
+        assert!(LIBRARY_REFRESH_MS <= 60_000);
+    }
 }
 
 #[test]
@@ -1645,11 +1715,7 @@ fn carousel_order_orders_every_category_by_its_own_records_not_only_the_one_look
         [2, 1]
     );
     assert_eq!(
-        ids(category_entries(
-            &[staler, stale],
-            HomeCategory::Stale,
-            NOW
-        )),
+        ids(category_entries(&[staler, stale], HomeCategory::Stale, NOW)),
         [3, 4]
     );
 }
@@ -1780,9 +1846,18 @@ fn cover_editor_shows_the_chosen_page_one_based_the_way_a_person_counts_pages() 
 
 #[test]
 fn cover_page_input_turns_what_the_reader_typed_back_into_a_zero_based_page_or_the_default() {
-    assert_eq!(cover_page_from_input(Some("13")), CoverPageChoice::Page(Some(12)));
-    assert_eq!(cover_page_from_input(Some("1")), CoverPageChoice::Page(Some(0)));
-    assert_eq!(cover_page_from_input(Some("   ")), CoverPageChoice::Page(None));
+    assert_eq!(
+        cover_page_from_input(Some("13")),
+        CoverPageChoice::Page(Some(12))
+    );
+    assert_eq!(
+        cover_page_from_input(Some("1")),
+        CoverPageChoice::Page(Some(0))
+    );
+    assert_eq!(
+        cover_page_from_input(Some("   ")),
+        CoverPageChoice::Page(None)
+    );
     assert_eq!(cover_page_from_input(Some("")), CoverPageChoice::Page(None));
     assert_eq!(cover_page_from_input(None), CoverPageChoice::Page(None));
 }
@@ -1801,7 +1876,12 @@ fn cover_page_input_refuses_a_page_that_is_not_a_positive_whole_number() {
 #[test]
 fn cover_editor_offers_to_remove_the_image_only_when_the_reader_actually_supplied_one() {
     assert!(!cover_editor(&entry(|entry| entry.cover_image = None)).has_image);
-    assert!(cover_editor(&entry(|entry| entry.cover_image = Some("12-cover.png".to_string()))).has_image);
+    assert!(
+        cover_editor(&entry(
+            |entry| entry.cover_image = Some("12-cover.png".to_string())
+        ))
+        .has_image
+    );
     assert!(!cover_editor(&entry(|entry| entry.cover_image = Some("   ".to_string()))).has_image);
 }
 
@@ -1943,29 +2023,50 @@ fn finished_state_marks_a_document_complete_only_when_the_fraction_reached_the_e
 
 #[test]
 fn author_choices_offers_every_name_when_nothing_has_been_typed() {
-    let library: Vec<String> = ["Ann Druyan", "Carl Sagan", "Jorge Luis Borges", "Roberto Arlt"]
-        .iter()
-        .map(|name| name.to_string())
-        .collect();
+    let library: Vec<String> = [
+        "Ann Druyan",
+        "Carl Sagan",
+        "Jorge Luis Borges",
+        "Roberto Arlt",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect();
     assert_eq!(author_choices(&library, "", &[]), library);
 }
 
 #[test]
 fn author_choices_narrows_as_the_reader_types_ignoring_case_and_surrounding_space() {
-    let library: Vec<String> = ["Ann Druyan", "Carl Sagan", "Jorge Luis Borges", "Roberto Arlt"]
-        .iter()
-        .map(|name| name.to_string())
-        .collect();
-    assert_eq!(author_choices(&library, "ar", &[]), ["Carl Sagan", "Roberto Arlt"]);
-    assert_eq!(author_choices(&library, "  BORGES ", &[]), ["Jorge Luis Borges"]);
+    let library: Vec<String> = [
+        "Ann Druyan",
+        "Carl Sagan",
+        "Jorge Luis Borges",
+        "Roberto Arlt",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect();
+    assert_eq!(
+        author_choices(&library, "ar", &[]),
+        ["Carl Sagan", "Roberto Arlt"]
+    );
+    assert_eq!(
+        author_choices(&library, "  BORGES ", &[]),
+        ["Jorge Luis Borges"]
+    );
 }
 
 #[test]
 fn author_choices_never_offers_a_name_that_is_already_on_the_list() {
-    let library: Vec<String> = ["Ann Druyan", "Carl Sagan", "Jorge Luis Borges", "Roberto Arlt"]
-        .iter()
-        .map(|name| name.to_string())
-        .collect();
+    let library: Vec<String> = [
+        "Ann Druyan",
+        "Carl Sagan",
+        "Jorge Luis Borges",
+        "Roberto Arlt",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect();
     assert_eq!(
         author_choices(&library, "", &["Carl Sagan".to_string()]),
         ["Ann Druyan", "Jorge Luis Borges", "Roberto Arlt"]
@@ -1992,10 +2093,15 @@ fn author_choices_drops_blanks_and_duplicates_rather_than_offering_an_empty_row(
 
 #[test]
 fn author_choices_offers_nothing_when_nothing_matches() {
-    let library: Vec<String> = ["Ann Druyan", "Carl Sagan", "Jorge Luis Borges", "Roberto Arlt"]
-        .iter()
-        .map(|name| name.to_string())
-        .collect();
+    let library: Vec<String> = [
+        "Ann Druyan",
+        "Carl Sagan",
+        "Jorge Luis Borges",
+        "Roberto Arlt",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect();
     assert!(author_choices(&library, "zzz", &[]).is_empty());
 }
 
@@ -2153,8 +2259,8 @@ fn continue_reading_never_invents_a_denominator_the_position_does_not_have() {
             p.read_at = Some(NOW);
         }));
     });
-    let view = continue_reading(&[only], &english())
-        .unwrap_or_else(|| panic!("a work in progress"));
+    let view =
+        continue_reading(&[only], &english()).unwrap_or_else(|| panic!("a work in progress"));
     assert_eq!(
         view.position,
         english().with("library.page", &[("page", "12")])
@@ -2168,8 +2274,7 @@ fn continue_reading_keeps_a_stable_choice_when_several_records_share_a_timestamp
     let zebra = reading_entry(1, 3, Some(80), Some(NOW), "Zebra");
     let apple = reading_entry(2, 3, Some(80), Some(NOW), "apple");
     assert_eq!(
-        continue_reading(&[zebra.clone(), apple.clone()], &english())
-            .map(|view| view.entry.id),
+        continue_reading(&[zebra.clone(), apple.clone()], &english()).map(|view| view.entry.id),
         Some(2)
     );
     assert_eq!(
@@ -2183,8 +2288,7 @@ fn continue_reading_prefers_a_reading_whose_time_is_known_and_still_shows_the_on
     let known = reading_entry(1, 10, Some(80), Some(NOW - 500), "Bestiario");
     let unknown = reading_entry(2, 10, Some(80), None, "Rayuela");
     assert_eq!(
-        continue_reading(&[unknown.clone(), known.clone()], &english())
-            .map(|view| view.entry.id),
+        continue_reading(&[unknown.clone(), known.clone()], &english()).map(|view| view.entry.id),
         Some(1)
     );
     assert_eq!(
@@ -2221,7 +2325,11 @@ fn recent_works_leaves_out_the_work_the_block_above_is_already_showing() {
     let current = recent_entry(1, Some(NOW - 10), "Rayuela", 3, Some(80));
     let other = recent_entry(2, Some(NOW - 500), "Ficciones", 3, Some(80));
     assert_eq!(
-        ids(recent_works(&[current.clone(), other.clone()], Some(&current), RECENT_LIMIT)),
+        ids(recent_works(
+            &[current.clone(), other.clone()],
+            Some(&current),
+            RECENT_LIMIT
+        )),
         [2]
     );
     assert_eq!(
@@ -2288,7 +2396,10 @@ fn translates_every_error_code_in_the_catalogue_to_its_own_sentence_in_both_lang
     for locale in LOCALES {
         let t = locale.translate();
         for code in &codes {
-            assert_eq!(t.error_sentence(Some(code)), t.get(&format!("error.{code}")));
+            assert_eq!(
+                t.error_sentence(Some(code)),
+                t.get(&format!("error.{code}"))
+            );
             if code != UNKNOWN_ERROR_CODE {
                 assert_ne!(
                     t.error_sentence(Some(code)),
@@ -2308,7 +2419,9 @@ fn says_the_unknown_sentence_for_a_code_the_catalogue_does_not_hold() {
         assert_eq!(t.error_sentence(Some("folder-imaginary")), unknown);
         assert_eq!(t.error_sentence(Some("")), unknown);
         assert_eq!(t.error_sentence(None), unknown);
-        assert!(!t.error_sentence(Some("folder-imaginary")).contains("folder-imaginary"));
+        assert!(!t
+            .error_sentence(Some("folder-imaginary"))
+            .contains("folder-imaginary"));
     }
 }
 
@@ -2320,7 +2433,10 @@ fn names_the_fallback_the_backend_and_the_desk_agree_on() {
 #[test]
 fn failure_reason_reads_a_labelled_failure_and_degrades_anything_else_to_the_unknown_code() {
     assert_eq!(
-        failure_reason(Some("storage error: database is locked"), Some("store-locked")),
+        failure_reason(
+            Some("storage error: database is locked"),
+            Some("store-locked")
+        ),
         FailureReason {
             reason: "storage error: database is locked".to_string(),
             reason_code: Some("store-locked".to_string()),
@@ -2421,9 +2537,18 @@ fn builds_the_scan_error_banner_from_the_code_never_from_the_reason() {
 
 #[test]
 fn names_the_readers_causes_by_pdf_js_exception_type() {
-    assert_eq!(reader_reason_code(Some("PasswordException"), false), "document-encrypted");
-    assert_eq!(reader_reason_code(Some("InvalidPDFException"), false), "document-corrupt");
-    assert_eq!(reader_reason_code(Some("ResponseException"), true), "document-missing");
+    assert_eq!(
+        reader_reason_code(Some("PasswordException"), false),
+        "document-encrypted"
+    );
+    assert_eq!(
+        reader_reason_code(Some("InvalidPDFException"), false),
+        "document-corrupt"
+    );
+    assert_eq!(
+        reader_reason_code(Some("ResponseException"), true),
+        "document-missing"
+    );
     assert_eq!(reader_reason_code(Some("Error"), false), "unknown");
     assert_eq!(reader_reason_code(None, false), "unknown");
 }
@@ -2437,8 +2562,10 @@ fn keeps_the_raw_reader_failure_out_of_the_sentence() {
             &[("message", &english().get("error.document-corrupt"))]
         )
     );
-    assert!(!reader_failure_line(Some("InvalidPDFException"), false, &english())
-        .contains("Invalid PDF structure"));
+    assert!(
+        !reader_failure_line(Some("InvalidPDFException"), false, &english())
+            .contains("Invalid PDF structure")
+    );
     assert_eq!(
         reader_failure_line(Some("Error"), false, &english()),
         english().with(

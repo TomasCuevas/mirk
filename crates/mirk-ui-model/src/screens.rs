@@ -31,7 +31,10 @@ impl Screen {
 
     /// Whether a string names a screen. Anything else is not a destination.
     pub fn parse(value: &str) -> Option<Screen> {
-        SCREENS.iter().copied().find(|screen| screen.as_str() == value)
+        SCREENS
+            .iter()
+            .copied()
+            .find(|screen| screen.as_str() == value)
     }
 }
 
@@ -77,7 +80,7 @@ impl SettingsSection {
 /// The home categories and the stale threshold have ONE home: `mirk-library-model` owns the
 /// definitions `library.ts` gave them, and this module re-exports them so a screen and a hash never
 /// disagree about a category's name or its order.
-pub use mirk_library_model::library::{HOME_CATEGORIES, HomeCategory, STALE_AFTER_DAYS};
+pub use mirk_library_model::library::{HomeCategory, HOME_CATEGORIES, STALE_AFTER_DAYS};
 
 /// The screen name inside a `#/...` hash, or an empty string when there is none.
 fn hash_name(hash: &str) -> &str {
@@ -258,7 +261,7 @@ pub fn describe_watched_folders(
 ) -> Option<String> {
     match folders {
         None => Some(t.get("settings.folders.loading")),
-        Some(folders) if folders.is_empty() => Some(t.get("settings.folders.empty")),
+        Some([]) => Some(t.get("settings.folders.empty")),
         Some(_) => None,
     }
 }
@@ -290,8 +293,8 @@ pub fn covering_folder<'a>(
     let mut tightest: Option<&'a WatchedFolder> = None;
     for folder in folders {
         let watched = path_segments(&folder.path);
-        let covers =
-            wanted.len() >= watched.len() && watched.iter().zip(&wanted).all(|(one, other)| one == other);
+        let covers = wanted.len() >= watched.len()
+            && watched.iter().zip(&wanted).all(|(one, other)| one == other);
         if !covers {
             continue;
         }
@@ -311,11 +314,7 @@ pub fn covering_folder<'a>(
 /// The covering folder can be the chosen path itself — `/lib` is inside `/lib` — and telling a person
 /// that a folder is inside itself is true and useless: they learn nothing they did not already know. The
 /// two cases get their own sentences, and the case is decided here rather than in the screen.
-pub fn describe_covered_folder(
-    covered: &WatchedFolder,
-    candidate: &str,
-    t: &Translate,
-) -> String {
+pub fn describe_covered_folder(covered: &WatchedFolder, candidate: &str, t: &Translate) -> String {
     if is_same_path(&covered.path, candidate) {
         t.get("settings.folders.coveredSelf")
     } else {
@@ -465,7 +464,10 @@ mod tests {
     #[test]
     fn resolves_the_navbar_screens_to_screen_views() {
         for screen in SCREENS {
-            assert_eq!(view_from_hash(&hash_for_screen(screen)), View::Screen(screen));
+            assert_eq!(
+                view_from_hash(&hash_for_screen(screen)),
+                View::Screen(screen)
+            );
         }
     }
 
@@ -584,14 +586,8 @@ mod tests {
             View::Screen(Screen::Settings)
         );
         // The index itself is still a plain screen, and still round-trips.
-        assert_eq!(
-            view_from_hash("#/settings"),
-            View::Screen(Screen::Settings)
-        );
-        assert_eq!(
-            hash_for_view(View::Screen(Screen::Settings)),
-            "#/settings"
-        );
+        assert_eq!(view_from_hash("#/settings"), View::Screen(Screen::Settings));
+        assert_eq!(hash_for_view(View::Screen(Screen::Settings)), "#/settings");
     }
 
     #[test]
@@ -617,7 +613,11 @@ mod tests {
             assert_eq!(sentence_count(&summary), 1, "{name}: \"{summary}\"");
 
             assert_ne!(settings_section_title(section, &spanish()), title, "{name}");
-            assert_ne!(settings_section_summary(section, &spanish()), summary, "{name}");
+            assert_ne!(
+                settings_section_summary(section, &spanish()),
+                summary,
+                "{name}"
+            );
         }
     }
 
@@ -634,7 +634,11 @@ mod tests {
                 settings_section_summary(section, &english()),
                 "{name}"
             );
-            assert_ne!(settings_section_purpose(section, &spanish()), purpose, "{name}");
+            assert_ne!(
+                settings_section_purpose(section, &spanish()),
+                purpose,
+                "{name}"
+            );
         }
     }
 
@@ -797,8 +801,10 @@ mod tests {
             describe_covered_folder(&covered, "/lib/pdfs", &spanish()),
             "Esa carpeta ya está vigilada, así que no se agregó."
         );
-        assert!(describe_covered_folder(&covered, "/lib/pdfs/novelas", &spanish())
-            .contains("está dentro de /lib/pdfs"));
+        assert!(
+            describe_covered_folder(&covered, "/lib/pdfs/novelas", &spanish())
+                .contains("está dentro de /lib/pdfs")
+        );
     }
 
     fn removal(documents: usize, kept: usize) -> FolderRemoval {

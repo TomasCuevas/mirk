@@ -6,16 +6,16 @@
 //! the placeholder — is `mirk-library-model::suggestions::suggestion_cover`'s rule; this module only
 //! turns the command's PNG data URL into the bytes GPUI paints.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, Image, ImageFormat, ObjectFit, Rgba, SharedString, Stateful, Window, div,
-    img, prelude::*, px, svg,
+    div, img, prelude::*, px, svg, AnyElement, Div, Image, ImageFormat, ObjectFit, Rgba,
+    SharedString, Stateful,
 };
 use mirk_i18n::Translate;
-use mirk_library_model::suggestions::{Suggestion, SuggestionCover, suggestion_cover};
+use mirk_library_model::suggestions::{suggestion_cover, Suggestion, SuggestionCover};
 
+use crate::actions::PairAction;
 use crate::theme;
 
 const ICON_ACCEPT: &[u8] = include_bytes!("../assets/icons/suggestion_accept.svg");
@@ -61,7 +61,7 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
-    if bytes.is_empty() || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
         return None;
     }
     let chunks = bytes.len() / 4;
@@ -112,7 +112,7 @@ pub fn render(
     deciding: bool,
     root: f32,
     t: &Translate,
-    on_decide: &Rc<dyn Fn(i64, bool, &mut Window, &mut App)>,
+    on_decide: &PairAction<i64, bool>,
 ) -> Div {
     // The first page of a document the library has never seen: the same rectangle and the same corner
     // radius as a library cover, so a suggestion and a library document read as the same kind of object.
@@ -125,7 +125,11 @@ pub fn render(
             .border_color(theme::line())
             .rounded(theme::r_md())
             .bg(theme::surface_1())
-            .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain))
+            .child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            )
             .into_any_element(),
         _ => div()
             .flex()
@@ -236,12 +240,21 @@ mod tests {
         );
         // A payload that is not the command's own encoding is no image.
         assert_eq!(decode_png_data_url("data:image/png;base64,abc"), None);
-        assert_eq!(decode_png_data_url("data:image/jpeg;base64,iVBORw0KGgo="), None);
+        assert_eq!(
+            decode_png_data_url("data:image/jpeg;base64,iVBORw0KGgo="),
+            None
+        );
         assert_eq!(decode_png_data_url("not a data url"), None);
         assert_eq!(decode_png_data_url("data:image/png;base64,@@@@"), None);
         // Padding only closes the final chunk, never sits inside the payload.
-        assert_eq!(decode_png_data_url("data:image/png;base64,iVBO=w0KGgo="), None);
-        assert_eq!(decode_png_data_url("data:image/png;base64,iVBORw0KG=g"), None);
+        assert_eq!(
+            decode_png_data_url("data:image/png;base64,iVBO=w0KGgo="),
+            None
+        );
+        assert_eq!(
+            decode_png_data_url("data:image/png;base64,iVBORw0KG=g"),
+            None
+        );
     }
 
     #[test]

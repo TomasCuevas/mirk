@@ -9,22 +9,25 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle,
-    SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, relative, svg,
+    anchored, deferred, div, img, point, prelude::*, px, relative, svg, AnchoredPositionMode,
+    AnyElement, App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle, SharedString,
+    Window,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    ALL_AUTHORS, ContinueReading, FailureReason, LibraryEntry, LibraryPage, LibraryView, PageSlot,
-    RECENT_LIMIT, SORT_KEYS, SortKey, author_filter, continue_reading, describe_authors,
-    describe_library_message, describe_no_matches, describe_progress_view, display_title,
-    filter_authors, filter_by_author, filter_entries, library_view, page_window, paginate,
-    recent_works, sort_entries,
+    author_filter, continue_reading, describe_authors, describe_library_message,
+    describe_no_matches, describe_progress_view, display_title, filter_authors, filter_by_author,
+    filter_entries, library_view, page_window, paginate, recent_works, sort_entries,
+    ContinueReading, FailureReason, LibraryEntry, LibraryPage, LibraryView, PageSlot, SortKey,
+    ALL_AUTHORS, RECENT_LIMIT, SORT_KEYS,
 };
 use mirk_ui_model::window::{
-    NavMode, WindowLayout, interface_font_size, library_page_size, nav_mode,
+    interface_font_size, library_page_size, nav_mode, NavMode, WindowLayout,
 };
 
-use crate::book_card::{self, CardAction};
+pub use crate::actions::WindowAction;
+use crate::actions::{StrAction, ValueAction};
+use crate::book_card::{self, CardAction, CardActions};
 use crate::book_grid;
 use crate::covers::CoverCache;
 use crate::navbar::SIDEBAR_WIDTH;
@@ -36,9 +39,6 @@ const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 const ICON_NEXT: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
 const ICON_CARET: &[u8] = include_bytes!("../assets/icons/chevron_down.svg");
 const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
-
-/// What a plain control on the screen does.
-pub type WindowAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Which selector's list is open, or that both are closed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -197,7 +197,10 @@ pub fn suggestions_label(count: Option<usize>, t: &Translate) -> String {
     match count {
         None => t.get("library.suggestions"),
         Some(0) => t.get("library.suggestionsNone"),
-        Some(count) => t.with("library.suggestionsPending", &[("count", &count.to_string())]),
+        Some(count) => t.with(
+            "library.suggestionsPending",
+            &[("count", &count.to_string())],
+        ),
     }
 }
 
@@ -323,33 +326,56 @@ pub struct LibraryActions {
     /// One pointer gesture in the search field.
     pub search_pointer: FieldPointerAction,
     /// One keystroke in whichever selector's option list is open.
-    pub select_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
+    pub select_key: ValueAction<PopoverKey>,
     /// Toggles one selector's option list.
-    pub toggle_select: Rc<dyn Fn(SelectKind, &mut Window, &mut App)>,
+    pub toggle_select: ValueAction<SelectKind>,
     /// Chooses one author from the selector, or "all".
-    pub choose_author: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub choose_author: StrAction,
     /// Chooses one order from the selector.
-    pub choose_sort: Rc<dyn Fn(SortKey, &mut Window, &mut App)>,
+    pub choose_sort: ValueAction<SortKey>,
     /// Turns to one page.
-    pub turn_to: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+    pub turn_to: ValueAction<i64>,
+}
+
+/// The shell state Biblioteca draws from for a frame.
+pub struct LibraryScreenView<'a> {
+    pub state: &'a LibraryState,
+    pub entries: &'a [LibraryEntry],
+    pub in_flight: bool,
+    pub error: Option<&'a FailureReason>,
+    pub layout: WindowLayout,
+    pub window_width: Option<f64>,
+    pub locale: &'a str,
+    pub t: Translate,
+    pub covers: &'a CoverCache,
+    pub suggestions_enabled: bool,
+    pub suggestions_count: Option<usize>,
+    pub actions: &'a LibraryActions,
+    pub window: &'a mut Window,
 }
 
 /// Renders Biblioteca over the listing the shell holds.
-pub fn render(
-    state: &LibraryState,
-    entries: &[LibraryEntry],
-    in_flight: bool,
-    error: Option<&FailureReason>,
-    layout: WindowLayout,
-    window_width: Option<f64>,
-    locale: &str,
-    t: Translate,
-    covers: &CoverCache,
-    suggestions_enabled: bool,
-    suggestions_count: Option<usize>,
-    actions: &LibraryActions,
-    window: &mut Window,
-) -> AnyElement {
+pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
+    let LibraryScreenView {
+        state,
+        entries,
+        in_flight,
+        error,
+        layout,
+        window_width,
+        locale,
+        t,
+        covers,
+        suggestions_enabled,
+        suggestions_count,
+        actions,
+        window,
+    } = view;
+    let card_actions = CardActions {
+        open_document: &actions.open_document,
+        open_folder: &actions.open_folder,
+        edit_document: &actions.edit_document,
+    };
     let root = interface_font_size(layout) as f32;
     let body = library_body(entries, in_flight, error, &t);
     let paged = if body == LibraryBody::Content {
@@ -476,9 +502,7 @@ pub fn render(
                         window_width,
                         t,
                         covers,
-                        &actions.open_document,
-                        &actions.open_folder,
-                        &actions.edit_document,
+                        &card_actions,
                     ));
                     if paged.page_count > 1 {
                         screen = screen.child(pager(
@@ -711,8 +735,8 @@ pub(crate) fn selector(
     menu_width: f32,
     root: f32,
     on_toggle: WindowAction,
-    on_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
-    on_choose: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    on_key: ValueAction<PopoverKey>,
+    on_choose: StrAction,
 ) -> AnyElement {
     let mut field = div()
         .id(SharedString::from(format!("{id_prefix}-field")))
@@ -748,10 +772,12 @@ pub(crate) fn selector(
                 .child(SharedString::from(current_label)),
         )
         .child(
-            div()
-                .flex_none()
-                .text_color(theme::fg_muted())
-                .child(svg().data(ICON_CARET).size(px(12.0)).text_color(theme::fg_muted())),
+            div().flex_none().text_color(theme::fg_muted()).child(
+                svg()
+                    .data(ICON_CARET)
+                    .size(px(12.0))
+                    .text_color(theme::fg_muted()),
+            ),
         );
 
     if open {
@@ -765,11 +791,7 @@ pub(crate) fn selector(
         });
     }
 
-    let mut holder = div()
-        .relative()
-        .w_full()
-        .min_w(px(0.0))
-        .child(field);
+    let mut holder = div().relative().w_full().min_w(px(0.0)).child(field);
 
     if open {
         let mut menu = div()
@@ -869,13 +891,12 @@ fn band(
         section = section.flex_row().items_stretch();
         if let Some(work) = continuing {
             section = section.child(
-                continue_section(work, wide, root, &t, covers, actions)
-                    .w(px(continue_width)),
+                continue_section(work, wide, root, &t, covers, actions).w(px(continue_width)),
             );
         }
         if !recent.is_empty() {
-            section =
-                section.child(recent_section(recent, root, &t, covers, actions).w(px(recent_width)));
+            section = section
+                .child(recent_section(recent, root, &t, covers, actions).w(px(recent_width)));
         }
     } else {
         section = section.flex_col();
@@ -922,21 +943,16 @@ fn continue_section(
             .into_any_element(),
     };
 
-    let mut meta = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
-        .child(
-            div()
-                .text_size(theme::text_base())
-                .font_weight(theme::weight_semibold())
-                .line_height(px(17.5))
-                .text_color(theme::fg())
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(SharedString::from(title.clone())),
-        );
+    let mut meta = div().flex().flex_col().flex_1().min_w(px(0.0)).child(
+        div()
+            .text_size(theme::text_base())
+            .font_weight(theme::weight_semibold())
+            .line_height(px(17.5))
+            .text_color(theme::fg())
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(SharedString::from(title.clone())),
+    );
     if let Some(author) = describe_authors(&work.entry.authors, t) {
         meta = meta.child(
             div()
@@ -945,7 +961,9 @@ fn continue_section(
                 .text_color(theme::fg_muted())
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(SharedString::from(t.with("library.author", &[("author", &author)]))),
+                .child(SharedString::from(
+                    t.with("library.author", &[("author", &author)]),
+                )),
         );
     }
     if let Some(bar) = work.bar.as_ref() {
@@ -1022,7 +1040,11 @@ fn continue_section(
         .aria_label(SharedString::from(format!("{resume_label} {title}")))
         .on_click(move |_event, window, cx| open(&entry, window, cx))
         .child(SharedString::from(resume_label));
-    resume = if wide { resume.self_end() } else { resume.self_center() };
+    resume = if wide {
+        resume.self_end()
+    } else {
+        resume.self_center()
+    };
 
     let mut hero = div()
         .flex()
@@ -1039,7 +1061,11 @@ fn continue_section(
         .bg(theme::surface_1())
         .child(hero_main)
         .child(resume);
-    hero = if wide { hero.items_start() } else { hero.items_center() };
+    hero = if wide {
+        hero.items_start()
+    } else {
+        hero.items_center()
+    };
 
     div()
         .flex()
@@ -1106,28 +1132,22 @@ fn recent_section(
             .px(px(0.5 * root))
             .cursor_pointer()
             .hover(|style| style.bg(theme::surface_1()))
-            .aria_label(SharedString::from(t.with(
-                "card.openDocument",
-                &[("title", display_title(item))],
-            )))
+            .aria_label(SharedString::from(
+                t.with("card.openDocument", &[("title", display_title(item))]),
+            ))
             .on_click(move |_event, window, cx| open(&entry, window, cx))
             .child(thumb)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(
-                        div()
-                            .text_size(theme::text_xs())
-                            .font_weight(theme::weight_semibold())
-                            .line_height(px(14.3))
-                            .text_color(theme::fg())
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(SharedString::from(display_title(item).to_string())),
-                    ),
+                div().flex().flex_col().flex_1().min_w(px(0.0)).child(
+                    div()
+                        .text_size(theme::text_xs())
+                        .font_weight(theme::weight_semibold())
+                        .line_height(px(14.3))
+                        .text_color(theme::fg())
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(SharedString::from(display_title(item).to_string())),
+                ),
             )
             .child(
                 div()
@@ -1184,7 +1204,7 @@ pub(crate) fn pager<T>(
     root: f32,
     pagination_label: String,
     t: &Translate,
-    on_turn: &Rc<dyn Fn(i64, &mut Window, &mut App)>,
+    on_turn: &ValueAction<i64>,
 ) -> AnyElement {
     if paged.page_count <= 1 {
         return div().into_any_element();
@@ -1220,19 +1240,17 @@ pub(crate) fn pager<T>(
     let prev_disabled = paged.page <= 1;
     let prev_turn = on_turn.clone();
     let prev_target = paged.page as i64 - 1;
-    strip = strip.child(
-        nav_button(
-            format!("{id_prefix}-{slot}-previous"),
-            button_width,
-            button_height,
-            large,
-            prev_disabled,
-            t.get("library.previousPage"),
-            prev_turn,
-            prev_target,
-            ICON_PREV,
-        ),
-    );
+    strip = strip.child(nav_button(
+        format!("{id_prefix}-{slot}-previous"),
+        button_width,
+        button_height,
+        large,
+        prev_disabled,
+        t.get("library.previousPage"),
+        prev_turn,
+        prev_target,
+        ICON_PREV,
+    ));
 
     for (index, page_slot) in page_window(paged.page as i64, paged.page_count as i64, 1)
         .into_iter()
@@ -1270,10 +1288,9 @@ pub(crate) fn pager<T>(
                     .text_size(theme::text_xs())
                     .text_color(theme::fg_muted())
                     .cursor_pointer()
-                    .aria_label(SharedString::from(t.with(
-                        "library.page",
-                        &[("page", &number.to_string())],
-                    )))
+                    .aria_label(SharedString::from(
+                        t.with("library.page", &[("page", &number.to_string())]),
+                    ))
                     .on_click(move |_event, window, cx| turn(target, window, cx))
                     .child(SharedString::from(number.to_string()));
                 if current {
@@ -1283,7 +1300,8 @@ pub(crate) fn pager<T>(
                         .font_weight(theme::weight_semibold())
                         .shadow(theme::current_page_shadow());
                 } else {
-                    button = button.hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()));
+                    button =
+                        button.hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()));
                 }
                 strip = strip.child(button);
             }
@@ -1294,19 +1312,17 @@ pub(crate) fn pager<T>(
     let next_disabled = paged.page >= paged.page_count;
     let next_turn = on_turn.clone();
     let next_target = paged.page as i64 + 1;
-    strip = strip.child(
-        nav_button(
-            format!("{id_prefix}-{slot}-next"),
-            button_width,
-            button_height,
-            large,
-            next_disabled,
-            t.get("library.nextPage"),
-            next_turn,
-            next_target,
-            ICON_NEXT,
-        ),
-    );
+    strip = strip.child(nav_button(
+        format!("{id_prefix}-{slot}-next"),
+        button_width,
+        button_height,
+        large,
+        next_disabled,
+        t.get("library.nextPage"),
+        next_turn,
+        next_target,
+        ICON_NEXT,
+    ));
 
     strip.into_any_element()
 }
@@ -1320,7 +1336,7 @@ fn nav_button(
     large: bool,
     disabled: bool,
     aria_label: String,
-    turn: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+    turn: ValueAction<i64>,
     target: i64,
     icon: &'static [u8],
 ) -> impl IntoElement {
@@ -1434,7 +1450,10 @@ mod tests {
             LibraryBody::Empty("The library is empty. Scan a folder to add documents.".to_string())
         );
         // Rows and no failure is the library.
-        assert_eq!(library_body(&entries(1), false, None, &t), LibraryBody::Content);
+        assert_eq!(
+            library_body(&entries(1), false, None, &t),
+            LibraryBody::Content
+        );
     }
 
     #[test]
@@ -1603,9 +1622,7 @@ mod tests {
         assert_eq!(controls.author_choice, ALL_AUTHORS);
         assert_eq!(controls.page, 1);
         assert_eq!(
-            controls
-                .paged(&listing, "en", WindowLayout::Columns3)
-                .page,
+            controls.paged(&listing, "en", WindowLayout::Columns3).page,
             1
         );
     }

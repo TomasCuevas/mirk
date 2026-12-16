@@ -8,7 +8,7 @@
 //!
 //! The first dialog that opens it is the document editor (T7); settings confirmations follow (T9).
 
-use gpui::{App, FocusHandle, IntoElement, SharedString, Window, div, prelude::*, px};
+use gpui::{div, prelude::*, px, App, FocusHandle, IntoElement, SharedString, Window};
 
 use crate::theme;
 

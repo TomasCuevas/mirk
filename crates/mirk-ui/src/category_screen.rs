@@ -3,17 +3,16 @@
 //! The back control sits above the heading, the category states its own definition, and the list is
 //! drawn by the same grid and cards Inicio and Biblioteca use.
 
-use std::rc::Rc;
-
-use gpui::{AnyElement, App, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{div, prelude::*, px, svg, AnyElement, App, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    FailureReason, HomeCategory, LibraryEntry, LibraryView, library_view,
+    library_view, FailureReason, HomeCategory, LibraryEntry, LibraryView,
 };
 use mirk_ui_model::screens::{category_definition, category_title};
 use mirk_ui_model::window::WindowLayout;
 
-use crate::book_card::CardAction;
+use crate::actions::WindowAction;
+use crate::book_card::{CardAction, CardActions};
 use crate::book_grid;
 use crate::covers::CoverCache;
 use crate::theme;
@@ -21,23 +20,40 @@ use crate::theme;
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/arrow_left.svg");
 
 /// What the back control does: route to Inicio through the shell's own navigation.
-pub type BackAction = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type BackAction = WindowAction;
+
+/// The shell state one category screen draws from for a frame.
+pub struct CategoryView<'a> {
+    pub category: HomeCategory,
+    pub items: &'a [LibraryEntry],
+    pub in_flight: bool,
+    pub error: Option<&'a FailureReason>,
+    pub layout: WindowLayout,
+    pub window_width: Option<f64>,
+    pub t: Translate,
+    pub covers: &'a CoverCache,
+    pub on_open_document: &'a CardAction,
+    pub on_open_folder: &'a CardAction,
+    pub on_edit_document: &'a CardAction,
+    pub on_back: &'a BackAction,
+}
 
 /// Renders one category's screen over its own list.
-pub fn render(
-    category: HomeCategory,
-    items: &[LibraryEntry],
-    in_flight: bool,
-    error: Option<&FailureReason>,
-    layout: WindowLayout,
-    window_width: Option<f64>,
-    t: Translate,
-    covers: &CoverCache,
-    on_open_document: &CardAction,
-    on_open_folder: &CardAction,
-    on_edit_document: &CardAction,
-    on_back: &BackAction,
-) -> AnyElement {
+pub fn render(view: CategoryView<'_>) -> AnyElement {
+    let CategoryView {
+        category,
+        items,
+        in_flight,
+        error,
+        layout,
+        window_width,
+        t,
+        covers,
+        on_open_document,
+        on_open_folder,
+        on_edit_document,
+        on_back,
+    } = view;
     let back = on_back.clone();
     let title = category_title(category, &t);
     let definition = category_definition(category, &t);
@@ -66,15 +82,17 @@ pub fn render(
                 .text_color(theme::fg_muted())
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
-                .on_click(move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| back(window, cx))
+                .on_click(
+                    move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        back(window, cx)
+                    },
+                )
                 .child(
                     svg()
                         .data(ICON_BACK)
                         .size(px(13.0))
                         .text_color(theme::fg_muted())
-                        .group_hover("category-back-icon", |style| {
-                            style.text_color(theme::fg())
-                        }),
+                        .group_hover("category-back-icon", |style| style.text_color(theme::fg())),
                 )
                 .child(SharedString::from(t.get("category.back"))),
         )
@@ -126,6 +144,11 @@ pub fn render(
     }
 
     let id_prefix = format!("category-{}", category.as_str());
+    let card_actions = CardActions {
+        open_document: on_open_document,
+        open_folder: on_open_folder,
+        edit_document: on_edit_document,
+    };
     root.child(book_grid::render_grid(
         &id_prefix,
         items,
@@ -133,9 +156,7 @@ pub fn render(
         window_width,
         t,
         covers,
-        on_open_document,
-        on_open_folder,
-        on_edit_document,
+        &card_actions,
     ))
     .into_any_element()
 }

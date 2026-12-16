@@ -119,9 +119,7 @@ pub fn update_line(state: &UpdateState, t: &Translate) -> String {
             "settings.update.installing",
             &[("percent", &percent.to_string())],
         ),
-        UpdateState::Installing { percent: None, .. } => {
-            t.get("settings.update.installingUnknown")
-        }
+        UpdateState::Installing { percent: None, .. } => t.get("settings.update.installingUnknown"),
         UpdateState::Failed { reason_code, .. } => {
             // The envelope keeps its shape and only `{reason}` changes its source: the code's sentence,
             // never the raw failure the channel handed over.
@@ -364,7 +362,10 @@ mod tests {
                 },
                 &en
             ),
-            en.with("settings.update.failed", &[("reason", &en.get("error.unknown"))])
+            en.with(
+                "settings.update.failed",
+                &[("reason", &en.get("error.unknown"))]
+            )
         );
         // The raw text is the log's, never the sentence's. S1: the interface declines to show it.
         assert!(!update_line(
@@ -421,7 +422,10 @@ mod tests {
                 },
                 &en
             ),
-            en.with("settings.update.failed", &[("reason", &en.get("error.unknown"))])
+            en.with(
+                "settings.update.failed",
+                &[("reason", &en.get("error.unknown"))]
+            )
         );
         assert!(!update_line(
             &UpdateState::Failed {

@@ -5,16 +5,14 @@
 //! decision is made by looking at four windows rather than by reading four labels. The window in force
 //! carries the fill, the check and "in use", and one line at the bottom says what the choice does.
 
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, SharedString, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
-    svg,
+    div, linear_color_stop, linear_gradient, prelude::*, px, svg, AnyElement, SharedString,
 };
 use mirk_i18n::Translate;
 use mirk_ui_model::screens::{settings_section_title, SettingsSection};
 use mirk_ui_model::window::{grid_columns, layout_label_key, WindowLayout};
 
+use crate::actions::ValueAction;
 use crate::library_screen::{self, WindowAction};
 use crate::settings_screen::{back_button, heading};
 use crate::theme;
@@ -29,7 +27,7 @@ pub struct SettingsWindowActions {
     /// Returns to the Ajustes index.
     pub back: WindowAction,
     /// Applies one layout through the shell, which stores it and sizes the window from it.
-    pub choose: Rc<dyn Fn(WindowLayout, &mut Window, &mut App)>,
+    pub choose: ValueAction<WindowLayout>,
 }
 
 /// How many bars the drawn window of one layout option holds.
@@ -159,14 +157,22 @@ pub fn render(
                     .gap(px(4.0))
                     .text_size(theme::text_xs())
                     .text_color(theme::brand())
-                    .child(svg().data(ICON_CHECK).size(px(12.0)).text_color(theme::brand()))
+                    .child(
+                        svg()
+                            .data(ICON_CHECK)
+                            .size(px(12.0))
+                            .text_color(theme::brand()),
+                    )
                     .child(SharedString::from(t.get("settings.window.inUse"))),
             );
         }
 
         options = options.child(
             div()
-                .id(SharedString::from(format!("settings-window-{}", option.as_str())))
+                .id(SharedString::from(format!(
+                    "settings-window-{}",
+                    option.as_str()
+                )))
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
@@ -183,7 +189,9 @@ pub fn render(
                 .when(active, |tile| tile.bg(theme::option_active_bg()))
                 .when(!active, |tile| {
                     tile.bg(theme::surface()).hover(|style| {
-                        style.bg(theme::surface_1()).border_color(theme::line_strong())
+                        style
+                            .bg(theme::surface_1())
+                            .border_color(theme::line_strong())
                     })
                 })
                 .rounded(theme::r_lg())
@@ -226,7 +234,11 @@ mod tests {
         assert_eq!(option_bars(WindowLayout::Columns4), 4);
         assert_eq!(option_bars(WindowLayout::Auto), 4);
         for layout in WindowLayout::ALL {
-            assert_eq!(option_railed(layout), layout == WindowLayout::Auto, "{layout:?}");
+            assert_eq!(
+                option_railed(layout),
+                layout == WindowLayout::Auto,
+                "{layout:?}"
+            );
         }
     }
 

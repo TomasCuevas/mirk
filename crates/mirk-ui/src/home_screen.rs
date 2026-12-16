@@ -2,17 +2,15 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Div, ScrollHandle, SharedString, Window, div, prelude::*, px, svg,
-};
+use gpui::{div, prelude::*, px, svg, AnyElement, App, Div, ScrollHandle, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    FailureReason, HOME_CATEGORIES, HomeCategory, LibraryEntry, LibraryView, library_view,
+    library_view, FailureReason, HomeCategory, LibraryEntry, LibraryView, HOME_CATEGORIES,
 };
-use mirk_ui_model::screens::{Screen, category_title};
-use mirk_ui_model::window::{WindowLayout, interface_font_size};
+use mirk_ui_model::screens::{category_title, Screen};
+use mirk_ui_model::window::{interface_font_size, WindowLayout};
 
-use crate::book_card::CardAction;
+use crate::book_card::{CardAction, CardActions};
 use crate::book_grid::{self, GridGeometry};
 use crate::covers::CoverCache;
 use crate::theme;
@@ -131,24 +129,48 @@ fn state_line(text: String, is_error: bool) -> Div {
         .child(SharedString::from(text))
 }
 
+/// The shell state Inicio draws from for a frame.
+pub struct HomeView<'a> {
+    pub entries: &'a [LibraryEntry],
+    pub sections: &'a [(HomeCategory, Vec<LibraryEntry>)],
+    pub in_flight: bool,
+    pub error: Option<&'a FailureReason>,
+    pub layout: WindowLayout,
+    pub window_width: Option<f64>,
+    pub t: Translate,
+    pub scrollers: &'a CarouselScrollers,
+    pub covers: &'a CoverCache,
+    pub on_open_document: &'a CardAction,
+    pub on_open_folder: &'a CardAction,
+    pub on_edit_document: &'a CardAction,
+    pub on_open_category: &'a CategoryAction,
+    pub on_navigate: &'a NavigateAction,
+}
+
 /// Renders Inicio: its heading, the listing's states, the first-run note when there is nothing to show,
 /// and the three category panels.
-pub fn render(
-    entries: &[LibraryEntry],
-    sections: &[(HomeCategory, Vec<LibraryEntry>)],
-    in_flight: bool,
-    error: Option<&FailureReason>,
-    layout: WindowLayout,
-    window_width: Option<f64>,
-    t: Translate,
-    scrollers: &CarouselScrollers,
-    covers: &CoverCache,
-    on_open_document: &CardAction,
-    on_open_folder: &CardAction,
-    on_edit_document: &CardAction,
-    on_open_category: &CategoryAction,
-    on_navigate: &NavigateAction,
-) -> AnyElement {
+pub fn render(view: HomeView<'_>) -> AnyElement {
+    let HomeView {
+        entries,
+        sections,
+        in_flight,
+        error,
+        layout,
+        window_width,
+        t,
+        scrollers,
+        covers,
+        on_open_document,
+        on_open_folder,
+        on_edit_document,
+        on_open_category,
+        on_navigate,
+    } = view;
+    let card_actions = CardActions {
+        open_document: on_open_document,
+        open_folder: on_open_folder,
+        edit_document: on_edit_document,
+    };
     let mut root = div().flex().flex_col().w_full().child(
         div()
             .font_family(theme::FONT_DISPLAY)
@@ -168,9 +190,7 @@ pub fn render(
     if let Some(failure) = error {
         let message = t.error_sentence(failure.reason_code.as_deref());
         let line = t.with("library.error", &[("message", &message)]);
-        return root
-            .child(state_line(line, true))
-            .into_any_element();
+        return root.child(state_line(line, true)).into_any_element();
     }
 
     let nothing_to_show = sections.iter().all(|(_, items)| items.is_empty());
@@ -238,7 +258,11 @@ pub fn render(
                                 .bg(theme::surface_2())
                                 .border_color(theme::line_strong())
                         })
-                        .on_click(move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| navigate(target, window, cx))
+                        .on_click(
+                            move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                                navigate(target, window, cx)
+                            },
+                        )
                         .child(SharedString::from(t.get(action_key))),
                 ),
         );
@@ -247,7 +271,6 @@ pub fn render(
     let metrics = panel_metrics(layout);
     let strip = strip_geometry(layout, window_width);
     let tile_width = strip.card_width;
-    let gap = strip.gap;
     let head_gap = head_gap(layout);
     let full = layout == WindowLayout::Auto;
     let narrow = layout == WindowLayout::Columns2;
@@ -266,19 +289,19 @@ pub fn render(
         let category_value = *category;
         let title = category_title(category_value, &t);
         let open = on_open_category.clone();
-        let heading = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .child(
-                div()
-                    .text_size(theme::text_sm())
-                    .font_weight(theme::weight_semibold())
-                    .line_height(px(16.9))
-                    .text_color(theme::fg())
-                    .child(SharedString::from(title.clone())),
-            );
+        let heading = div().flex_1().min_w(px(0.0)).child(
+            div()
+                .text_size(theme::text_sm())
+                .font_weight(theme::weight_semibold())
+                .line_height(px(16.9))
+                .text_color(theme::fg())
+                .child(SharedString::from(title.clone())),
+        );
         let pill = div()
-            .id(SharedString::from(format!("home-more-{}", category.as_str())))
+            .id(SharedString::from(format!(
+                "home-more-{}",
+                category.as_str()
+            )))
             .flex()
             .flex_none()
             .items_center()
@@ -295,19 +318,25 @@ pub fn render(
             .text_color(theme::fg())
             .cursor_pointer()
             .hover(|style| style.bg(theme::surface_2()))
-            .aria_label(SharedString::from(t.with(
-                "home.openCategoryLabel",
-                &[("category", &title)],
-            )))
-            .on_click(move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                open(category_value, window, cx)
-            })
+            .aria_label(SharedString::from(
+                t.with("home.openCategoryLabel", &[("category", &title)]),
+            ))
+            .on_click(
+                move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    open(category_value, window, cx)
+                },
+            )
             .child(
                 div()
                     .whitespace_nowrap()
                     .child(SharedString::from(t.get("home.openCategory"))),
             )
-            .child(svg().data(ICON_ARROW_RIGHT).size(px(12.0)).text_color(theme::fg()));
+            .child(
+                svg()
+                    .data(ICON_ARROW_RIGHT)
+                    .size(px(12.0))
+                    .text_color(theme::fg()),
+            );
 
         let head = div()
             .flex()
@@ -374,14 +403,11 @@ pub fn render(
             panel = panel.child(book_grid::render_strip(
                 &id_prefix,
                 items,
-                tile_width,
-                gap,
+                strip,
                 t,
                 scrollers.get(*category),
                 covers,
-                on_open_document,
-                on_open_folder,
-                on_edit_document,
+                &card_actions,
             ));
         }
         root = root.child(panel);
@@ -400,21 +426,37 @@ mod tests {
         // screen's and the panel's side insets, over the layout's column count.
         let narrow = strip_geometry(WindowLayout::Columns2, Some(430.0));
         assert_eq!(narrow.columns, 2);
-        assert!((narrow.card_width - 182.2).abs() < 0.01, "{}", narrow.card_width);
+        assert!(
+            (narrow.card_width - 182.2).abs() < 0.01,
+            "{}",
+            narrow.card_width
+        );
 
         let medium = strip_geometry(WindowLayout::Columns3, Some(634.0));
         assert_eq!(medium.columns, 3);
-        assert!((medium.card_width - 185.6).abs() < 0.01, "{}", medium.card_width);
+        assert!(
+            (medium.card_width - 185.6).abs() < 0.01,
+            "{}",
+            medium.card_width
+        );
 
         let wide = strip_geometry(WindowLayout::Columns4, Some(838.0));
         assert_eq!(wide.columns, 4);
-        assert!((wide.card_width - 187.8).abs() < 0.01, "{}", wide.card_width);
+        assert!(
+            (wide.card_width - 187.8).abs() < 0.01,
+            "{}",
+            wide.card_width
+        );
 
         // Full screen has no count: the grid's auto-fill decides it (seven at 1920 px), and the strip
         // draws that many tiles inside the panel.
         let full = strip_geometry(WindowLayout::Auto, Some(1920.0));
         assert_eq!(full.columns, 7);
-        assert!((full.card_width - 229.314).abs() < 0.02, "{}", full.card_width);
+        assert!(
+            (full.card_width - 229.314).abs() < 0.02,
+            "{}",
+            full.card_width
+        );
     }
 
     /// The strip's own inner width at a measured window: the window minus the screen's two side

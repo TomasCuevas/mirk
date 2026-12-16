@@ -494,7 +494,13 @@ mod tests {
 
     #[test]
     fn adds_no_control_besides_those_four() {
-        let forbidden = ["expand", "fullscreen", "full-screen", "pin", "always-on-top"];
+        let forbidden = [
+            "expand",
+            "fullscreen",
+            "full-screen",
+            "pin",
+            "always-on-top",
+        ];
         for control in WINDOW_CONTROLS {
             let words = [
                 control.action.as_str(),
@@ -676,10 +682,7 @@ mod tests {
     #[test]
     fn calls_the_window_full_screen_only_when_it_is_maximized_and_wide_enough() {
         assert_eq!(full_screen(Some(true), Some(1920.0)), Some(true));
-        assert_eq!(
-            full_screen(Some(true), Some(SIDEBAR_MIN_WIDTH)),
-            Some(true)
-        );
+        assert_eq!(full_screen(Some(true), Some(SIDEBAR_MIN_WIDTH)), Some(true));
         assert_eq!(full_screen(Some(false), Some(1920.0)), Some(false));
     }
 

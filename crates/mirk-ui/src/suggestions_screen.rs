@@ -13,18 +13,19 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, FocusHandle, ScrollHandle, SharedString, TextRun, Window, div,
-    prelude::*, px, relative, svg,
+    div, prelude::*, px, relative, svg, AnyElement, App, Entity, FocusHandle, ScrollHandle,
+    SharedString, TextRun, Window,
 };
 use mirk_i18n::Translate;
-use mirk_library_model::library::{LibraryPage, paginate};
+use mirk_library_model::library::{paginate, LibraryPage};
 use mirk_library_model::suggestions::{
-    DetectorBelief, SUGGESTION_SORTS, Suggestion, SuggestionSort, describe_history_failure,
-    describe_no_suggestion_matches, describe_suggestions, filter_suggestions, sort_suggestions,
-    suggestion_title,
+    describe_history_failure, describe_no_suggestion_matches, describe_suggestions,
+    filter_suggestions, sort_suggestions, suggestion_title, DetectorBelief, Suggestion,
+    SuggestionSort, SUGGESTION_SORTS,
 };
-use mirk_ui_model::window::{WindowLayout, interface_font_size, library_page_size};
+use mirk_ui_model::window::{interface_font_size, library_page_size, WindowLayout};
 
+use crate::actions::{PairAction, StrAction, ValueAction};
 use crate::book_grid;
 use crate::library_screen::{self, WindowAction};
 use crate::popover::PopoverKey;
@@ -253,9 +254,9 @@ pub struct SuggestionsActions {
     /// Returns to Biblioteca.
     pub back: WindowAction,
     /// Accepts or discards one suggestion; `true` accepts.
-    pub decide: Rc<dyn Fn(i64, bool, &mut Window, &mut App)>,
+    pub decide: PairAction<i64, bool>,
     /// Opens the folder that holds a suggested document.
-    pub open_folder: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub open_folder: StrAction,
     /// Focuses the search field.
     pub search_focus: WindowAction,
     /// One keystroke in the search field.
@@ -263,13 +264,13 @@ pub struct SuggestionsActions {
     /// One pointer gesture in the search field.
     pub search_pointer: FieldPointerAction,
     /// One keystroke in the order selector's open option list.
-    pub sort_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
+    pub sort_key: ValueAction<PopoverKey>,
     /// Toggles the order selector's option list.
     pub toggle_sort: WindowAction,
     /// Chooses one order from the selector.
-    pub choose_sort: Rc<dyn Fn(SuggestionSort, &mut Window, &mut App)>,
+    pub choose_sort: ValueAction<SuggestionSort>,
     /// Turns to one page.
-    pub turn_to: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+    pub turn_to: ValueAction<i64>,
 }
 
 /// Renders the suggestion queue over the facts the shell holds.
@@ -483,8 +484,8 @@ fn controls_row(
         })
         .collect();
     let widest = widest_option_width(&sort_options, window);
-    let side_by_side = controls_arrangement(layout, window_width, widest, root)
-        == ControlsArrangement::SideBySide;
+    let side_by_side =
+        controls_arrangement(layout, window_width, widest, root) == ControlsArrangement::SideBySide;
     // The open list hangs from the field: as wide as the row's order share when the two share the
     // row, and as wide as the content when the order owns its row.
     let menu_width = if side_by_side {
@@ -530,7 +531,10 @@ fn controls_row(
     let sort_field = library_screen::selector(
         "suggestions-sort",
         t.get("suggestions.sortLabel"),
-        t.get(&format!("suggestions.sort.{}", state.controls.sort.as_str())),
+        t.get(&format!(
+            "suggestions.sort.{}",
+            state.controls.sort.as_str()
+        )),
         state.controls.sort.as_str(),
         sort_options,
         state.sort_open,
@@ -722,14 +726,14 @@ mod tests {
                 DetectorBelief::Unknown,
                 &t
             ),
-            SuggestionsBody::DecisionError("The decision could not be recorded: denied".to_string())
+            SuggestionsBody::DecisionError(
+                "The decision could not be recorded: denied".to_string()
+            )
         );
         // Still reading is not "nothing waiting"; an unsupported detector is its own sentence.
         assert_eq!(
             suggestions_body(None, None, None, DetectorBelief::Unknown, &t),
-            SuggestionsBody::Message(
-                "Checking for documents opened outside Mirk…".to_string()
-            )
+            SuggestionsBody::Message("Checking for documents opened outside Mirk…".to_string())
         );
         assert_eq!(
             suggestions_body(Some(&[]), None, None, DetectorBelief::Unsupported, &t),
@@ -744,13 +748,7 @@ mod tests {
         );
         // Items always win over the detector's context.
         assert_eq!(
-            suggestions_body(
-                Some(&queue),
-                None,
-                None,
-                DetectorBelief::Unsupported,
-                &t
-            ),
+            suggestions_body(Some(&queue), None, None, DetectorBelief::Unsupported, &t),
             SuggestionsBody::Content
         );
     }

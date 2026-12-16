@@ -6175,7 +6175,8 @@ mod tests {
         let (dir, path) = a_genuine_version_11_database(None);
         let raw = Connection::open(&path).expect("open raw");
         for statement in SCHEMA_V12 {
-            raw.execute_batch(statement).expect("create the shipped tables");
+            raw.execute_batch(statement)
+                .expect("create the shipped tables");
         }
         raw.execute_batch("DROP TABLE page_visits; DROP TABLE reading_sessions;")
             .expect("drop them again");
@@ -6205,7 +6206,8 @@ mod tests {
             Store::CURRENT_SCHEMA_VERSION
         );
         // The replacement is the shape this build writes, and the guard that refused it before agrees.
-        verify_reading_tables(&store.connection, None).expect("the replaced tables are this build's");
+        verify_reading_tables(&store.connection, None)
+            .expect("the replaced tables are this build's");
         // The library itself is not part of the replacement.
         assert!(
             !store.library().expect("read the library").is_empty(),
@@ -6240,7 +6242,9 @@ mod tests {
             .expect("read the version");
         assert_eq!(version, 12);
         let sessions: i64 = raw
-            .query_row("SELECT COUNT(*) FROM reading_sessions", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM reading_sessions", [], |row| {
+                row.get(0)
+            })
             .expect("count the sessions");
         assert_eq!(sessions, 1);
     }
@@ -6268,8 +6272,11 @@ mod tests {
         let production =
             resolve_data_directory(DataProfile::Production, base, None).expect("resolves");
 
-        let error = resolve_data_directory(DataProfile::Development, base, Some(production.clone()))
-            .expect_err("a development build must not open the installed application's library");
+        let error =
+            resolve_data_directory(DataProfile::Development, base, Some(production.clone()))
+                .expect_err(
+                    "a development build must not open the installed application's library",
+                );
 
         match error {
             MirkError::Storage(message) => {
@@ -6291,8 +6298,9 @@ mod tests {
         let base = Path::new("/xdg");
         let portable = PathBuf::from("/media/usb/mirk");
 
-        let resolved = resolve_data_directory(DataProfile::Production, base, Some(portable.clone()))
-            .expect("a portable installation names its own directory");
+        let resolved =
+            resolve_data_directory(DataProfile::Production, base, Some(portable.clone()))
+                .expect("a portable installation names its own directory");
 
         assert_eq!(resolved, portable);
     }
@@ -6386,7 +6394,10 @@ mod tests {
             assert_eq!(code(busy), reason::STORE_LOCKED);
         }
         assert_eq!(code(rusqlite::ffi::ErrorCode::DiskFull), reason::DISK_FULL);
-        assert_eq!(code(rusqlite::ffi::ErrorCode::ReadOnly), reason::DISK_READ_ONLY);
+        assert_eq!(
+            code(rusqlite::ffi::ErrorCode::ReadOnly),
+            reason::DISK_READ_ONLY
+        );
         for unreadable in [
             rusqlite::ffi::ErrorCode::NotADatabase,
             rusqlite::ffi::ErrorCode::DatabaseCorrupt,
@@ -6426,8 +6437,12 @@ mod tests {
         drop(Store::open(&path).expect("create a current database"));
         {
             let raw = Connection::open(&path).expect("open raw");
-            raw.pragma_update(None, "user_version", i64::from(Store::CURRENT_SCHEMA_VERSION) + 1)
-                .expect("claim a future version");
+            raw.pragma_update(
+                None,
+                "user_version",
+                i64::from(Store::CURRENT_SCHEMA_VERSION) + 1,
+            )
+            .expect("claim a future version");
         }
 
         let failure = Store::open_reported(&path).expect_err("a newer database is refused");

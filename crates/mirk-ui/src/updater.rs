@@ -38,8 +38,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
-use mirk_ui_model::update::{percent_of, UpdateOffer, UpdateState};
 use minisign_verify::{PublicKey, Signature};
+use mirk_ui_model::update::{percent_of, UpdateOffer, UpdateState};
 
 /// The update manifest endpoint, carried over from the pre-GPUI `tauri.conf.json`.
 pub const ENDPOINT: &str =
@@ -271,7 +271,7 @@ fn target_base() -> Option<String> {
 }
 
 /// The manifest entry for this build's flavor, falling back to the generic `{os}-{arch}` key.
-fn platform_entry<'a>(manifest: &'a Manifest, flavor: InstallFlavor) -> Option<&'a PlatformEntry> {
+fn platform_entry(manifest: &Manifest, flavor: InstallFlavor) -> Option<&PlatformEntry> {
     let base = target_base()?;
     if let Some(suffix) = flavor.key_suffix() {
         if let Some(entry) = manifest.platforms.get(&format!("{base}-{suffix}")) {
@@ -422,7 +422,10 @@ pub fn check(
     let announced = parse_version(&manifest.version).ok_or_else(|| {
         UpdateFailure::new(
             "update-refused",
-            format!("the manifest announced an unusable version `{}`", manifest.version),
+            format!(
+                "the manifest announced an unusable version `{}`",
+                manifest.version
+            ),
         )
     })?;
     let current = parse_version(current_version).ok_or_else(|| {
@@ -446,11 +449,7 @@ pub fn check(
         .map(str::trim)
         .filter(|notes| !notes.is_empty())
         .map(str::to_string);
-    let version = manifest
-        .version
-        .trim()
-        .trim_start_matches('v')
-        .to_string();
+    let version = manifest.version.trim().trim_start_matches('v').to_string();
     Ok(Some(OfferedUpdate {
         offer: UpdateOffer { version, notes },
         url: entry.url.clone(),
@@ -471,7 +470,10 @@ pub fn download_and_verify(
 ) -> Result<Vec<u8>, UpdateFailure> {
     let bytes = transport
         .get(&update.url, &mut |downloaded, total| {
-            progress(percent_of(downloaded as f64, total.map(|value| value as f64)));
+            progress(percent_of(
+                downloaded as f64,
+                total.map(|value| value as f64),
+            ));
         })
         .map_err(|error| transport_failure(error, "the update download"))?;
     verify_signature(&bytes, &update.signature, pubkey).map_err(|reason| {
@@ -592,7 +594,7 @@ fn is_deb(bytes: &[u8]) -> bool {
 
 /// Whether `bytes` starts with the RPM lead magic.
 fn is_rpm(bytes: &[u8]) -> bool {
-    bytes.len() > 96 && &bytes[..4] == [0xED, 0xAB, 0xEE, 0xDB]
+    bytes.len() > 96 && bytes[..4] == [0xED, 0xAB, 0xEE, 0xDB]
 }
 
 /// Replaces the running AppImage atomically with `bytes`, preserving its permissions.
@@ -600,7 +602,10 @@ fn replace_appimage(target: &Path, bytes: &[u8]) -> Result<(), UpdateFailure> {
     let metadata = fs::metadata(target).map_err(|error| {
         UpdateFailure::new(
             "update-write",
-            format!("the AppImage {} could not be read: {error}", target.display()),
+            format!(
+                "the AppImage {} could not be read: {error}",
+                target.display()
+            ),
         )
     })?;
     let parent = target.parent().ok_or_else(|| {
@@ -1027,14 +1032,9 @@ mod tests {
             &manifest_bytes("0.4.0", "Faster covers.", "linux-x86_64-appimage"),
             TEST_ARTIFACT,
         );
-        let offered = check(
-            "0.3.0",
-            MANIFEST_URL,
-            InstallFlavor::AppImage,
-            &transport,
-        )
-        .expect("the check answers")
-        .expect("a newer version is offered");
+        let offered = check("0.3.0", MANIFEST_URL, InstallFlavor::AppImage, &transport)
+            .expect("the check answers")
+            .expect("a newer version is offered");
         assert_eq!(offered.offer.version, "0.4.0");
         assert_eq!(offered.offer.notes.as_deref(), Some("Faster covers."));
 
@@ -1060,10 +1060,7 @@ mod tests {
         let total = TEST_ARTIFACT.len() as f64;
         assert_eq!(
             percents,
-            vec![
-                Some((split / total * 100.0).floor() as u32),
-                Some(100)
-            ]
+            vec![Some((split / total * 100.0).floor() as u32), Some(100)]
         );
         #[cfg(unix)]
         {
@@ -1092,14 +1089,9 @@ mod tests {
 
         let manifest = manifest_bytes("0.4.0", "", "linux-x86_64-appimage");
         let transport = FakeTransport::serving(&manifest, b"\x7fELFtampered payload");
-        let offered = check(
-            "0.3.0",
-            MANIFEST_URL,
-            InstallFlavor::AppImage,
-            &transport,
-        )
-        .expect("the check answers")
-        .expect("a newer version is offered");
+        let offered = check("0.3.0", MANIFEST_URL, InstallFlavor::AppImage, &transport)
+            .expect("the check answers")
+            .expect("a newer version is offered");
 
         let failure = install_update(
             &offered,
@@ -1139,13 +1131,8 @@ mod tests {
     #[test]
     fn an_offline_check_says_there_is_no_connection() {
         let transport = FakeTransport::offline();
-        let failure = check(
-            "0.3.0",
-            MANIFEST_URL,
-            InstallFlavor::AppImage,
-            &transport,
-        )
-        .expect_err("an offline check fails");
+        let failure = check("0.3.0", MANIFEST_URL, InstallFlavor::AppImage, &transport)
+            .expect_err("an offline check fails");
         assert_eq!(failure.code, "update-offline");
         let t = Locale::En.translate();
         assert_eq!(
@@ -1164,12 +1151,7 @@ mod tests {
             TEST_ARTIFACT,
         );
         assert_eq!(
-            check(
-                "0.3.0",
-                MANIFEST_URL,
-                InstallFlavor::AppImage,
-                &transport,
-            ),
+            check("0.3.0", MANIFEST_URL, InstallFlavor::AppImage, &transport,),
             Ok(None)
         );
         assert_eq!(
@@ -1182,14 +1164,9 @@ mod tests {
             &manifest_bytes("0.4.0", "", "linux-x86_64-appimage"),
             TEST_ARTIFACT,
         );
-        let offered = check(
-            "0.3.0",
-            MANIFEST_URL,
-            InstallFlavor::AppImage,
-            &newer,
-        )
-        .expect("the check answers")
-        .expect("a newer version is offered");
+        let offered = check("0.3.0", MANIFEST_URL, InstallFlavor::AppImage, &newer)
+            .expect("the check answers")
+            .expect("a newer version is offered");
         assert_eq!(offered.offer.notes, None);
     }
 
@@ -1206,29 +1183,17 @@ mod tests {
         .expect("encode the fixture manifest");
 
         let transport = FakeTransport::serving(&manifest, TEST_ARTIFACT);
-        let deb = check(
-            "0.3.0",
-            MANIFEST_URL,
-            InstallFlavor::Deb,
-            &transport,
-        )
-        .expect("the check answers")
-        .expect("a deb install is offered");
+        let deb = check("0.3.0", MANIFEST_URL, InstallFlavor::Deb, &transport)
+            .expect("the check answers")
+            .expect("a deb install is offered");
         assert_eq!(deb.url, "https://example.invalid/app.deb");
         assert_eq!(deb.flavor, InstallFlavor::Deb);
 
-        let fallback = FakeTransport::serving(
-            &manifest_bytes("0.4.0", "", "linux-x86_64"),
-            TEST_ARTIFACT,
-        );
-        let offered = check(
-            "0.3.0",
-            MANIFEST_URL,
-            InstallFlavor::Rpm,
-            &fallback,
-        )
-        .expect("the check answers")
-        .expect("the generic key answers a missing flavor");
+        let fallback =
+            FakeTransport::serving(&manifest_bytes("0.4.0", "", "linux-x86_64"), TEST_ARTIFACT);
+        let offered = check("0.3.0", MANIFEST_URL, InstallFlavor::Rpm, &fallback)
+            .expect("the check answers")
+            .expect("the generic key answers a missing flavor");
         assert_eq!(offered.url, ARTIFACT_URL);
         assert_eq!(offered.flavor, InstallFlavor::Rpm);
     }
@@ -1244,10 +1209,8 @@ mod tests {
             signature: TEST_SIGNATURE.to_string(),
             flavor: InstallFlavor::Unmanaged,
         };
-        let transport = FakeTransport::serving(
-            &manifest_bytes("0.4.0", "", "linux-x86_64"),
-            TEST_ARTIFACT,
-        );
+        let transport =
+            FakeTransport::serving(&manifest_bytes("0.4.0", "", "linux-x86_64"), TEST_ARTIFACT);
 
         let failure = install_update(
             &offered,
@@ -1277,9 +1240,8 @@ mod tests {
         let target = dir.path().join("mirk.AppImage");
         fs::write(&target, b"old appimage bytes").expect("write the old appimage");
 
-        let failure =
-            install_payload(InstallFlavor::AppImage, b"not an elf", Some(&target), None)
-                .expect_err("a non-ELF payload is refused");
+        let failure = install_payload(InstallFlavor::AppImage, b"not an elf", Some(&target), None)
+            .expect_err("a non-ELF payload is refused");
         assert_eq!(failure.code, "update-rejected");
         assert_eq!(
             fs::read(&target).expect("read the untouched appimage"),
@@ -1291,13 +1253,8 @@ mod tests {
     fn an_appimage_replacement_that_cannot_be_written_is_a_write_failure() {
         let dir = TempDir::new("write-failure");
         let missing = dir.path().join("missing").join("mirk.AppImage");
-        let failure = install_payload(
-            InstallFlavor::AppImage,
-            TEST_ARTIFACT,
-            Some(&missing),
-            None,
-        )
-        .expect_err("a missing target directory fails the write");
+        let failure = install_payload(InstallFlavor::AppImage, TEST_ARTIFACT, Some(&missing), None)
+            .expect_err("a missing target directory fails the write");
         assert_eq!(failure.code, "update-write");
         assert!(!missing.exists());
         let leftovers: Vec<_> = fs::read_dir(dir.path())

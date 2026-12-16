@@ -126,7 +126,8 @@ fn menu(items: &[shell::TrayMenuItem]) -> Menu {
     for item in items {
         match item {
             shell::TrayMenuItem::Entry(entry) => {
-                if let Err(error) = menu.append(&MenuItem::with_id(entry.id, entry.label, true, None))
+                if let Err(error) =
+                    menu.append(&MenuItem::with_id(entry.id, entry.label, true, None))
                 {
                     eprintln!("the tray entry `{}` could not be added: {error}", entry.id);
                 }
@@ -186,7 +187,11 @@ mod tests {
                     shell::TrayMenuItem::Divider => None,
                 })
                 .collect();
-            assert_eq!(ids.len(), 3, "one visibility entry, settings and quit: {ids:?}");
+            assert_eq!(
+                ids.len(),
+                3,
+                "one visibility entry, settings and quit: {ids:?}"
+            );
 
             assert_eq!(
                 TrayEvent::for_menu_id(shell::MENU_SETTINGS),

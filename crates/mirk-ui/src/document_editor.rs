@@ -6,19 +6,18 @@
 //! whether two page fields are the same cover — comes from `mirk-library-model`; this module holds the
 //! draft and states what the dialog says.
 
-use std::rc::Rc;
-
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle,
-    SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, svg,
+    anchored, deferred, div, img, point, prelude::*, px, svg, AnchoredPositionMode, AnyElement,
+    App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle, SharedString, Window,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    CoverPageChoice, CoverSource, LibraryEntry, add_author_chip, author_choices, author_editor,
-    cover_editor, cover_page_from_input, cover_page_text, editor_entry, remove_author_chip,
-    same_cover_page, title_editor,
+    add_author_chip, author_choices, author_editor, cover_editor, cover_page_from_input,
+    cover_page_text, editor_entry, remove_author_chip, same_cover_page, title_editor,
+    CoverPageChoice, CoverSource, LibraryEntry,
 };
 
+use crate::actions::StrAction;
 use crate::covers::CoverCache;
 use crate::library_screen::WindowAction;
 use crate::modal::{Modal, ModalSize};
@@ -125,7 +124,8 @@ impl EditorState {
 
     /// Whether the cover group has something to save (R19, R20).
     pub fn cover_dirty(&self) -> bool {
-        !same_cover_page(Some(&self.cover_page_draft), Some(&self.saved_page)) || self.cover_is_image
+        !same_cover_page(Some(&self.cover_page_draft), Some(&self.saved_page))
+            || self.cover_is_image
     }
 
     /// The names the author field offers while the reader types (R16).
@@ -165,11 +165,7 @@ impl EditorState {
                     self.suggestions_open = true;
                 }
                 let current = (open && self.highlighted >= 0).then_some(self.highlighted as usize);
-                let arrow = if up {
-                    PopoverKey::Up
-                } else {
-                    PopoverKey::Down
-                };
+                let arrow = if up { PopoverKey::Up } else { PopoverKey::Down };
                 self.highlighted = if up && !open {
                     -1
                 } else {
@@ -409,9 +405,9 @@ pub struct EditorActions {
     /// One pointer gesture in the author field.
     pub author_pointer: FieldPointerAction,
     /// Adds one offered name from the list.
-    pub pick_author: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub pick_author: StrAction,
     /// Removes one chip.
-    pub remove_author: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub remove_author: StrAction,
     /// Focuses the cover page field.
     pub page_focus: WindowAction,
     /// One keystroke in the cover page field.
@@ -439,18 +435,31 @@ pub fn dialog_content_width(window_width: Option<f64>) -> f32 {
     (dialog - 2.0 * theme::space_4().as_f32()).max(0.0)
 }
 
+/// The shell state the editor's modals draw from for one frame.
+pub struct ModalsView<'a> {
+    pub editor: &'a Editor,
+    pub entries: &'a [LibraryEntry],
+    pub known_authors: &'a [String],
+    pub covers: &'a CoverCache,
+    pub window_width: Option<f64>,
+    pub t: Translate,
+    pub actions: &'a EditorActions,
+    pub window: &'a Window,
+}
+
 /// The dialogs the editor draws, in painting order: the form, and the restore confirmation over it
 /// when the reader asked for one.
-pub fn modals(
-    editor: &Editor,
-    entries: &[LibraryEntry],
-    known_authors: &[String],
-    covers: &CoverCache,
-    window_width: Option<f64>,
-    t: Translate,
-    actions: &EditorActions,
-    window: &Window,
-) -> Vec<AnyElement> {
+pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
+    let ModalsView {
+        editor,
+        entries,
+        known_authors,
+        covers,
+        window_width,
+        t,
+        actions,
+        window,
+    } = view;
     let state = &editor.state;
     let shown = state.shown(entries);
     let title = title_editor(shown);
@@ -517,9 +526,7 @@ pub fn modals(
                         .data(ICON_UNDO)
                         .size(px(14.0))
                         .text_color(theme::fg_muted())
-                        .group_hover("editor-restore-icon", |style| {
-                            style.text_color(theme::fg())
-                        }),
+                        .group_hover("editor-restore-icon", |style| style.text_color(theme::fg())),
                 ),
         );
     }
@@ -581,10 +588,9 @@ pub fn modals(
                             .text_color(theme::fg_muted())
                             .cursor_pointer()
                             .hover(|style| style.bg(theme::surface_3()).text_color(theme::fg()))
-                            .aria_label(SharedString::from(t.with(
-                                "card.authorRemove",
-                                &[("author", name)],
-                            )))
+                            .aria_label(SharedString::from(
+                                t.with("card.authorRemove", &[("author", name)]),
+                            ))
                             .on_click(move |_event, window, cx| remove(&remove_name, window, cx))
                             .child(SharedString::from("×")),
                     ),
@@ -788,20 +794,15 @@ pub fn modals(
         )
         .child(hint_line(t.get("card.coverPageHint")));
     if state.cover_dirty() {
-        page_option = page_option.child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(6.4))
-                .child(action_button(
-                    "editor-save-cover-page",
-                    t.get("card.coverPageSave"),
-                    ICON_CHECK,
-                    ActionKind::Secondary,
-                    actions.save_page.clone(),
-                )),
-        );
+        page_option = page_option.child(div().flex().flex_row().flex_wrap().gap(px(6.4)).child(
+            action_button(
+                "editor-save-cover-page",
+                t.get("card.coverPageSave"),
+                ICON_CHECK,
+                ActionKind::Secondary,
+                actions.save_page.clone(),
+            ),
+        ));
     }
     cover_group = cover_group.child(page_option);
 
@@ -997,7 +998,11 @@ fn action_button(
             .border_color(theme::line())
             .bg(theme::surface_1())
             .text_color(theme::fg())
-            .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong())),
+            .hover(|style| {
+                style
+                    .bg(theme::surface_2())
+                    .border_color(theme::line_strong())
+            }),
         ActionKind::Primary => base
             .border_color(gpui::transparent_black())
             .bg(theme::fg())
@@ -1079,11 +1084,14 @@ mod tests {
     fn refuses_a_blank_title_with_the_sentence_and_keeps_the_draft() {
         let t = english();
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
 
         state.draft = "   ".to_string();
         assert_eq!(state.title_to_save(&t), None);
-        assert_eq!(state.title_error, Some("A title cannot be empty.".to_string()));
+        assert_eq!(
+            state.title_error,
+            Some("A title cannot be empty.".to_string())
+        );
         assert_eq!(state.saved_title, "Original");
         assert!(state.text_dirty());
 
@@ -1106,7 +1114,7 @@ mod tests {
     #[test]
     fn refuses_a_blank_and_a_duplicate_author_and_keeps_what_was_typed() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         state.author_chips = vec!["Ada".to_string()];
         state.saved_chips = vec!["Ada".to_string()];
         // A duplicate compared trimmed and case-insensitively is refused, and the field keeps the text.
@@ -1139,7 +1147,7 @@ mod tests {
     #[test]
     fn narrows_the_offered_names_and_offers_a_removed_name_again() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         let known = vec![
             "Ada".to_string(),
             "Ursula K. Le Guin".to_string(),
@@ -1161,7 +1169,7 @@ mod tests {
     #[test]
     fn takes_the_highlighted_name_with_the_arrows_and_enter() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         let known = vec!["Ada".to_string(), "Carl Sagan".to_string()];
 
         // An arrow key opens the list and lands on its first name.
@@ -1183,14 +1191,17 @@ mod tests {
         assert_eq!(state.highlighted, -1);
         state.author_key(&FieldKey::Insert("Typed".to_string()), &known);
         state.author_key(&FieldKey::Enter, &known);
-        assert_eq!(state.author_chips, ["Ursula K. Le Guin", "Carl Sagan", "Typed"]);
+        assert_eq!(
+            state.author_chips,
+            ["Ursula K. Le Guin", "Carl Sagan", "Typed"]
+        );
         assert!(state.suggestions_open);
     }
 
     #[test]
     fn discards_the_draft_and_keeps_the_editor_open() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         state.draft = "Changed".to_string();
         state.author_chips = vec!["Mine".to_string()];
         state.author_input = "half".to_string();
@@ -1210,7 +1221,7 @@ mod tests {
     fn refuses_a_page_that_is_not_a_positive_whole_number() {
         let t = english();
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
 
         for bad in ["0", "abc", "-2", "3.5"] {
             state.cover_page_draft = bad.to_string();
@@ -1231,7 +1242,7 @@ mod tests {
     #[test]
     fn canonicalises_the_accepted_page_and_clears_the_page_button() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         // The default cover is the first page, which the field states as "1" and compares as a cover.
         assert_eq!(state.cover_page_draft, "1");
         assert_eq!(state.saved_page, "1");
@@ -1255,7 +1266,7 @@ mod tests {
     #[test]
     fn offers_the_page_again_while_the_image_is_the_cover() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         // The image is stored AND is the cover: the page button is worth offering (R19).
         state.accept_cover_image(true, true);
         assert!(state.cover_has_image);
@@ -1286,7 +1297,7 @@ mod tests {
     fn states_which_cover_is_in_force() {
         let t = english();
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         // The default page is stated as page 1.
         assert_eq!(state.cover_current_line(&t), "Now: page 1 of the document.");
         state.accept_cover_page(Some(3));
@@ -1298,7 +1309,7 @@ mod tests {
     #[test]
     fn choosing_a_cover_image_cancels_silently_installs_it_or_states_the_failure() {
         let opened = document(7, "Original");
-        let mut state = EditorState::seed(&[opened.clone()], &opened);
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
         state.cover_error = Some("a previous failure".to_string());
 
         // Cancelling is a normal answer: nothing becomes the cover and no error stands.
@@ -1312,7 +1323,10 @@ mod tests {
         assert!(state.cover_has_image);
         assert!(state.cover_is_image);
         assert_eq!(state.cover_error, None);
-        assert!(state.cover_dirty(), "the stored image differs from the page baseline");
+        assert!(
+            state.cover_dirty(),
+            "the stored image differs from the page baseline"
+        );
 
         // A failure keeps its sentence and leaves the cover facts as they were.
         state.finish_cover_image(Err("not an image".to_string()));

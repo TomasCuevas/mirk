@@ -145,8 +145,14 @@ fn a_width_target_renders_that_width_and_keeps_the_pages_aspect_ratio() {
     // Portrait 300x400 at 300 px wide is 400 px tall; landscape 500x200 at 250 px wide is 100 tall.
     for (page, width, height) in [(0u32, 300u32, 400u32), (1, 250, 100)] {
         let bitmap = render(&pdfium, &document, page, PageTarget::Width(width));
-        assert_eq!(bitmap.width, width, "the width asked for is the width rendered");
-        assert_eq!(bitmap.height, height, "the height follows from the page's aspect");
+        assert_eq!(
+            bitmap.width, width,
+            "the width asked for is the width rendered"
+        );
+        assert_eq!(
+            bitmap.height, height,
+            "the height follows from the page's aspect"
+        );
         assert_eq!(
             bitmap.rgba.len(),
             (width * height * 4) as usize,
@@ -237,7 +243,10 @@ fn the_page_asked_for_is_the_page_rendered() {
 
     assert_ne!(first.rgba, second.rgba, "page two must not render page one");
     let blue = pixel(&first, 50, 50);
-    assert!(blue[2] > 200 && blue[0] < 60, "page one is blue, got {blue:?}");
+    assert!(
+        blue[2] > 200 && blue[0] < 60,
+        "page one is blue, got {blue:?}"
+    );
     let white = pixel(&second, 50, 50);
     assert!(
         white[0] > 230 && white[1] > 230 && white[2] > 230,

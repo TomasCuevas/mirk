@@ -10,8 +10,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, Background, BoxShadow, FontWeight, Pixels, Rgba, linear_color_stop, linear_gradient, px, rgb,
-    rgba,
+    linear_color_stop, linear_gradient, px, rgb, rgba, App, Background, BoxShadow, FontWeight,
+    Pixels, Rgba,
 };
 
 /// The canvas: the wallpaper's near-black indigo.
@@ -78,9 +78,6 @@ pub fn dialog_surface() -> Rgba {
 }
 pub fn glass_border() -> Rgba {
     rgba(0xffffff1a)
-}
-pub fn glass_highlight() -> Rgba {
-    rgba(0xffffff1f)
 }
 
 /// The modal's backdrop: the canvas pushed back 72 % rather than tinted (`Modal.svelte`).
@@ -236,15 +233,11 @@ pub fn menu_shadow() -> Vec<BoxShadow> {
 
 /// The current page pill's own glow in Biblioteca's pager.
 pub fn current_page_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow::new(px(0.0), px(0.0), rgba(0xc47aa838).into()).blur_radius(px(16.0)),
-    ]
+    vec![BoxShadow::new(px(0.0), px(0.0), rgba(0xc47aa838).into()).blur_radius(px(16.0))]
 }
 
 pub fn modal_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow::new(px(0.0), px(30.0), rgba(0x04020a8c).into()).blur_radius(px(80.0)),
-    ]
+    vec![BoxShadow::new(px(0.0), px(30.0), rgba(0x04020a8c).into()).blur_radius(px(80.0))]
 }
 
 /// A lavender-tinted white reads as an edge on this field; 13% is a deliberate border.
@@ -278,9 +271,6 @@ pub fn danger() -> Rgba {
 pub fn success() -> Rgba {
     rgb(0x8fd6b4)
 }
-pub fn warning() -> Rgba {
-    rgb(0xe0b78d)
-}
 pub fn info() -> Rgba {
     rgb(0xa9b8f0)
 }
@@ -308,12 +298,6 @@ pub fn text_sm() -> Pixels {
 }
 pub fn text_base() -> Pixels {
     px(14.0)
-}
-pub fn text_lg() -> Pixels {
-    px(16.0)
-}
-pub fn text_xl() -> Pixels {
-    px(18.0)
 }
 pub fn display() -> Pixels {
     px(30.0)
@@ -355,9 +339,6 @@ pub fn space_3() -> Pixels {
 }
 pub fn space_4() -> Pixels {
     px(16.0)
-}
-pub fn space_5() -> Pixels {
-    px(20.0)
 }
 pub fn space_6() -> Pixels {
     px(24.0)

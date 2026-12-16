@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mirk_core::domain::CoverChoice;
 use mirk_core::{
-    Confidence, CoverSource, FileIdentity, LaunchOutcome, Launcher, MirkError, OpenDocumentDetector,
-    ProgressSource, RecentDocumentsSource, StoredProgress,
+    Confidence, CoverSource, FileIdentity, LaunchOutcome, Launcher, MirkError,
+    OpenDocumentDetector, ProgressSource, RecentDocumentsSource, StoredProgress,
 };
 use mirk_scan::{cover_for, CoverOutcome, ScanReport, Scanner};
 use mirk_store::{
@@ -1458,10 +1458,7 @@ const SUGGESTIONS_ON: &str = "on";
 
 /// Whether suggestions are on. Nothing stored is on: an installation that never chose keeps observing.
 pub fn get_suggestions_enabled(store: &Store) -> Result<bool, MirkError> {
-    Ok(store
-        .get_setting(SUGGESTIONS_ENABLED_SETTING)?
-        .as_deref()
-        != Some(SUGGESTIONS_OFF))
+    Ok(store.get_setting(SUGGESTIONS_ENABLED_SETTING)?.as_deref() != Some(SUGGESTIONS_OFF))
 }
 
 /// Stores whether suggestions are on, writing the one word [`get_suggestions_enabled`] reads.
@@ -1471,7 +1468,11 @@ pub fn get_suggestions_enabled(store: &Store) -> Result<bool, MirkError> {
 pub fn set_suggestions_enabled(store: &Store, enabled: bool) -> Result<(), MirkError> {
     store.set_setting(
         SUGGESTIONS_ENABLED_SETTING,
-        if enabled { SUGGESTIONS_ON } else { SUGGESTIONS_OFF },
+        if enabled {
+            SUGGESTIONS_ON
+        } else {
+            SUGGESTIONS_OFF
+        },
     )
 }
 
@@ -1665,11 +1666,17 @@ mod tests {
 
         // Nothing has ever reported a position, so the reader is told to start at the beginning rather
         // than at page zero-as-a-fact.
-        assert_eq!(reader_position(&store, id).expect("read the position"), None);
+        assert_eq!(
+            reader_position(&store, id).expect("read the position"),
+            None
+        );
 
         reader_remember_page(&store, id, 7).expect("remember the page");
 
-        assert_eq!(reader_position(&store, id).expect("read the position"), Some(7));
+        assert_eq!(
+            reader_position(&store, id).expect("read the position"),
+            Some(7)
+        );
         let recorded = store
             .progress_for_document(id)
             .expect("read the recorded progress");
@@ -1685,7 +1692,10 @@ mod tests {
         let store = in_memory_store();
 
         reader_remember_page(&store, 404, 3).expect("a removed document is not an error");
-        assert_eq!(reader_position(&store, 404).expect("read the position"), None);
+        assert_eq!(
+            reader_position(&store, 404).expect("read the position"),
+            None
+        );
     }
 
     /// S18: the zoom the reader chose for a work is that work's zoom the next time it opens.
@@ -2786,11 +2796,13 @@ mod tests {
         match result {
             Err(failure) => {
                 assert_eq!(
-                    failure.reason_code,
-                    "folder-covered",
+                    failure.reason_code, "folder-covered",
                     "the catalogue names the cause the interface translates"
                 );
-                assert!(failure.reason.contains("pdfs"), "names the refused folder: {failure:?}");
+                assert!(
+                    failure.reason.contains("pdfs"),
+                    "names the refused folder: {failure:?}"
+                );
                 assert!(
                     failure.reason.contains("library"),
                     "names the folder that already covers it: {failure:?}"
@@ -3829,10 +3841,8 @@ mod tests {
         )
         .expect("write the fixture");
 
-        let source = FixedRecent::naming(&[(
-            pdf.to_str().expect("utf-8 path"),
-            Some(1_700_000_000),
-        )]);
+        let source =
+            FixedRecent::naming(&[(pdf.to_str().expect("utf-8 path"), Some(1_700_000_000))]);
         assert_eq!(
             observe_recent_documents(&store, &source).expect("observe"),
             1,
@@ -3883,10 +3893,7 @@ mod tests {
         let outside = dir.path.join("outside.pdf");
         let source = FixedRecent::naming(&[
             (aliased.to_str().expect("utf-8 path"), Some(1_700_000_000)),
-            (
-                outside.to_str().expect("utf-8 path"),
-                Some(1_600_000_000),
-            ),
+            (outside.to_str().expect("utf-8 path"), Some(1_600_000_000)),
         ]);
         assert_eq!(
             observe_recent_documents(&store, &source).expect("observe"),
@@ -3899,7 +3906,9 @@ mod tests {
 
         // A row recorded before the scan under the other spelling is the library's document too,
         // and still leaves the queue while the genuinely outside document stays.
-        store.record_suggestion(&aliased).expect("record a stale row");
+        store
+            .record_suggestion(&aliased)
+            .expect("record a stale row");
         let listed = list_suggestions(&store).expect("list");
         assert_eq!(listed.len(), 1, "the stale row is hidden, not offered");
         assert_eq!(listed[0].path, outside.to_str().expect("utf-8 path"));
@@ -3922,10 +3931,8 @@ mod tests {
         std::os::unix::fs::symlink(&folder, &alias).expect("link the folder");
         let aliased = alias.join("late.pdf");
 
-        let source = FixedRecent::naming(&[(
-            aliased.to_str().expect("utf-8 path"),
-            Some(1_700_000_000),
-        )]);
+        let source =
+            FixedRecent::naming(&[(aliased.to_str().expect("utf-8 path"), Some(1_700_000_000))]);
         assert_eq!(
             observe_recent_documents(&store, &source).expect("observe"),
             0,
@@ -3993,10 +4000,7 @@ mod tests {
             0,
             "an open document is not recorded while suggestions are off"
         );
-        let source = FixedRecent::naming(&[(
-            "/elsewhere/from-history.pdf",
-            Some(1_700_000_000),
-        )]);
+        let source = FixedRecent::naming(&[("/elsewhere/from-history.pdf", Some(1_700_000_000))]);
         assert_eq!(
             observe_recent_documents(&store, &source).expect("observe history"),
             0,

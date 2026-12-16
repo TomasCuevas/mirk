@@ -411,10 +411,14 @@ fn suggestion_sort_breaks_every_tie_on_the_path_so_two_runs_over_one_queue_agree
         s.path = "/same-date-a.pdf".to_string();
         s.history_at = Some(1_700_000_000);
     });
-    let one: Vec<i64> = sort_suggestions(&[first.clone(), second.clone()], SuggestionSort::Recent, "en")
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
+    let one: Vec<i64> = sort_suggestions(
+        &[first.clone(), second.clone()],
+        SuggestionSort::Recent,
+        "en",
+    )
+    .into_iter()
+    .map(|item| item.id)
+    .collect();
     let two: Vec<i64> = sort_suggestions(&[second, first], SuggestionSort::Recent, "en")
         .into_iter()
         .map(|item| item.id)
@@ -499,12 +503,27 @@ fn history_failure_says_nothing_when_the_read_worked() {
 #[test]
 fn history_failure_carries_the_failures_own_message_otherwise() {
     assert_eq!(
-        describe_history_failure(Some("permission denied"), DetectorBelief::Installed, &english()),
-        Some(english().with("suggestions.historyError", &[("message", "permission denied")]))
+        describe_history_failure(
+            Some("permission denied"),
+            DetectorBelief::Installed,
+            &english()
+        ),
+        Some(english().with(
+            "suggestions.historyError",
+            &[("message", "permission denied")]
+        ))
     );
     assert_ne!(
-        describe_history_failure(Some("permission denied"), DetectorBelief::Installed, &spanish()),
-        describe_history_failure(Some("permission denied"), DetectorBelief::Installed, &english())
+        describe_history_failure(
+            Some("permission denied"),
+            DetectorBelief::Installed,
+            &spanish()
+        ),
+        describe_history_failure(
+            Some("permission denied"),
+            DetectorBelief::Installed,
+            &english()
+        )
     );
 }
 

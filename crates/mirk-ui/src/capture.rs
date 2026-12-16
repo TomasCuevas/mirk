@@ -19,14 +19,14 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyWindowHandle, AppContext, Context, Entity, HeadlessAppContext, PlatformHeadlessRenderer,
-    Window, px, size,
+    px, size, AnyWindowHandle, AppContext, Context, Entity, HeadlessAppContext,
+    PlatformHeadlessRenderer, Window,
 };
 use gpui_renderer_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
 use mirk_app::commands;
 use mirk_library_model::library::{
-    HomeCategory, LibraryEntry, SortKey, category_entries, current_unix_seconds, paginate,
-    sort_entries, HOME_CATEGORIES,
+    category_entries, current_unix_seconds, paginate, sort_entries, HomeCategory, LibraryEntry,
+    SortKey, HOME_CATEGORIES,
 };
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
@@ -114,10 +114,8 @@ fn scratch() -> Option<Scratch> {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    let data = std::env::temp_dir().join(format!(
-        "mirk-capture-data-{}-{stamp}",
-        std::process::id()
-    ));
+    let data =
+        std::env::temp_dir().join(format!("mirk-capture-data-{}-{stamp}", std::process::id()));
     Some(Scratch {
         output,
         data,
@@ -154,21 +152,15 @@ fn run_capture(scratch: &Scratch) -> Result<(), String> {
     drop(store);
 
     let text_system = Arc::new(CosmicTextSystem::new("Inter"));
-    let mut cx = HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(()),
-        || {
-            WgpuHeadlessRenderer::new().map(|renderer| {
-                Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>)
-            })
-        },
-    );
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        WgpuHeadlessRenderer::new()
+            .map(|renderer| Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>))
+    });
     cx.update(|app| theme::load_fonts(app));
     let window = cx
-        .open_window(
-            size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
-            |window, cx| cx.new(|cx| Shell::new(window, cx, false)),
-        )
+        .open_window(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), |window, cx| {
+            cx.new(|cx| Shell::new(window, cx, false))
+        })
         .map_err(|error| format!("the headless window could not be opened: {error}"))?;
     let handle: AnyWindowHandle = window.into();
     let shell = window
@@ -367,11 +359,12 @@ impl Capture {
         .items
         .into_iter()
         .next()
-        .ok_or_else(|| "the seeded library is empty, so there is no document to open".to_string())?;
-        let reader_entry = entries
-            .first()
-            .cloned()
-            .ok_or_else(|| "the seeded library is empty, so there is no document to read".to_string())?;
+        .ok_or_else(|| {
+            "the seeded library is empty, so there is no document to open".to_string()
+        })?;
+        let reader_entry = entries.first().cloned().ok_or_else(|| {
+            "the seeded library is empty, so there is no document to read".to_string()
+        })?;
 
         self.drive(|shell, _, _| shell.select_screen(Screen::Home));
         self.settle();
@@ -430,9 +423,7 @@ impl Capture {
         self.settle();
         self.shot("07-ajustes.png")?;
 
-        self.drive(|shell, _, _| {
-            shell.state.navigate(View::Settings(SettingsSection::App))
-        });
+        self.drive(|shell, _, _| shell.state.navigate(View::Settings(SettingsSection::App)));
         self.settle();
         self.shot("08-ajustes-aplicacion.png")?;
 
@@ -567,17 +558,15 @@ impl Capture {
 
     /// Opens a full-screen-width window, opens the reader on `entry` and shoots it: its bar must be
     /// the wide one and the gutter must be drawn beside the paper (T20, S2).
-    fn shoot_reader_wide(
-        &mut self,
-        entry: LibraryEntry,
-        name: &str,
-    ) -> Result<(), String> {
+    fn shoot_reader_wide(&mut self, entry: LibraryEntry, name: &str) -> Result<(), String> {
         let window = self
             .cx
             .open_window(size(px(1920.0), px(1080.0)), |window, cx| {
                 cx.new(|cx| Shell::new(window, cx, false))
             })
-            .map_err(|error| format!("{name}: the wide reader window could not be opened: {error}"))?;
+            .map_err(|error| {
+                format!("{name}: the wide reader window could not be opened: {error}")
+            })?;
         let handle: AnyWindowHandle = window.into();
         let shell = window
             .entity(&self.cx)

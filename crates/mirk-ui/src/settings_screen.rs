@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{div, prelude::*, px, svg, AnyElement, App, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_ui_model::screens::{
     settings_section_summary, settings_section_title, SettingsSection, SETTINGS_SECTIONS,
@@ -49,7 +49,10 @@ pub fn section_shows_update_mark(section: SettingsSection, update: &UpdateState)
 
 /// The way back the three Ajustes sub-screens share: a 28 px pill with its own border, a chevron in
 /// the brand colour and the catalogue's own words.
-pub(crate) fn back_button(t: &Translate, back: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+pub(crate) fn back_button(
+    t: &Translate,
+    back: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div()
         .id("settings-back")
         .flex()
@@ -68,14 +71,20 @@ pub(crate) fn back_button(t: &Translate, back: impl Fn(&mut Window, &mut App) + 
         .font_weight(theme::weight_medium())
         .text_color(theme::fg())
         .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+        .hover(|style| {
+            style
+                .bg(theme::surface_2())
+                .border_color(theme::line_strong())
+        })
         .aria_label(SharedString::from(t.get("settings.backLabel")))
         .on_click(move |_event, window, cx| back(window, cx))
         .child(
-            div()
-                .flex_none()
-                .text_color(theme::brand())
-                .child(svg().data(ICON_BACK).size(px(12.0)).text_color(theme::brand())),
+            div().flex_none().text_color(theme::brand()).child(
+                svg()
+                    .data(ICON_BACK)
+                    .size(px(12.0))
+                    .text_color(theme::brand()),
+            ),
         )
         .child(SharedString::from(t.get("settings.back")))
 }
@@ -109,12 +118,7 @@ pub fn render(
     };
     let card_min_height = if wide { 104.0 } else { 86.0 };
 
-    let mut cards = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(gap))
-        .w_full();
+    let mut cards = div().flex().flex_row().flex_wrap().gap(px(gap)).w_full();
 
     for section in SETTINGS_SECTIONS {
         let open = on_open_section.clone();
@@ -123,18 +127,13 @@ pub fn render(
         let mark = section_shows_update_mark(section, update);
         let dot_label = t.get("settings.update.dot");
 
-        let mut name_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(5.6))
-            .child(
-                div()
-                    .text_size(theme::text_base())
-                    .font_weight(theme::weight_semibold())
-                    .text_color(theme::fg())
-                    .child(SharedString::from(name.clone())),
-            );
+        let mut name_row = div().flex().flex_row().items_center().gap(px(5.6)).child(
+            div()
+                .text_size(theme::text_base())
+                .font_weight(theme::weight_semibold())
+                .text_color(theme::fg())
+                .child(SharedString::from(name.clone())),
+        );
         if mark {
             name_row = name_row.child(
                 div()
@@ -148,13 +147,22 @@ pub fn render(
                     .rounded_full()
                     .bg(theme::brand_mid_soft())
                     .aria_label(SharedString::from(dot_label))
-                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(theme::brand())),
+                    .child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(theme::brand()),
+                    ),
             );
         }
 
         cards = cards.child(
             div()
-                .id(SharedString::from(format!("settings-card-{}", section.as_str())))
+                .id(SharedString::from(format!(
+                    "settings-card-{}",
+                    section.as_str()
+                )))
                 .group(format!("settings-card-{}", section.as_str()))
                 .flex()
                 .flex_row()
@@ -172,7 +180,11 @@ pub fn render(
                 .rounded(theme::r_lg())
                 .text_color(theme::fg())
                 .cursor_pointer()
-                .hover(|style| style.bg(theme::surface_1()).border_color(theme::line_strong()))
+                .hover(|style| {
+                    style
+                        .bg(theme::surface_1())
+                        .border_color(theme::line_strong())
+                })
                 .aria_label(SharedString::from(name))
                 .aria_description(SharedString::from(summary.clone()))
                 .on_click(move |_event, window, cx| open(section, window, cx))

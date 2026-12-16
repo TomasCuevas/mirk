@@ -12,11 +12,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ObjectFit, Rgba, SharedString, Window, div, img, prelude::*, px, rgb, svg,
+    div, img, prelude::*, px, rgb, svg, AnyElement, App, ObjectFit, Rgba, SharedString, Window,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    CoverSource, LibraryEntry, cover_editor, describe_authors, describe_progress_view, display_title,
+    cover_editor, describe_authors, describe_progress_view, display_title, CoverSource,
+    LibraryEntry,
 };
 
 use crate::covers::CoverCache;
@@ -28,6 +29,13 @@ const ICON_PENCIL: &[u8] = include_bytes!("../assets/icons/pencil.svg");
 /// What a card's action does with the document it belongs to.
 pub type CardAction = Rc<dyn Fn(&LibraryEntry, &mut Window, &mut App)>;
 
+/// The three document actions a card's controls react to, borrowed from the shell.
+pub struct CardActions<'a> {
+    pub open_document: &'a CardAction,
+    pub open_folder: &'a CardAction,
+    pub edit_document: &'a CardAction,
+}
+
 /// Parses the `rgb(r, g, b)` colour `mirk-library-model` computes for a progress fill.
 pub fn parse_rgb(value: &str) -> Option<Rgba> {
     let inner = value.strip_prefix("rgb(")?.strip_suffix(')')?;
@@ -38,7 +46,9 @@ pub fn parse_rgb(value: &str) -> Option<Rgba> {
     if channels.next().is_some() {
         return None;
     }
-    Some(rgb(((red as u32) << 16) | ((green as u32) << 8) | blue as u32))
+    Some(rgb(((red as u32) << 16)
+        | ((green as u32) << 8)
+        | blue as u32))
 }
 
 /// Where the marker's centre sits on a bar of `bar_width`, clamped inside the ends.
@@ -64,12 +74,20 @@ pub fn cover_file_name(entry: &LibraryEntry) -> Option<String> {
         CoverSource::Image if editor.has_image => {
             let name = entry.cover_image.as_deref()?.trim();
             if name.is_empty() {
-                Some(format!("{}-p{}.png", entry.id, entry.cover_page.unwrap_or(0)))
+                Some(format!(
+                    "{}-p{}.png",
+                    entry.id,
+                    entry.cover_page.unwrap_or(0)
+                ))
             } else {
                 Some(name.to_string())
             }
         }
-        _ => Some(format!("{}-p{}.png", entry.id, entry.cover_page.unwrap_or(0))),
+        _ => Some(format!(
+            "{}-p{}.png",
+            entry.id,
+            entry.cover_page.unwrap_or(0)
+        )),
     }
 }
 
@@ -80,16 +98,18 @@ pub fn render(
     t: Translate,
     width: f32,
     covers: &CoverCache,
-    on_open_document: &CardAction,
-    on_open_folder: &CardAction,
-    on_edit_document: &CardAction,
+    actions: &CardActions<'_>,
 ) -> impl IntoElement {
+    let on_open_document = actions.open_document;
+    let on_open_folder = actions.open_folder;
+    let on_edit_document = actions.edit_document;
     let view = describe_progress_view(entry, &t);
     let authors = describe_authors(&entry.authors, &t);
     let title = display_title(entry).to_string();
     let inner_width = (width - 2.0 * (7.2 + 1.0)).max(0.0);
     let marker_width = if view.complete { 42.0 } else { 34.0 };
-    let marker_left = marker_center(view.marker_at, inner_width, view.complete) - marker_width / 2.0;
+    let marker_left =
+        marker_center(view.marker_at, inner_width, view.complete) - marker_width / 2.0;
     let fill_color = parse_rgb(&view.color).unwrap_or_else(theme::fg_muted);
 
     let group = format!("card-{id_prefix}-{}", entry.id);
@@ -98,12 +118,16 @@ pub fn render(
     let open_from_cover = {
         let entry = entry.clone();
         let action = on_open_document.clone();
-        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| action(&entry, window, cx)
+        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            action(&entry, window, cx)
+        }
     };
     let open_from_title = {
         let entry = entry.clone();
         let action = on_open_document.clone();
-        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| action(&entry, window, cx)
+        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            action(&entry, window, cx)
+        }
     };
     let open_folder = {
         let entry = entry.clone();
@@ -169,10 +193,7 @@ pub fn render(
                 .p_0()
                 .cursor_pointer()
                 .aria_label(SharedString::from(
-                    t.with(
-                        "card.openDocument",
-                        &[("title", &title)],
-                    ),
+                    t.with("card.openDocument", &[("title", &title)]),
                 ))
                 .on_click(open_from_cover)
                 .child(cover_inner),
@@ -201,7 +222,12 @@ pub fn render(
                     t.with("card.editDocument", &[("title", &title)]),
                 ))
                 .on_click(edit_document)
-                .child(svg().data(ICON_PENCIL).size(px(18.0)).text_color(theme::fg())),
+                .child(
+                    svg()
+                        .data(ICON_PENCIL)
+                        .size(px(18.0))
+                        .text_color(theme::fg()),
+                ),
         )
         .child(
             div()
@@ -228,7 +254,12 @@ pub fn render(
                 .hover(|style| style.bg(theme::cover_pill_bg_hover()).opacity(1.0))
                 .aria_label(SharedString::from(t.get("card.openFolder")))
                 .on_click(open_folder)
-                .child(svg().data(ICON_FOLDER).size(px(18.0)).text_color(theme::fg())),
+                .child(
+                    svg()
+                        .data(ICON_FOLDER)
+                        .size(px(18.0))
+                        .text_color(theme::fg()),
+                ),
         );
 
     if let Some(pages) = entry.pages {
@@ -245,40 +276,34 @@ pub fn render(
                 .bg(theme::cover_badge_bg())
                 .text_size(px(10.0))
                 .text_color(theme::fg_muted())
-                .child(SharedString::from(t.with(
-                    "library.pages",
-                    &[("count", &pages.to_string())],
-                ))),
+                .child(SharedString::from(
+                    t.with("library.pages", &[("count", &pages.to_string())]),
+                )),
         );
     }
 
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(5.6))
-        .w_full()
-        .child(
-            div()
-                .id(SharedString::from(format!(
-                    "{id_prefix}-{}-title",
-                    entry.id
-                )))
-                .block()
-                .w_full()
-                .p_0()
-                .text_left()
-                .cursor_pointer()
-                .on_click(open_from_title)
-                .child(
-                    div()
-                        .line_clamp(2)
-                        .text_size(theme::text_sm())
-                        .font_weight(theme::weight_semibold())
-                        .line_height(px(16.9))
-                        .text_color(theme::fg())
-                        .child(SharedString::from(title.clone())),
-                ),
-        );
+    let mut body = div().flex().flex_col().gap(px(5.6)).w_full().child(
+        div()
+            .id(SharedString::from(format!(
+                "{id_prefix}-{}-title",
+                entry.id
+            )))
+            .block()
+            .w_full()
+            .p_0()
+            .text_left()
+            .cursor_pointer()
+            .on_click(open_from_title)
+            .child(
+                div()
+                    .line_clamp(2)
+                    .text_size(theme::text_sm())
+                    .font_weight(theme::weight_semibold())
+                    .line_height(px(16.9))
+                    .text_color(theme::fg())
+                    .child(SharedString::from(title.clone())),
+            ),
+    );
 
     if let Some(authors) = authors {
         body = body.child(
@@ -286,10 +311,9 @@ pub fn render(
                 .text_size(theme::text_xs())
                 .line_height(px(14.9))
                 .text_color(theme::fg_muted())
-                .child(SharedString::from(t.with(
-                    "library.author",
-                    &[("author", &authors)],
-                ))),
+                .child(SharedString::from(
+                    t.with("library.author", &[("author", &authors)]),
+                )),
         );
     }
 
@@ -366,7 +390,11 @@ pub fn render(
         .border_1()
         .border_color(theme::line())
         .rounded(theme::r_lg())
-        .hover(|style| style.bg(theme::surface_1()).border_color(theme::line_strong()))
+        .hover(|style| {
+            style
+                .bg(theme::surface_1())
+                .border_color(theme::line_strong())
+        })
         .child(cover_wrap)
         .child(body)
 }

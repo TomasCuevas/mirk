@@ -13,9 +13,7 @@
 //! holding and draws them. The "choose folder" control opens the native folder chooser (R11), whose
 //! answer only fills the field: the scan stays the button that acts on it.
 
-use std::rc::Rc;
-
-use gpui::{AnyElement, App, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{div, prelude::*, px, AnyElement, App, Entity, FocusHandle, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
     describe_scan_summary, scan_error_line, scan_failure_line, FailureReason, ScanReport,
@@ -26,10 +24,13 @@ use mirk_ui_model::screens::{
 };
 use mirk_ui_model::window::WindowLayout;
 
+use crate::actions::{StrAction, ValueAction};
 use crate::library_screen::{self, WindowAction};
 use crate::modal::{Modal, ModalSize};
 use crate::settings_screen::{back_button, heading};
-use crate::text_input::{self, FieldInput, FieldKeyAction, FieldLink, FieldPointerAction, FieldState};
+use crate::text_input::{
+    self, FieldInput, FieldKeyAction, FieldLink, FieldPointerAction, FieldState,
+};
 use crate::theme;
 
 /// The two-column breakpoint the Svelte screen's `@media (min-width: 52rem)` names: 832 CSS pixels.
@@ -258,9 +259,9 @@ pub struct SettingsLibraryActions {
     /// Returns to the Ajustes index.
     pub back: WindowAction,
     /// Opens a watched folder itself in the file manager.
-    pub open_folder: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub open_folder: StrAction,
     /// Asks the store what removing one watch would take and opens the confirmation.
-    pub ask_removal: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+    pub ask_removal: ValueAction<i64>,
     /// Carries out the removal the confirmation states.
     pub confirm_removal: WindowAction,
     /// Closes the confirmation, changing nothing.
@@ -268,7 +269,7 @@ pub struct SettingsLibraryActions {
     /// Closes the refusal modal, changing nothing.
     pub close_refusal: WindowAction,
     /// Switches suggestions on or off, storing it and applying it in the shell at once (T23).
-    pub set_suggestions: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    pub set_suggestions: ValueAction<bool>,
     /// Scans the folder the form holds.
     pub scan: WindowAction,
     /// Opens the native folder chooser and fills the field with the folder chosen (R11).
@@ -328,7 +329,10 @@ pub fn render(
         .gap(px(12.0))
         .w_full()
         .child(back_button(&t, move |window, cx| back(window, cx)))
-        .child(heading(settings_section_title(SettingsSection::Library, &t)))
+        .child(heading(settings_section_title(
+            SettingsSection::Library,
+            &t,
+        )))
         .child(panels)
         .child(suggestions_panel)
         .child(
@@ -403,7 +407,9 @@ fn folders_panel(
     t: &Translate,
     actions: &SettingsLibraryActions,
 ) -> AnyElement {
-    let badge = folders.filter(|list| !list.is_empty()).map(<[WatchedFolder]>::len);
+    let badge = folders
+        .filter(|list| !list.is_empty())
+        .map(<[WatchedFolder]>::len);
     let mut card = panel(width).child(panel_head(t.get("settings.folders.heading"), badge));
 
     match folders_body(folders, folders_error, t) {
@@ -600,42 +606,36 @@ fn scan_panel(
 
     let toggle = actions.toggle_manual.clone();
     let manual_label = t.get("scan.manual");
-    let mut manual = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.4))
-        .child(
-            div()
-                .id("settings-scan-manual")
-                .self_start()
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_muted())
-                .underline()
-                .cursor_pointer()
-                .hover(|style| style.text_color(theme::fg()))
-                .aria_expanded(state.manual_open)
-                .on_click(move |_event, window, cx| toggle(window, cx))
-                .child(SharedString::from(manual_label)),
-        );
+    let mut manual = div().flex().flex_col().gap(px(6.4)).child(
+        div()
+            .id("settings-scan-manual")
+            .self_start()
+            .text_size(theme::text_xs())
+            .text_color(theme::fg_muted())
+            .underline()
+            .cursor_pointer()
+            .hover(|style| style.text_color(theme::fg()))
+            .aria_expanded(state.manual_open)
+            .on_click(move |_event, window, cx| toggle(window, cx))
+            .child(SharedString::from(manual_label)),
+    );
     if state.manual_open {
         let placeholder = t.get("scan.placeholder");
         let label = t.get("scan.folderLabel");
-        manual = manual.child(
-            div().w_full().child(text_input::render_field(
-                SharedString::from("settings-scan-folder"),
-                &state.folder,
-                &state.folder_edit,
-                &state.folder_input,
-                Some(&placeholder),
-                SharedString::from(label),
-                &state.folder_focus,
-                state.folder_focus.is_focused(window),
-                text_input::FieldLook::Standard,
-                actions.folder_focus.clone(),
-                actions.folder_key.clone(),
-                actions.folder_pointer.clone(),
-            )),
-        );
+        manual = manual.child(div().w_full().child(text_input::render_field(
+            SharedString::from("settings-scan-folder"),
+            &state.folder,
+            &state.folder_edit,
+            &state.folder_input,
+            Some(&placeholder),
+            SharedString::from(label),
+            &state.folder_focus,
+            state.folder_focus.is_focused(window),
+            text_input::FieldLook::Standard,
+            actions.folder_focus.clone(),
+            actions.folder_key.clone(),
+            actions.folder_pointer.clone(),
+        )));
     }
 
     let mut body = div()
@@ -652,7 +652,7 @@ fn scan_panel(
                 .flex_row()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(choose_folder_button(&t, actions.choose_folder.clone()))
+                .child(choose_folder_button(t, actions.choose_folder.clone()))
                 .child(button),
         )
         .child(manual);
@@ -667,16 +667,12 @@ fn scan_panel(
         );
     }
     if let Some(report) = state.scan_report.as_ref() {
-        let mut result = div()
-            .flex()
-            .flex_col()
-            .gap(px(5.6))
-            .child(
-                div()
-                    .text_size(theme::text_xs())
-                    .text_color(theme::fg_subtle())
-                    .child(SharedString::from(describe_scan_summary(report, t))),
-            );
+        let mut result = div().flex().flex_col().gap(px(5.6)).child(
+            div()
+                .text_size(theme::text_xs())
+                .text_color(theme::fg_subtle())
+                .child(SharedString::from(describe_scan_summary(report, t))),
+        );
         if !report.failures.is_empty() {
             let mut failures = div()
                 .flex()
@@ -814,7 +810,11 @@ fn choose_folder_button(t: &Translate, on_click: WindowAction) -> impl IntoEleme
         .text_size(theme::text_sm())
         .text_color(theme::fg())
         .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+        .hover(|style| {
+            style
+                .bg(theme::surface_2())
+                .border_color(theme::line_strong())
+        })
         .aria_label(SharedString::from(label.clone()))
         .on_click(move |_event, window, cx| on_click(window, cx))
         .child(SharedString::from(label))
@@ -865,7 +865,11 @@ fn action_button(
                 .border_color(theme::line())
                 .bg(theme::surface_1())
                 .text_color(theme::fg())
-                .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()));
+                .hover(|style| {
+                    style
+                        .bg(theme::surface_2())
+                        .border_color(theme::line_strong())
+                });
         }
         ButtonKind::Danger => {
             button = button
@@ -973,14 +977,12 @@ pub fn modals(
                         .text_color(theme::fg_muted())
                         .child(SharedString::from(refusal_sentence(refusal, &t))),
                 )
-                .child(
-                    div().flex().flex_row().justify_end().child(action_button(
-                        "settings-refusal-close",
-                        t.get("scan.refusedClose"),
-                        ButtonKind::Primary,
-                        actions.close_refusal.clone(),
-                    )),
-                );
+                .child(div().flex().flex_row().justify_end().child(action_button(
+                    "settings-refusal-close",
+                    t.get("scan.refusedClose"),
+                    ButtonKind::Primary,
+                    actions.close_refusal.clone(),
+                )));
             let close = actions.close_refusal.clone();
             rendered.push(
                 modal
@@ -1079,13 +1081,17 @@ mod tests {
             "That folder is already watched, so it was not added."
         );
 
-        let inner = refusal_for(&folders, "/lib/pdfs/novelas").expect("covered by the tighter watch");
+        let inner =
+            refusal_for(&folders, "/lib/pdfs/novelas").expect("covered by the tighter watch");
         assert_eq!(inner.covered.id, 2);
         assert!(refusal_sentence(&inner, &spanish()).contains("está dentro de /lib/pdfs"));
 
         // A sibling sharing the string prefix is not inside the watch, and nothing covers an unrelated
         // path. (`/lib` would cover `/lib/pdfs-old` honestly, so this uses the single watch.)
-        assert_eq!(refusal_for(&[watched(1, "/lib/pdfs")], "/lib/pdfs-old"), None);
+        assert_eq!(
+            refusal_for(&[watched(1, "/lib/pdfs")], "/lib/pdfs-old"),
+            None
+        );
         assert_eq!(refusal_for(&folders, "/music"), None);
         assert_eq!(refusal_for(&[], "/lib/pdfs"), None);
     }
@@ -1143,7 +1149,10 @@ mod tests {
     fn the_removal_modal_states_only_the_rows_the_plan_justifies() {
         let t = english();
         let leaving = removal_dialog(&removal(7, 3), &t);
-        assert_eq!(leaving.sentence, "7 documents of this folder leave your library.");
+        assert_eq!(
+            leaving.sentence,
+            "7 documents of this folder leave your library."
+        );
         assert!(leaving.kept);
         assert!(leaving.recover);
 
@@ -1166,7 +1175,10 @@ mod tests {
         assert!(!none.recover);
 
         let single = removal_dialog(&removal(1, 0), &t);
-        assert_eq!(single.sentence, "1 document of this folder leaves your library.");
+        assert_eq!(
+            single.sentence,
+            "1 document of this folder leaves your library."
+        );
         assert!(!single.kept);
         assert!(single.recover);
     }
@@ -1183,7 +1195,10 @@ mod tests {
     fn a_folder_row_states_its_reach_and_whether_its_watch_is_on_in_the_catalogue_words() {
         let t = english();
         let mut folder = watched(1, "/lib/pdfs");
-        assert_eq!(scope_line(&folder, &t), "includes subfolders · watcher enabled");
+        assert_eq!(
+            scope_line(&folder, &t),
+            "includes subfolders · watcher enabled"
+        );
 
         folder.recursive = false;
         assert_eq!(scope_line(&folder, &t), "top level only · watcher enabled");
@@ -1192,7 +1207,10 @@ mod tests {
         assert_eq!(scope_line(&folder, &t), "top level only · watcher disabled");
 
         folder.recursive = true;
-        assert_eq!(scope_line(&folder, &t), "includes subfolders · watcher disabled");
+        assert_eq!(
+            scope_line(&folder, &t),
+            "includes subfolders · watcher disabled"
+        );
 
         // The Spanish row reads from the Spanish catalogue, not from a second sentence here.
         assert_eq!(
@@ -1216,7 +1234,10 @@ mod tests {
                 t.get("settings.suggestions.heading"),
                 "settings.suggestions.heading"
             );
-            assert_ne!(t.get("settings.suggestions.hint"), "settings.suggestions.hint");
+            assert_ne!(
+                t.get("settings.suggestions.hint"),
+                "settings.suggestions.hint"
+            );
         }
     }
 

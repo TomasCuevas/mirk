@@ -42,32 +42,32 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Entity, FocusHandle, KeyDownEvent, ObjectFit, RenderImage, ScrollHandle,
-    SharedString, Subscription, Window, anchored, deferred, div, img, point, prelude::*, px, svg,
-    transparent_black,
+    anchored, deferred, div, img, point, prelude::*, px, svg, transparent_black, AnyElement, App,
+    Entity, FocusHandle, KeyDownEvent, ObjectFit, RenderImage, ScrollHandle, SharedString,
+    Subscription,
 };
 use mirk_app::commands;
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
 use mirk_scan::{
-    DocumentGeometry, GeometryOutcome, PageTarget, RenderOutcome, bind_pdfium_library,
-    document_geometry, error_reason_code, render_page,
+    bind_pdfium_library, document_geometry, error_reason_code, render_page, DocumentGeometry,
+    GeometryOutcome, PageTarget, RenderOutcome,
 };
 use mirk_store::Store;
 use mirk_ui_model::reader_pages::{
-    CanvasBuffer, CanvasId, CleanupOutcome, DEFAULT_OVERSCAN, DEFAULT_WINDOW_PAGES, PageBox,
-    PageLayout, PageOwnership, PageRenderSnapshot, PageSession, PageSessionOptions, PageSize,
-    LayoutOptions, PageWindow, PageWindowOptions, ReaderHost, ScrollAnchor, anchor_at,
-    clamp_scale, fit_scale, offset_for_anchor, page_layout, page_window, with_page_size,
-    PAGE_STACK_PADDING,
+    anchor_at, clamp_scale, fit_scale, offset_for_anchor, page_layout, page_window, with_page_size,
+    CanvasBuffer, CanvasId, CleanupOutcome, LayoutOptions, PageBox, PageLayout, PageOwnership,
+    PageRenderSnapshot, PageSession, PageSessionOptions, PageSize, PageWindow, PageWindowOptions,
+    ReaderHost, ScrollAnchor, DEFAULT_OVERSCAN, DEFAULT_WINDOW_PAGES, PAGE_STACK_PADDING,
 };
 use mirk_ui_model::reader_progress::{PageRecorder, RecorderClock};
 use mirk_ui_model::reader_session::{ReadingSession, SessionFacts};
 use mirk_ui_model::window::{
-    FitRule, ReaderFit, ReaderZoom, WindowLayout, auto_fit_rule, encode_reader_zoom,
-    parse_reader_zoom, reader_wide_mode, reader_zoom,
+    auto_fit_rule, encode_reader_zoom, parse_reader_zoom, reader_wide_mode, reader_zoom, FitRule,
+    ReaderFit, ReaderZoom, WindowLayout,
 };
 
+use crate::actions::{ValueAction, WindowAction};
 use crate::popover::{self, PopoverKey};
 use crate::text_input::{
     FieldInput, FieldKey, FieldKeyAction, FieldLink, FieldPointerAction, FieldState,
@@ -87,7 +87,9 @@ const TURN_COOLDOWN_MS: u64 = 180;
 const ARROW_SCROLL_PX: f64 = 48.0;
 
 /// The percentage ladder the zoom menu offers, the same one the design has.
-const LADDER: [f64; 10] = [50.0, 70.0, 85.0, 100.0, 125.0, 150.0, 175.0, 200.0, 300.0, 400.0];
+const LADDER: [f64; 10] = [
+    50.0, 70.0, 85.0, 100.0, 125.0, 150.0, 175.0, 200.0, 300.0, 400.0,
+];
 
 /// The three fit rules the menu offers, in the order the reader meets them.
 const FITS: [ReaderFit; 3] = [ReaderFit::Page, ReaderFit::Width, ReaderFit::Auto];
@@ -164,7 +166,11 @@ pub fn reading_area(
     layout: WindowLayout,
     concentrating: bool,
 ) -> ReadingArea {
-    let bar = if concentrating { 0.0 } else { WINDOW_BAR_HEIGHT };
+    let bar = if concentrating {
+        0.0
+    } else {
+        WINDOW_BAR_HEIGHT
+    };
     let screen_height = (window_height - bar).max(0.0);
     let border = if concentrating { 0.0 } else { 1.0 };
     let footer = if concentrating { 0.0 } else { FOOTER_HEIGHT };
@@ -185,7 +191,11 @@ pub fn reading_area(
     let pad_start = if gutter > 0.0 { 0.0 } else { 20.0 };
     let usable = (inner_width - gutter).max(0.0);
     let field_width = usable.min(MEASURE);
-    let frame_max = if gutter > 0.0 { gutter + MEASURE } else { FRAME_MEASURE };
+    let frame_max = if gutter > 0.0 {
+        gutter + MEASURE
+    } else {
+        FRAME_MEASURE
+    };
     let frame_left = border + ((inner_width - frame_max).max(0.0)) / 2.0;
     let center_offset = ((usable - field_width) / 2.0).max(0.0);
     let column_left = if gutter > 0.0 {
@@ -217,7 +227,13 @@ pub fn resolved_fit_rule(rule: ReaderFit, layout: WindowLayout) -> FitRule {
 
 /// The key the fit effect remembers: everything a re-fit reacts to except the page sizes.
 fn fit_key(rule: ReaderFit, layout: WindowLayout, width: f64, height: f64) -> String {
-    format!("{}|{}|{:.2}x{:.2}", rule.as_str(), layout.as_str(), width, height)
+    format!(
+        "{}|{}|{:.2}x{:.2}",
+        rule.as_str(),
+        layout.as_str(),
+        width,
+        height
+    )
 }
 
 /// Whether the reader's scroll container may move itself under a wheel or touch gesture.
@@ -239,12 +255,11 @@ pub fn manual_scroll_allowed(rule: Option<FitRule>) -> bool {
 /// it, one below as well. The result is clamped to the interval where the whole page is visible and
 /// the offset stays inside the stack; a page the fit rule could not fit stays at the nearest valid
 /// offset rather than inventing one.
-pub fn fit_page_scroll_offset(
-    layout: &PageLayout,
-    page: u32,
-    viewport_height: f64,
-) -> Option<f64> {
-    let box_ = layout.boxes.iter().find(|candidate| candidate.page == page)?;
+pub fn fit_page_scroll_offset(layout: &PageLayout, page: u32, viewport_height: f64) -> Option<f64> {
+    let box_ = layout
+        .boxes
+        .iter()
+        .find(|candidate| candidate.page == page)?;
     if !viewport_height.is_finite() {
         return None;
     }
@@ -567,7 +582,7 @@ pub fn render_page_on_worker(document: &Path, page: u32, width: u32) -> Result<P
             // GPUI's image cache stores BGRA (`decode_static_image_from_decoder` swaps R and B); doing
             // it here keeps the pixel pass off the UI thread and hands the texture builder an owned
             // buffer with no second copy.
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             Ok(PagePixels {
@@ -589,7 +604,9 @@ pub fn texture_from_pixels(pixels: PagePixels) -> Option<std::sync::Arc<RenderIm
         return None;
     }
     let buffer = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra)?;
-    Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+    Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(
+        buffer,
+    )])))
 }
 
 /// One page render the model started and the shell must run on a worker.
@@ -857,7 +874,11 @@ pub enum BookkeepingWrite {
     /// The quiet-period recorder committed one zero-based page.
     Page { id: i64, page: u32 },
     /// The reader chose a zoom for this page, or closed after choosing one.
-    Zoom { id: i64, page: u32, zoom: ReaderZoom },
+    Zoom {
+        id: i64,
+        page: u32,
+        zoom: ReaderZoom,
+    },
     /// The reading session finished; its visits travel inside the facts.
     Session { id: i64, facts: SessionFacts },
 }
@@ -895,7 +916,10 @@ impl RecorderClock for DeadlineClock {
     }
 
     fn clear_timeout(&mut self, handle: u64) {
-        if self.pending.is_some_and(|(scheduled, _)| scheduled == handle) {
+        if self
+            .pending
+            .is_some_and(|(scheduled, _)| scheduled == handle)
+        {
             self.pending = None;
         }
     }
@@ -965,10 +989,7 @@ impl Bookkeeping {
     }
 
     /// The bookkeeping over an injected recorder clock and session clock, for tests.
-    pub fn with_clock_and_now(
-        clock: Box<dyn BookkeepingClock>,
-        now: Rc<dyn Fn() -> i64>,
-    ) -> Self {
+    pub fn with_clock_and_now(clock: Box<dyn BookkeepingClock>, now: Rc<dyn Fn() -> i64>) -> Self {
         Self {
             id: None,
             last_page: None,
@@ -1065,7 +1086,9 @@ impl Bookkeeping {
                 .push(BookkeepingWrite::Zoom { id, page, zoom });
         }
         {
-            let Self { recorder, clock, .. } = self;
+            let Self {
+                recorder, clock, ..
+            } = self;
             if let Some(recorder) = recorder.as_mut() {
                 let recorder_clock: &mut dyn RecorderClock = &mut **clock;
                 recorder.flush(recorder_clock);
@@ -1566,7 +1589,9 @@ impl Reader {
     pub fn current_zoom(&self) -> ReaderZoom {
         match self.pinned {
             Some(value) => ReaderZoom::Percent { value },
-            None => ReaderZoom::Fit { rule: self.fit_mode },
+            None => ReaderZoom::Fit {
+                rule: self.fit_mode,
+            },
         }
     }
 
@@ -1578,7 +1603,11 @@ impl Reader {
 
     /// Brings the page view in step with the window: fit, resume, jump, the visible window, its
     /// canvases and the render queue. Answers the page renders the shell must start on workers.
-    pub fn sync(&mut self, viewport: gpui::Size<gpui::Pixels>, layout: WindowLayout) -> Vec<RenderRequest> {
+    pub fn sync(
+        &mut self,
+        viewport: gpui::Size<gpui::Pixels>,
+        layout: WindowLayout,
+    ) -> Vec<RenderRequest> {
         self.window_layout = layout;
         self.area = reading_area(
             viewport.width.to_f64(),
@@ -1653,7 +1682,12 @@ impl Reader {
         // The fit rule in force, re-applied whenever it or the area changes.
         if let Some(rule) = doc.fit_rule {
             if doc.viewport_width > 0.0 && doc.viewport_height > 0.0 {
-                let key = fit_key(rule, self.window_layout, doc.viewport_width, doc.viewport_height);
+                let key = fit_key(
+                    rule,
+                    self.window_layout,
+                    doc.viewport_width,
+                    doc.viewport_height,
+                );
                 if doc.fitted_for.as_deref() != Some(key.as_str()) {
                     let resolved = resolved_fit_rule(rule, self.window_layout);
                     if let Some(fitted) = fit_scale(
@@ -1843,7 +1877,8 @@ impl Reader {
             doc.fitted_for = None;
         }
         let zoom = self.current_zoom();
-        self.bookkeeping.zoom_chosen(self.id, self.current_page, zoom);
+        self.bookkeeping
+            .zoom_chosen(self.id, self.current_page, zoom);
     }
 
     /// Applies a named percentage; a percentage is an instruction, not a hint.
@@ -1858,7 +1893,8 @@ impl Reader {
             doc.apply_scale(value / 100.0);
         }
         let zoom = self.current_zoom();
-        self.bookkeeping.zoom_chosen(self.id, self.current_page, zoom);
+        self.bookkeeping
+            .zoom_chosen(self.id, self.current_page, zoom);
     }
 
     /// Opens the bar's page field.
@@ -1993,7 +2029,10 @@ impl Reader {
     }
 
     fn viewport_height(&self) -> f64 {
-        self.doc.as_ref().map(|doc| doc.viewport_height).unwrap_or(0.0)
+        self.doc
+            .as_ref()
+            .map(|doc| doc.viewport_height)
+            .unwrap_or(0.0)
     }
 
     fn scroll_top(&self) -> f64 {
@@ -2062,39 +2101,39 @@ pub fn zoom_button_label(reader: &Reader, t: &Translate) -> String {
 /// What the reader's controls do in the shell, as closures over the shell entity.
 pub struct ReaderActions {
     /// Back control: leaves concentration first, then the reader for its origin screen.
-    pub close: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub close: WindowAction,
     /// Opens the document with the system's own viewer when the reader cannot lay it out.
-    pub fallback: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub fallback: WindowAction,
     /// Opens or closes the zoom menu.
-    pub zoom_toggle: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub zoom_toggle: WindowAction,
     /// One keystroke in the open zoom menu (T15).
-    pub zoom_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
+    pub zoom_key: ValueAction<PopoverKey>,
     /// Applies one fit rule.
-    pub choose_fit: Rc<dyn Fn(ReaderFit, &mut Window, &mut App)>,
+    pub choose_fit: ValueAction<ReaderFit>,
     /// Pins one percentage.
-    pub choose_percent: Rc<dyn Fn(f64, &mut Window, &mut App)>,
+    pub choose_percent: ValueAction<f64>,
     /// Enters concentration (and real fullscreen).
-    pub concentrate: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub concentrate: WindowAction,
     /// Leaves concentration (and real fullscreen).
-    pub leave_concentration: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub leave_concentration: WindowAction,
     /// The pointer moved: reveal the way out of concentration.
-    pub pointer_moved: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub pointer_moved: WindowAction,
     /// Opens the bar's page field and focuses it.
-    pub jump_open: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub jump_open: WindowAction,
     /// Focuses the open page field without clearing what is typed (T15).
-    pub jump_focus: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub jump_focus: WindowAction,
     /// One keystroke in the page field.
     pub jump_key: FieldKeyAction,
     /// One pointer gesture in the page field (T15).
     pub jump_pointer: FieldPointerAction,
     /// One reader key (keys that page or scroll the pages).
-    pub key: Rc<dyn Fn(ReaderKey, &mut Window, &mut App)>,
+    pub key: ValueAction<ReaderKey>,
     /// One wheel gesture's vertical delta in pixels.
-    pub wheel: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    pub wheel: ValueAction<f32>,
     /// The reader did something: a key, a click, a scroll.
-    pub interact: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub interact: WindowAction,
     /// Tries one failed page again.
-    pub retry: Rc<dyn Fn(u32, &mut Window, &mut App)>,
+    pub retry: ValueAction<u32>,
 }
 
 /// Renders the reader screen: the state while opening or failed, or the pages and their chrome.
@@ -2116,7 +2155,10 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
         .w_full()
         .when(concentrating, |screen| screen.bg(transparent_black()))
         .when(!concentrating, |screen| {
-            screen.bg(theme::surface()).border_1().border_color(theme::line())
+            screen
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::line())
         })
         .when(concentrating, |screen| screen.rounded(px(0.0)))
         .when(!concentrating, |screen| screen.rounded(theme::r_lg()))
@@ -2161,10 +2203,7 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
 }
 
 /// The centred state block: a sentence, and optionally the fallback button.
-fn state_box(
-    message: String,
-    fallback: Option<(String, Rc<dyn Fn(&mut Window, &mut App)>)>,
-) -> AnyElement {
+fn state_box(message: String, fallback: Option<(String, WindowAction)>) -> AnyElement {
     let mut block = div()
         .flex()
         .flex_1()
@@ -2249,7 +2288,12 @@ fn render_ready(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyEl
 }
 
 /// The scrolling surface: a stack as tall as the layout, with a slot for each page in the window.
-fn scroller(reader: &Reader, doc: &Document, layout: &PageLayout, actions: &ReaderActions) -> AnyElement {
+fn scroller(
+    reader: &Reader,
+    doc: &Document,
+    layout: &PageLayout,
+    actions: &ReaderActions,
+) -> AnyElement {
     let area = reader.area;
     let stack_left = area.column_left + ((area.column_width - layout.width).max(0.0) / 2.0);
 
@@ -2314,12 +2358,7 @@ fn page_slot(
 
     if let Some(image) = doc.image(box_.page) {
         return slot
-            .child(
-                img(image)
-                    .w_full()
-                    .h_full()
-                    .object_fit(ObjectFit::Fill),
-            )
+            .child(img(image).w_full().h_full().object_fit(ObjectFit::Fill))
             .into_any_element();
     }
 
@@ -2399,12 +2438,7 @@ fn page_slot(
 }
 
 /// The vertical gutter: the page number, the rail and the document's length.
-fn gutter(
-    reader: &Reader,
-    area: ReadingArea,
-    auto_mode: bool,
-    percent: Option<u32>,
-) -> AnyElement {
+fn gutter(reader: &Reader, area: ReadingArea, auto_mode: bool, percent: Option<u32>) -> AnyElement {
     let rail_height = if auto_mode { 300.0 } else { 180.0 };
     let filled = ((percent.unwrap_or(0) as f64 / 100.0) * rail_height).max(0.0) as f32;
     let page_size = if auto_mode { 18.0 } else { 15.0 };
@@ -2415,7 +2449,11 @@ fn gutter(
         .items_center()
         .gap(px(4.0))
         .text_size(px(total_size as f32))
-        .text_color(if auto_mode { theme::fg() } else { theme::fg_muted() });
+        .text_color(if auto_mode {
+            theme::fg()
+        } else {
+            theme::fg_muted()
+        });
     match reader.total {
         Some(total_pages) => {
             total = total.child(SharedString::from(total_pages.to_string()));
@@ -2588,7 +2626,11 @@ pub fn view_controls(
                 .px(theme::space_2())
                 .rounded(theme::r_sm())
                 .text_size(theme::text_xs())
-                .text_color(if selected { theme::fg() } else { theme::fg_muted() })
+                .text_color(if selected {
+                    theme::fg()
+                } else {
+                    theme::fg_muted()
+                })
                 .cursor_pointer()
                 .aria_selected(highlighted)
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
@@ -2609,13 +2651,7 @@ pub fn view_controls(
             }
             menu = menu.child(row);
         }
-        menu = menu.child(
-            div()
-                .h(px(1.0))
-                .my(px(6.0))
-                .mx(px(8.0))
-                .bg(theme::line()),
-        );
+        menu = menu.child(div().h(px(1.0)).my(px(6.0)).mx(px(8.0)).bg(theme::line()));
         for (offset, value) in LADDER.into_iter().enumerate() {
             let selected = reader.pinned == Some(value);
             let highlighted = reader.zoom_highlight == Some(FITS.len() + offset);
@@ -2629,16 +2665,17 @@ pub fn view_controls(
                 .px(theme::space_2())
                 .rounded(theme::r_sm())
                 .text_size(theme::text_xs())
-                .text_color(if selected { theme::fg() } else { theme::fg_muted() })
+                .text_color(if selected {
+                    theme::fg()
+                } else {
+                    theme::fg_muted()
+                })
                 .cursor_pointer()
                 .aria_selected(highlighted)
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_event, window, cx| choose(value, window, cx))
-                .child(SharedString::from(format!(
-                    "{} %",
-                    format_percent(value)
-                )));
+                .child(SharedString::from(format!("{} %", format_percent(value))));
             if highlighted {
                 row = row.bg(theme::surface_2());
             }
@@ -2710,8 +2747,12 @@ fn concentration_pill(reader: &Reader, t: Translate, actions: &ReaderActions) ->
             .border_color(theme::glass_border())
             .rounded(theme::r_full())
             .bg(theme::canvas())
-            .shadow(vec![gpui::BoxShadow::new(px(0.0), px(10.0), gpui::rgba(0x00000073).into())
-                .blur_radius(px(30.0))])
+            .shadow(vec![gpui::BoxShadow::new(
+                px(0.0),
+                px(10.0),
+                gpui::rgba(0x00000073).into(),
+            )
+            .blur_radius(px(30.0))])
             .text_size(px(12.0))
             .text_color(theme::fg_muted())
             .occlude()
@@ -2796,10 +2837,7 @@ mod tests {
         assert_eq!(narrow.column_left, 21.0);
         assert_eq!(narrow.column_width, 634.0 - 2.0 - 20.0 - 20.0);
         // The scroller is the screen less the bar, borders and footer.
-        assert_eq!(
-            narrow.body_height,
-            844.0 - 44.0 - 2.0 - 38.0
-        );
+        assert_eq!(narrow.body_height, 844.0 - 44.0 - 2.0 - 38.0);
     }
 
     #[test]
@@ -2841,7 +2879,12 @@ mod tests {
     #[test]
     fn a_fitted_page_stays_wholly_inside_the_viewport() {
         let sizes: Vec<Option<PageSize>> = (0..4)
-            .map(|_| Some(PageSize { width: 210.0, height: 297.0 }))
+            .map(|_| {
+                Some(PageSize {
+                    width: 210.0,
+                    height: 297.0,
+                })
+            })
             .collect();
         let width = 600.0;
         let height = 800.0;
@@ -2853,12 +2896,16 @@ mod tests {
         )
         .expect("the pages lay out");
         for box_ in &layout.boxes {
-            let offset = fit_page_scroll_offset(&layout, box_.page, height)
-                .expect("the page exists");
+            let offset =
+                fit_page_scroll_offset(&layout, box_.page, height).expect("the page exists");
             let top = box_.top - offset;
             let bottom = box_.top + box_.height - offset;
             assert!(top >= -0.001, "page {} starts at {top}", box_.page);
-            assert!(bottom <= height + 0.001, "page {} ends at {bottom}", box_.page);
+            assert!(
+                bottom <= height + 0.001,
+                "page {} ends at {bottom}",
+                box_.page
+            );
             assert!(
                 offset >= 0.0 && offset <= (layout.height - height).max(0.0) + 0.001,
                 "page {} offset {offset} inside the stack",
@@ -3001,7 +3048,10 @@ mod tests {
         assert_eq!(zoom_label(Some(150.0), ReaderFit::Auto, &t), "150 %");
         assert_eq!(zoom_label(Some(85.5), ReaderFit::Auto, &t), "85.5 %");
         let es = mirk_i18n::Locale::Es.translate();
-        assert_eq!(zoom_label(None, ReaderFit::Page, &es), "Ajustar a la página");
+        assert_eq!(
+            zoom_label(None, ReaderFit::Page, &es),
+            "Ajustar a la página"
+        );
     }
 
     #[test]
@@ -3025,16 +3075,31 @@ mod tests {
         };
         assert_eq!(page_condition(&snapshot, 1), PageCondition::Drawn);
         assert_eq!(page_condition(&snapshot, 2), PageCondition::Drawing);
-        assert_eq!(page_condition(&snapshot, 3), PageCondition::Failed("broken"));
+        assert_eq!(
+            page_condition(&snapshot, 3),
+            PageCondition::Failed("broken")
+        );
         assert_eq!(page_condition(&snapshot, 4), PageCondition::Waiting);
     }
 
     #[test]
     fn reads_the_keys_the_reader_answers_and_ignores_chords() {
-        assert_eq!(reader_key(&pressed("escape", None)), Some(ReaderKey::Escape));
-        assert_eq!(reader_key(&pressed("pagedown", None)), Some(ReaderKey::PageDown));
-        assert_eq!(reader_key(&pressed("pageup", None)), Some(ReaderKey::PageUp));
-        assert_eq!(reader_key(&pressed("down", None)), Some(ReaderKey::ArrowDown));
+        assert_eq!(
+            reader_key(&pressed("escape", None)),
+            Some(ReaderKey::Escape)
+        );
+        assert_eq!(
+            reader_key(&pressed("pagedown", None)),
+            Some(ReaderKey::PageDown)
+        );
+        assert_eq!(
+            reader_key(&pressed("pageup", None)),
+            Some(ReaderKey::PageUp)
+        );
+        assert_eq!(
+            reader_key(&pressed("down", None)),
+            Some(ReaderKey::ArrowDown)
+        );
         assert_eq!(reader_key(&pressed("up", None)), Some(ReaderKey::ArrowUp));
         assert_eq!(reader_key(&pressed("home", None)), Some(ReaderKey::Home));
         assert_eq!(reader_key(&pressed("end", None)), Some(ReaderKey::End));
@@ -3061,7 +3126,10 @@ mod tests {
             bgra: vec![1, 2, 3, 255, 4, 5, 6, 255],
         })
         .expect("a 2x1 buffer is an image");
-        assert_eq!(pixels.size(0), gpui::size(gpui::DevicePixels(2), gpui::DevicePixels(1)));
+        assert_eq!(
+            pixels.size(0),
+            gpui::size(gpui::DevicePixels(2), gpui::DevicePixels(1))
+        );
         assert_eq!(
             pixels.as_bytes(0),
             Some([1u8, 2, 3, 255, 4, 5, 6, 255].as_slice())
@@ -3201,14 +3269,23 @@ mod tests {
         let pixels = render_page_on_worker(&document, 1, 150).expect("page one renders");
         // A Width target keeps the page's aspect ratio: 150 px wide, 200 tall.
         assert_eq!(pixels.width, 150);
-        assert!(pixels.height == 200 || pixels.height == 199, "height {}", pixels.height);
+        assert!(
+            pixels.height == 200 || pixels.height == 199,
+            "height {}",
+            pixels.height
+        );
         assert_eq!(
             pixels.bgra.len(),
             pixels.width as usize * pixels.height as usize * 4
         );
         // Page one is solid blue (0 0 1 rg): BGRA has blue first, then green and red at zero.
-        let index = (pixels.height as usize / 2 * pixels.width as usize + pixels.width as usize / 2) * 4;
-        assert!(pixels.bgra[index] > 200, "blue channel {}", pixels.bgra[index]);
+        let index =
+            (pixels.height as usize / 2 * pixels.width as usize + pixels.width as usize / 2) * 4;
+        assert!(
+            pixels.bgra[index] > 200,
+            "blue channel {}",
+            pixels.bgra[index]
+        );
         assert_eq!(pixels.bgra[index + 1], 0);
         assert_eq!(pixels.bgra[index + 2], 0);
         assert_eq!(pixels.bgra[index + 3], 255);
@@ -3216,7 +3293,10 @@ mod tests {
         let texture = texture_from_pixels(pixels).expect("the render becomes a texture");
         assert_eq!(
             texture.size(0),
-            gpui::size(gpui::DevicePixels(150), gpui::DevicePixels(texture.size(0).height.0))
+            gpui::size(
+                gpui::DevicePixels(150),
+                gpui::DevicePixels(texture.size(0).height.0)
+            )
         );
     }
 
@@ -3282,7 +3362,11 @@ mod tests {
         doc.host.borrow_mut().ensure_canvases(&[1]);
         doc.session.set_view(&[1], 1.0).expect("apply the window");
         let mut requests = doc.drain();
-        assert_eq!(requests.len(), 1, "one page in the window, one draw requested");
+        assert_eq!(
+            requests.len(),
+            1,
+            "one page in the window, one draw requested"
+        );
         let request = requests.remove(0);
         assert_eq!(request.page, 1);
         // Either acquisition answers the page's own size or the draw waits; the answer is already
@@ -3292,8 +3376,14 @@ mod tests {
 
         let more = doc.settle_render(request.render_id, request.canvas, one_pixel());
         assert!(more.is_empty());
-        assert!(doc.snapshot.drawn.contains(&1), "the model marks the page drawn");
-        assert!(doc.image(1).is_some(), "the canvas holds the page's texture");
+        assert!(
+            doc.snapshot.drawn.contains(&1),
+            "the model marks the page drawn"
+        );
+        assert!(
+            doc.image(1).is_some(),
+            "the canvas holds the page's texture"
+        );
 
         // The window moves on: the model releases the drawn canvas, which clears its texture, and the
         // slot leaves with the page.
@@ -3302,10 +3392,14 @@ mod tests {
         let requests = doc.drain();
         doc.snapshot = doc.session.snapshot();
         doc.host.borrow_mut().retain_pages(&[2]);
-        assert_eq!(requests.len(), 1, "the newly visible page asks for its draw");
+        assert_eq!(
+            requests.len(),
+            1,
+            "the newly visible page asks for its draw"
+        );
         assert_eq!(requests[0].page, 2);
         assert!(doc.image(1).is_none(), "eviction frees the page's texture");
-        assert!(doc.host.borrow().canvases.get(&1).is_none());
+        assert!(!doc.host.borrow().canvases.contains_key(&1));
     }
 
     #[test]
@@ -3451,10 +3545,19 @@ mod tests {
 
         book.page_reported(7, 1);
         clock.advance(1000);
-        book.closed(7, 1, ReaderZoom::Fit { rule: ReaderFit::Page });
+        book.closed(
+            7,
+            1,
+            ReaderZoom::Fit {
+                rule: ReaderFit::Page,
+            },
+        );
 
         let writes = book.take_writes();
-        assert_eq!(writes.first(), Some(&BookkeepingWrite::Page { id: 7, page: 1 }));
+        assert_eq!(
+            writes.first(),
+            Some(&BookkeepingWrite::Page { id: 7, page: 1 })
+        );
         let facts = match writes.get(1) {
             Some(BookkeepingWrite::Session { id, facts }) => {
                 assert_eq!(*id, 7);
@@ -3466,7 +3569,11 @@ mod tests {
         assert_eq!(facts.ended_at, (start + 2000) / 1000);
         assert_eq!(facts.active_ms, 2000);
         assert_eq!(
-            facts.visits.iter().map(|visit| visit.page).collect::<Vec<_>>(),
+            facts
+                .visits
+                .iter()
+                .map(|visit| visit.page)
+                .collect::<Vec<_>>(),
             vec![0, 1]
         );
         assert!(book.take_writes().is_empty());
@@ -3510,7 +3617,13 @@ mod tests {
         now.set(start + 70_000);
         book.set_active(true);
         now.set(start + 75_000);
-        book.closed(7, 0, ReaderZoom::Fit { rule: ReaderFit::Page });
+        book.closed(
+            7,
+            0,
+            ReaderZoom::Fit {
+                rule: ReaderFit::Page,
+            },
+        );
 
         let facts = book
             .take_writes()
@@ -3648,7 +3761,13 @@ mod tests {
         book.page_reported(id, 32);
         clock.advance(1200);
         book.timeout_elapsed();
-        book.closed(id, 32, ReaderZoom::Fit { rule: ReaderFit::Auto });
+        book.closed(
+            id,
+            32,
+            ReaderZoom::Fit {
+                rule: ReaderFit::Auto,
+            },
+        );
         for write in book.take_writes() {
             apply_bookkeeping_write(&store, write);
         }

@@ -6,7 +6,7 @@
 //! marked current comes from `navbar_screen(view)` — never from a per-screen guess, so a category list
 //! keeps Inicio marked and the suggestions queue keeps Biblioteca marked.
 
-use gpui::{App, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{div, prelude::*, px, svg, App, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_ui_model::screens::{navbar_screen, screen_label, Screen, View, SCREENS};
 use mirk_ui_model::window::NavMode;
@@ -87,7 +87,11 @@ pub fn render(
             .rounded(theme::r_md())
             .aria_label(SharedString::from(label.clone()))
             .aria_selected(is_active)
-            .text_color(if is_active { theme::fg() } else { theme::fg_subtle() })
+            .text_color(if is_active {
+                theme::fg()
+            } else {
+                theme::fg_subtle()
+            })
             .font_weight(theme::weight_medium())
             .when(is_active, |item| item.bg(theme::nav_active_fill()))
             .hover(move |style| {
@@ -131,19 +135,17 @@ pub fn render(
         };
 
         item = item
-            .child(
-                div().flex_none().child({
-                    let glyph = svg()
-                        .data(icon_for(destination))
-                        .size(px(icon_size))
-                        .text_color(icon_color);
-                    if is_active {
-                        glyph
-                    } else {
-                        glyph.group_hover(icon_group, |style| style.text_color(theme::fg()))
-                    }
-                }),
-            )
+            .child(div().flex_none().child({
+                let glyph = svg()
+                    .data(icon_for(destination))
+                    .size(px(icon_size))
+                    .text_color(icon_color);
+                if is_active {
+                    glyph
+                } else {
+                    glyph.group_hover(icon_group, |style| style.text_color(theme::fg()))
+                }
+            }))
             .child(
                 div()
                     .min_w(px(0.0))

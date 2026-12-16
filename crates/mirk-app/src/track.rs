@@ -468,10 +468,8 @@ fn with_swept_reading_time(
     history: Option<&RecentDocuments>,
     now: Option<i64>,
 ) -> Option<StoredProgress> {
-    let observed = credible_reading_time(
-        history.and_then(|documents| documents.read_at(path)),
-        now,
-    );
+    let observed =
+        credible_reading_time(history.and_then(|documents| documents.read_at(path)), now);
     // A stored time from the future is not a reading, so it must not block a credible one: that is the
     // healing a previous build relied on, kept.
     let known = credible_reading_time(stored, now);
@@ -1314,9 +1312,8 @@ mod tests {
         assert_eq!(written.read_at, Some(300));
 
         // A stored time from the future is not a reading, so it cannot block a credible one.
-        let healed =
-            with_swept_reading_time(position(12), path, Some(1_800_000_000), dated, now)
-                .expect("the moved clock does not silence a real observation");
+        let healed = with_swept_reading_time(position(12), path, Some(1_800_000_000), dated, now)
+            .expect("the moved clock does not silence a real observation");
         assert_eq!(healed.read_at, Some(300));
     }
 

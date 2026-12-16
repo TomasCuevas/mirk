@@ -17,13 +17,14 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId, KeyDownEvent,
-    LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString,
-    ShapedLine, Stateful, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div,
-    fill, point, prelude::*, px, relative, size,
+    div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem, Context,
+    DispatchPhase, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Stateful,
+    Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 
+use crate::actions::AppValueAction;
 use crate::theme;
 
 /// What one keystroke means for a single-line field.
@@ -79,8 +80,9 @@ pub enum FieldKey {
 /// (AltGr types `@` and the like on layouts that need it).
 pub fn field_key(event: &KeyDownEvent) -> FieldKey {
     let modifiers = event.keystroke.modifiers;
-    let command =
-        (modifiers.control || modifiers.platform) && !modifiers.alt && !event.prefer_character_input;
+    let command = (modifiers.control || modifiers.platform)
+        && !modifiers.alt
+        && !event.prefer_character_input;
     if command {
         return match event.keystroke.key.as_str() {
             "a" => FieldKey::SelectAll,
@@ -606,10 +608,7 @@ impl FieldState {
                 let to = snap(text, range.start.max(range.end));
                 from..to
             }
-            None => self
-                .marked
-                .take()
-                .unwrap_or_else(|| self.selected.clone()),
+            None => self.marked.take().unwrap_or_else(|| self.selected.clone()),
         }
     }
 
@@ -663,7 +662,7 @@ pub struct FieldLink {
     /// Reads the field as it stands now.
     pub read: Rc<dyn Fn(&App) -> FieldSnapshot>,
     /// Applies one platform text-input edit to the screen's field and asks it to redraw.
-    pub apply: Rc<dyn Fn(FieldImeOp, &mut App)>,
+    pub apply: AppValueAction<FieldImeOp>,
 }
 
 /// Routes one keystroke through a field when it is a clipboard key, using the application's
@@ -729,12 +728,7 @@ pub fn offset_from_utf16(text: &str, offset: usize) -> usize {
 /// Zero while the text fits or the caret is at the start; otherwise the smallest shift that keeps
 /// the caret within `viewport`, never past the end of `text_width`.
 ///
-pub fn scroll_for_caret(
-    caret_x: f32,
-    viewport: f32,
-    text_width: f32,
-    caret_width: f32,
-) -> f32 {
+pub fn scroll_for_caret(caret_x: f32, viewport: f32, text_width: f32, caret_width: f32) -> f32 {
     let furthest = (text_width - viewport).max(0.0);
     (caret_x + caret_width - viewport).clamp(0.0, furthest)
 }
@@ -844,7 +838,8 @@ impl FieldInput {
 
     /// The caret offset of the character nearest one point of the window.
     fn offset_for_position(&self, position: Point<Pixels>) -> usize {
-        let (Some(line), Some(bounds)) = (self.last_line.as_ref(), self.last_bounds.as_ref()) else {
+        let (Some(line), Some(bounds)) = (self.last_line.as_ref(), self.last_bounds.as_ref())
+        else {
             return 0;
         };
         line.closest_index_for_x(position.x - bounds.left() + self.last_scroll)
@@ -1027,11 +1022,7 @@ impl EntityInputHandler for FieldInput {
         window.notify_text_selection_changed(&self.focus);
     }
 
-    fn text_length_utf16(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<usize> {
+    fn text_length_utf16(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
         Some(self.snapshot(cx).text.encode_utf16().count())
     }
 
@@ -1102,7 +1093,10 @@ impl Element for FieldElement {
         // screen set itself is flattened here too, because a shaped line may hold no break.
         let (display, color) = if self.value.is_empty() {
             match self.placeholder.as_ref() {
-                Some(text) => (SharedString::from(one_line(text)), theme::fg_subtle().into()),
+                Some(text) => (
+                    SharedString::from(one_line(text)),
+                    theme::fg_subtle().into(),
+                ),
                 None => (SharedString::default(), style.color),
             }
         } else {
@@ -1399,9 +1393,18 @@ mod tests {
 
     #[test]
     fn reads_the_characters_the_reader_types() {
-        assert_eq!(field_key(&pressed("a", Some("a"))), FieldKey::Insert("a".into()));
-        assert_eq!(field_key(&pressed("space", Some(" "))), FieldKey::Insert(" ".into()));
-        assert_eq!(field_key(&pressed("e", Some("é"))), FieldKey::Insert("é".into()));
+        assert_eq!(
+            field_key(&pressed("a", Some("a"))),
+            FieldKey::Insert("a".into())
+        );
+        assert_eq!(
+            field_key(&pressed("space", Some(" "))),
+            FieldKey::Insert(" ".into())
+        );
+        assert_eq!(
+            field_key(&pressed("e", Some("é"))),
+            FieldKey::Insert("é".into())
+        );
     }
 
     #[test]
@@ -1458,7 +1461,11 @@ mod tests {
         assert_eq!(text, "abc");
         let mut empty = String::new();
         let mut edit = FieldState::new();
-        assert!(!apply_field_key(&mut empty, &mut edit, &FieldKey::Backspace));
+        assert!(!apply_field_key(
+            &mut empty,
+            &mut edit,
+            &FieldKey::Backspace
+        ));
         assert!(empty.is_empty());
     }
 
@@ -1916,10 +1923,7 @@ mod tests {
     #[test]
     fn the_filter_states_what_a_field_keeps_of_one_insertion() {
         assert_eq!(FieldFilter::Text.keep("Mirk"), Some("Mirk".to_string()));
-        assert_eq!(
-            FieldFilter::Text.keep("a\nb\tc"),
-            Some("a b c".to_string())
-        );
+        assert_eq!(FieldFilter::Text.keep("a\nb\tc"), Some("a b c".to_string()));
         assert_eq!(FieldFilter::Text.keep("\u{7}"), None);
         assert_eq!(FieldFilter::Digits.keep("p. 12"), Some("12".to_string()));
         assert_eq!(FieldFilter::Digits.keep("none"), None);

@@ -15,8 +15,8 @@ use mirk_library_model::library::{
 use mirk_library_model::suggestions::{self, DetectorBelief, Suggestion};
 use mirk_store::Store;
 use mirk_ui_model::screens::{
-    category_title, hash_for_view, reader_origin, settings_section_title,
-    view_from_hash, FolderRemoval, ReaderOrigin, Screen, View, WatchedFolder,
+    category_title, hash_for_view, reader_origin, settings_section_title, view_from_hash,
+    FolderRemoval, ReaderOrigin, Screen, View, WatchedFolder,
 };
 use mirk_ui_model::update::UpdateState;
 use mirk_ui_model::window::{
@@ -332,9 +332,7 @@ impl AppState {
             return false;
         }
         if next != WindowLayout::Auto {
-            if let Err(error) =
-                store.set_setting(mirk_app::layout::PRESET_SETTING, next.as_str())
-            {
+            if let Err(error) = store.set_setting(mirk_app::layout::PRESET_SETTING, next.as_str()) {
                 eprintln!("the window preset could not be stored: {error}");
             }
         }
@@ -540,10 +538,7 @@ pub(crate) fn entry_from_view(view: commands::LibraryEntryView) -> LibraryEntry 
         progress: view.progress.map(progress_from_view),
         cover_page: view.cover_page,
         cover_image: view.cover_image,
-        cover_source: view
-            .cover_source
-            .as_deref()
-            .and_then(cover_source_from_str),
+        cover_source: view.cover_source.as_deref().and_then(cover_source_from_str),
     }
 }
 
@@ -838,10 +833,7 @@ mod tests {
         assert_eq!(titles[0], ["Reading", "Forgotten"]);
         assert_eq!(titles[1], ["Done"]);
         assert_eq!(titles[2], ["Forgotten"]);
-        assert_eq!(
-            state.category_items(HomeCategory::Finished, now).len(),
-            1
-        );
+        assert_eq!(state.category_items(HomeCategory::Finished, now).len(), 1);
     }
 
     #[test]
@@ -871,7 +863,12 @@ mod tests {
         assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(0));
 
         // No store is the outside-the-shell failure, never a recorded decision.
-        state.run_decision(None, 99, true, "Not running in the desktop shell.".to_string());
+        state.run_decision(
+            None,
+            99,
+            true,
+            "Not running in the desktop shell.".to_string(),
+        );
         assert_eq!(
             state.suggestion_decision_error.as_deref(),
             Some("Not running in the desktop shell.")
@@ -892,12 +889,19 @@ mod tests {
         assert!(state.suggestions_enabled, "nothing stored reads as on");
         assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
         state.navigate(View::Suggestions);
-        assert_eq!(state.view, View::Suggestions, "the route is reachable while on");
+        assert_eq!(
+            state.view,
+            View::Suggestions,
+            "the route is reachable while on"
+        );
 
         state.choose_suggestions_enabled(Some(&store), false);
         assert!(!state.suggestions_enabled);
         assert!(!commands::get_suggestions_enabled(&store).expect("read"));
-        assert!(state.suggestions.is_none(), "the queue is cleared from state");
+        assert!(
+            state.suggestions.is_none(),
+            "the queue is cleared from state"
+        );
         assert_eq!(state.view, View::Screen(Screen::Library));
         assert_eq!(state.hash, hash_for_view(View::Screen(Screen::Library)));
         state.navigate(View::Suggestions);
