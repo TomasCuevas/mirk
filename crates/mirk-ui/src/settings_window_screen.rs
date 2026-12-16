@@ -159,7 +159,7 @@ pub fn render(
                     .gap(px(4.0))
                     .text_size(theme::text_xs())
                     .text_color(theme::brand())
-                    .child(svg().data(ICON_CHECK).size(px(12.0)))
+                    .child(svg().data(ICON_CHECK).size(px(12.0)).text_color(theme::brand()))
                     .child(SharedString::from(t.get("settings.window.inUse"))),
             );
         }

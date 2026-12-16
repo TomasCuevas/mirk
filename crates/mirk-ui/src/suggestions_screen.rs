@@ -271,6 +271,7 @@ pub fn render(
         .child(
             div()
                 .id("suggestions-back")
+                .group("suggestions-back-icon")
                 .flex()
                 .flex_none()
                 .self_start()
@@ -288,7 +289,15 @@ pub fn render(
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
                 .aria_label(SharedString::from(back_label))
                 .on_click(move |_event, window, cx| back(window, cx))
-                .child(svg().data(ICON_BACK).size(px(13.0)))
+                .child(
+                    svg()
+                        .data(ICON_BACK)
+                        .size(px(13.0))
+                        .text_color(theme::fg_muted())
+                        .group_hover("suggestions-back-icon", |style| {
+                            style.text_color(theme::fg())
+                        }),
+                )
                 .child(SharedString::from(back_text)),
         )
         .child(heading(&t));

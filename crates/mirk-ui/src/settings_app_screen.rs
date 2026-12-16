@@ -180,9 +180,12 @@ pub fn render(
         .flex()
         .flex_col()
         .w_full()
-        .child(div().mb(px(8.0)).child(back_button(&t, move |window, cx| {
-            back(window, cx)
-        })))
+        .child(
+            div()
+                .mb(px(8.0))
+                .self_start()
+                .child(back_button(&t, move |window, cx| back(window, cx))),
+        )
         .child(div().mb(px(14.0)).child(heading(settings_section_title(SettingsSection::App, &t))))
         .child(rows)
         .into_any_element()

@@ -312,7 +312,7 @@ pub fn render(
                     .whitespace_nowrap()
                     .child(SharedString::from(t.get("home.openCategory"))),
             )
-            .child(svg().data(ICON_ARROW_RIGHT).size(px(12.0)));
+            .child(svg().data(ICON_ARROW_RIGHT).size(px(12.0)).text_color(theme::fg()));
 
         let head = div()
             .flex()

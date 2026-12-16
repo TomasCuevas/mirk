@@ -496,6 +496,7 @@ pub fn modals(
         title_row = title_row.child(
             div()
                 .id("editor-restore")
+                .group("editor-restore-icon")
                 .flex_none()
                 .flex()
                 .items_center()
@@ -511,7 +512,15 @@ pub fn modals(
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
                 .aria_label(SharedString::from(t.get("card.titleRestore")))
                 .on_click(move |_event, window, cx| ask(window, cx))
-                .child(svg().data(ICON_UNDO).size(px(14.0))),
+                .child(
+                    svg()
+                        .data(ICON_UNDO)
+                        .size(px(14.0))
+                        .text_color(theme::fg_muted())
+                        .group_hover("editor-restore-icon", |style| {
+                            style.text_color(theme::fg())
+                        }),
+                ),
         );
     }
 
@@ -643,7 +652,7 @@ pub fn modals(
         combobox = combobox.child(deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
-                .position(point(px(0.0), px(44.0)))
+                .position(point(px(0.0), px(4.0)))
                 .snap_to_window_with_margin(px(8.0))
                 .child(list),
         ));
@@ -961,6 +970,11 @@ fn action_button(
     kind: ActionKind,
     on_click: WindowAction,
 ) -> impl IntoElement {
+    let icon_color = match kind {
+        ActionKind::Secondary => theme::fg(),
+        ActionKind::Primary => theme::fg_on_loud(),
+        ActionKind::Danger => theme::danger(),
+    };
     let base = div()
         .id(SharedString::from(id.to_string()))
         .flex()
@@ -976,7 +990,7 @@ fn action_button(
         .text_size(theme::text_sm())
         .cursor_pointer()
         .on_click(move |_event, window, cx| on_click(window, cx))
-        .child(svg().data(icon).size(px(13.0)))
+        .child(svg().data(icon).size(px(13.0)).text_color(icon_color))
         .child(SharedString::from(label));
     match kind {
         ActionKind::Secondary => base

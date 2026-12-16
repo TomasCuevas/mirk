@@ -6,6 +6,8 @@
 
 mod book_card;
 mod book_grid;
+#[cfg(test)]
+mod capture;
 mod category_screen;
 mod covers;
 mod dialogs;

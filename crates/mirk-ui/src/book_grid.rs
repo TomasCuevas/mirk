@@ -205,7 +205,7 @@ pub fn render_strip(
                 .hover(|style| style.bg(theme::surface_2()))
                 .aria_label(SharedString::from(t.get("home.carouselPrevious")))
                 .on_click(previous)
-                .child(svg().data(ICON_PREV).size(px(14.0))),
+                .child(svg().data(ICON_PREV).size(px(14.0)).text_color(theme::fg())),
         )
         .child(
             div()
@@ -228,7 +228,7 @@ pub fn render_strip(
                 .hover(|style| style.bg(theme::surface_2()))
                 .aria_label(SharedString::from(t.get("home.carouselNext")))
                 .on_click(next)
-                .child(svg().data(ICON_NEXT).size(px(14.0))),
+                .child(svg().data(ICON_NEXT).size(px(14.0)).text_color(theme::fg())),
         )
 }
 

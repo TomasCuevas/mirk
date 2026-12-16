@@ -77,8 +77,10 @@ pub fn render(
         let label = screen_label(destination, &t);
         let select = on_select.clone();
 
+        let icon_group = format!("nav-icon-{}", destination.as_str());
         let mut item = div()
             .id(SharedString::from(format!("nav-{}", destination.as_str())))
+            .group(icon_group.clone())
             .flex()
             .items_center()
             .cursor_pointer()
@@ -130,10 +132,17 @@ pub fn render(
 
         item = item
             .child(
-                div()
-                    .flex_none()
-                    .text_color(icon_color)
-                    .child(svg().data(icon_for(destination)).size(px(icon_size))),
+                div().flex_none().child({
+                    let glyph = svg()
+                        .data(icon_for(destination))
+                        .size(px(icon_size))
+                        .text_color(icon_color);
+                    if is_active {
+                        glyph
+                    } else {
+                        glyph.group_hover(icon_group, |style| style.text_color(theme::fg()))
+                    }
+                }),
             )
             .child(
                 div()

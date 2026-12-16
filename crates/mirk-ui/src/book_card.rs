@@ -113,14 +113,18 @@ pub fn render(
     };
 
     let cover_inner: AnyElement = match cover_file {
-        Some(path) => img(path)
+        // The 9/11 box belongs to the frame, not the `img`: GPUI's image element replaces an Auto
+        // height with the image's own pixel height, which made the card as tall as the cover file
+        // and cropped the artwork instead of fitting it.
+        Some(path) => div()
             .w_full()
             .aspect_ratio(9.0 / 11.0)
+            .overflow_hidden()
             .rounded(theme::r_md())
             .border_1()
             .border_color(theme::line())
             .bg(theme::surface_1())
-            .object_fit(ObjectFit::Cover)
+            .child(img(path).size_full().object_fit(ObjectFit::Cover))
             .into_any_element(),
         None => div()
             .flex()
@@ -185,7 +189,7 @@ pub fn render(
                     t.with("card.editDocument", &[("title", &title)]),
                 ))
                 .on_click(edit_document)
-                .child(svg().data(ICON_PENCIL).size(px(18.0))),
+                .child(svg().data(ICON_PENCIL).size(px(18.0)).text_color(theme::fg())),
         )
         .child(
             div()
@@ -212,7 +216,7 @@ pub fn render(
                 .hover(|style| style.bg(theme::cover_pill_bg_hover()).opacity(1.0))
                 .aria_label(SharedString::from(t.get("card.openFolder")))
                 .on_click(open_folder)
-                .child(svg().data(ICON_FOLDER).size(px(18.0))),
+                .child(svg().data(ICON_FOLDER).size(px(18.0)).text_color(theme::fg())),
         );
 
     if let Some(pages) = entry.pages {

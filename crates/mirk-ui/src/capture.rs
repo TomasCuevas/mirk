@@ -1,0 +1,482 @@
+//! Headless pixel capture of every screen (T18, S2).
+//!
+//! Nobody had ever seen this application's pixels: GNOME/Wayland refuses screenshots, so every screen
+//! was verified by construction up to T17. GPUI 0.3 carries a headless renderer with real screenshot
+//! capture behind its `test-support` feature, and this module is the one test that uses it: it opens the
+//! production [`Shell`] in a 634 × 844 headless window, fills an isolated store from the reader's own
+//! library, drives the shell's own navigation and writes one PNG per screen.
+//!
+//! The test is gated on `MIRK_CAPTURE_DIR`: unset, it returns at once and `cargo test --workspace`
+//! stays fast and writes nothing. Set, its value is the directory the PNGs land in (an empty value means
+//! `/tmp/mirk-shots`). The store is isolated by pointing `MIRK_DATA_DIR` at a fresh directory under the
+//! system temp dir, so the real library is never opened; `MIRK_CAPTURE_DATA_DIR` names one to reuse
+//! across runs instead.
+
+use std::fs;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use gpui::{
+    AnyWindowHandle, AppContext, Context, Entity, HeadlessAppContext, PlatformHeadlessRenderer,
+    Window, px, size,
+};
+use gpui_renderer_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
+use mirk_app::commands;
+use mirk_library_model::library::{
+    HomeCategory, LibraryEntry, SortKey, category_entries, current_unix_seconds, paginate,
+    sort_entries, HOME_CATEGORIES,
+};
+use mirk_store::Store;
+use mirk_ui_model::screens::{Screen, SettingsSection, View};
+use mirk_ui_model::window::{library_page_size, DEFAULT_WINDOW_LAYOUT};
+
+use crate::document_editor::Editor;
+use crate::library_screen::SelectKind;
+use crate::text_input::{self, FieldKey};
+use crate::{editor_links, state, theme, Shell};
+
+/// The environment variable that switches the capture on and names its output directory.
+const CAPTURE_DIR_ENV: &str = "MIRK_CAPTURE_DIR";
+
+/// The output directory an empty `MIRK_CAPTURE_DIR` means.
+const DEFAULT_CAPTURE_DIR: &str = "/tmp/mirk-shots";
+
+/// The environment variable that names a data directory to reuse instead of a fresh temp one.
+const CAPTURE_DATA_DIR_ENV: &str = "MIRK_CAPTURE_DATA_DIR";
+
+/// The reader's library, scanned when the store has no watched folder yet.
+const LIBRARY_FOLDER: &str = "/home/tomas-cuevas/Documents/Mega/Libros";
+
+/// The window the application opens: 634 × 844 logical pixels (T1).
+const WINDOW_WIDTH: f32 = 634.0;
+const WINDOW_HEIGHT: f32 = 844.0;
+
+/// How many covers the seed materializes: the Biblioteca page the window shows, and no more.
+const COVER_LIMIT: usize = 16;
+
+/// What one capture run needs from its environment: where the PNGs go and which isolated store it uses.
+struct Scratch {
+    /// The directory the PNGs are written into.
+    output: PathBuf,
+    /// The isolated data directory the store lives in.
+    data: PathBuf,
+    /// Whether this run created `data` and therefore removes it when it ends.
+    owned: bool,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if self.owned {
+            let _ = fs::remove_dir_all(&self.data);
+        }
+    }
+}
+
+/// Captures every screen into `MIRK_CAPTURE_DIR`, or returns at once when the variable is unset.
+#[test]
+fn captures_every_screen_headlessly() {
+    let Some(scratch) = scratch() else {
+        return;
+    };
+    // The shell reads its data directory from the environment when it opens the store, which is the
+    // same environment variable a developer run points at a directory of its own.
+    std::env::set_var(mirk_store::DATA_DIR_ENV, &scratch.data);
+    if let Err(error) = run_capture(&scratch) {
+        panic!("the headless capture failed: {error}");
+    }
+}
+
+/// The output directory and the isolated store to capture against, or `None` when capture is off.
+fn scratch() -> Option<Scratch> {
+    let configured = std::env::var_os(CAPTURE_DIR_ENV)?;
+    let configured = PathBuf::from(configured);
+    let output = if configured.as_os_str().is_empty() {
+        PathBuf::from(DEFAULT_CAPTURE_DIR)
+    } else {
+        configured
+    };
+
+    if let Some(given) = std::env::var_os(CAPTURE_DATA_DIR_ENV)
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        return Some(Scratch {
+            output,
+            data: given,
+            owned: false,
+        });
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let data = std::env::temp_dir().join(format!(
+        "mirk-capture-data-{}-{stamp}",
+        std::process::id()
+    ));
+    Some(Scratch {
+        output,
+        data,
+        owned: true,
+    })
+}
+
+/// One capture run: opens the isolated store, seeds it, opens the shell headlessly and shoots every screen.
+fn run_capture(scratch: &Scratch) -> Result<(), String> {
+    fs::create_dir_all(&scratch.output).map_err(|error| {
+        format!(
+            "the capture directory {} could not be created: {error}",
+            scratch.output.display()
+        )
+    })?;
+    fs::create_dir_all(&scratch.data).map_err(|error| {
+        format!(
+            "the store directory {} could not be created: {error}",
+            scratch.data.display()
+        )
+    })?;
+
+    let database = mirk_store::database_path()
+        .map_err(|error| format!("the isolated store path could not be resolved: {error}"))?;
+    println!("capture: store at {}", database.display());
+    let store = Store::open_reported(&database).map_err(|failure| {
+        format!(
+            "the isolated store could not be opened: [{}] {}",
+            failure.reason_code, failure.reason
+        )
+    })?;
+    let entries = seed_library(&store, &scratch.data)?;
+    materialize_covers(&store, &scratch.data, &entries)?;
+    drop(store);
+
+    let text_system = Arc::new(CosmicTextSystem::new("Inter"));
+    let mut cx = HeadlessAppContext::with_platform(
+        text_system,
+        Arc::new(()),
+        || {
+            WgpuHeadlessRenderer::new().map(|renderer| {
+                Some(Box::new(renderer) as Box<dyn PlatformHeadlessRenderer>)
+            })
+        },
+    );
+    cx.update(|app| theme::load_fonts(app));
+    let window = cx
+        .open_window(
+            size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
+            |window, cx| cx.new(|cx| Shell::new(window, cx)),
+        )
+        .map_err(|error| format!("the headless window could not be opened: {error}"))?;
+    let handle: AnyWindowHandle = window.into();
+    let shell = window
+        .entity(&cx)
+        .map_err(|error| format!("the shell root could not be read: {error}"))?;
+
+    let mut capture = Capture {
+        cx,
+        handle,
+        shell,
+        output: scratch.output.clone(),
+    };
+    capture.shoot_screens()?;
+    Ok(())
+}
+
+/// Scans the reader's library into the store when it has no watched folder yet, and returns its rows.
+fn seed_library(store: &Store, data_dir: &Path) -> Result<Vec<LibraryEntry>, String> {
+    let folders = store
+        .folders()
+        .map_err(|error| format!("the watched folders could not be read: {error}"))?;
+    if folders.is_empty() {
+        let root = Path::new(LIBRARY_FOLDER);
+        if !root.is_dir() {
+            return Err(format!(
+                "the library folder {} is not a readable directory (a synthetic seed is not implemented, so the capture refused rather than showing invented data)",
+                root.display()
+            ));
+        }
+        let identity = mirk_platform::backends().file_identity;
+        let started = Instant::now();
+        let report = commands::scan_path(store, identity.as_ref(), root).map_err(|view| {
+            format!(
+                "the library scan of {} failed [{}]: {}",
+                root.display(),
+                view.reason_code,
+                view.reason
+            )
+        })?;
+        println!(
+            "capture: scanned {} in {:.2}s: {} discovered, {} counted, {} skipped, {} failed",
+            root.display(),
+            started.elapsed().as_secs_f64(),
+            report.discovered.len(),
+            report.counted.len(),
+            report.skipped.len(),
+            report.failures.len()
+        );
+    } else {
+        println!(
+            "capture: the store already watches {} folder(s), scanning nothing",
+            folders.len()
+        );
+    }
+
+    let views = commands::library_entries(store)
+        .map_err(|error| format!("the library rows could not be read: {error}"))?;
+    let entries: Vec<LibraryEntry> = views.into_iter().map(state::entry_from_view).collect();
+    println!(
+        "capture: {} documents landed in the store at {}",
+        entries.len(),
+        data_dir.display()
+    );
+    Ok(entries)
+}
+
+/// Materializes the covers the first Biblioteca page and Inicio's carousels draw, and no others.
+fn materialize_covers(
+    store: &Store,
+    data_dir: &Path,
+    entries: &[LibraryEntry],
+) -> Result<(), String> {
+    let now = current_unix_seconds();
+    let page = paginate(
+        &sort_entries(entries, SortKey::Title, "en"),
+        1,
+        library_page_size(DEFAULT_WINDOW_LAYOUT),
+    );
+    let mut wanted: Vec<i64> = Vec::new();
+    let mut consider = |id: i64| {
+        if !wanted.contains(&id) && wanted.len() < COVER_LIMIT {
+            wanted.push(id);
+        }
+    };
+    for entry in &page.items {
+        consider(entry.id);
+    }
+    for category in HOME_CATEGORIES {
+        for entry in category_entries(entries, category, now) {
+            consider(entry.id);
+        }
+    }
+
+    let started = Instant::now();
+    let mut written = 0usize;
+    for id in &wanted {
+        match commands::document_cover(store, *id, data_dir) {
+            Ok(Some(_)) => written += 1,
+            Ok(None) => println!("capture: document {id} has no cover to show"),
+            Err(error) => {
+                println!("capture: the cover of document {id} could not be materialized: {error}")
+            }
+        }
+    }
+    println!(
+        "capture: materialized {written} of {} covers in {:.2}s",
+        wanted.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// One headless window under capture: the app, the window handle, the shell root and the output directory.
+struct Capture {
+    /// The headless application, holding the renderer and the text system.
+    cx: HeadlessAppContext,
+    /// The window every screen is drawn and shot in.
+    handle: AnyWindowHandle,
+    /// The production shell view, driven the way the interface's own controls drive it.
+    shell: Entity<Shell>,
+    /// The directory the PNGs are written into.
+    output: PathBuf,
+}
+
+impl Capture {
+    /// Drives the shell's own state, then lets the test platform draw the frame it dirtied.
+    fn drive(&mut self, change: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)) {
+        self.cx
+            .update_window(self.handle, |_, window, app| {
+                self.shell.update(app, |shell, cx| {
+                    change(shell, window, cx);
+                    cx.notify();
+                });
+            })
+            .expect("the headless window stays open while the capture runs");
+    }
+
+    /// Runs every pending background task (image decodes, geometry loads, page renders) and redraws.
+    fn settle(&mut self) {
+        self.cx.run_until_parked();
+        self.drive(|_, _, cx| cx.notify());
+    }
+
+    /// Writes the window's current frame to `name` inside the output directory.
+    fn shot(&mut self, name: &str) -> Result<(), String> {
+        let image = self
+            .cx
+            .capture_screenshot(self.handle)
+            .map_err(|error| format!("{name}: the frame could not be captured: {error}"))?;
+        let path = self.output.join(name);
+        write_png(&path, image.width(), image.height(), image.as_raw())?;
+        println!(
+            "capture: {} ({}x{})",
+            path.display(),
+            image.width(),
+            image.height()
+        );
+        Ok(())
+    }
+
+    /// Walks every screen in the order the navbar and its own controls reach them, shooting each one.
+    fn shoot_screens(&mut self) -> Result<(), String> {
+        // The first frame: the update check settles and every cover the frame asked for is decoded.
+        self.settle();
+        let entries = self
+            .shell
+            .read_with(&self.cx, |shell, _| shell.state.entries.clone());
+        let shown = paginate(
+            &sort_entries(&entries, SortKey::Title, "en"),
+            1,
+            library_page_size(DEFAULT_WINDOW_LAYOUT),
+        )
+        .items
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the seeded library is empty, so there is no document to open".to_string())?;
+        let reader_entry = entries
+            .first()
+            .cloned()
+            .ok_or_else(|| "the seeded library is empty, so there is no document to read".to_string())?;
+
+        self.drive(|shell, _, _| shell.select_screen(Screen::Home));
+        self.settle();
+        self.shot("01-inicio.png")?;
+
+        self.drive(|shell, _, _| {
+            shell
+                .state
+                .navigate(View::Category(HomeCategory::InProgress))
+        });
+        self.settle();
+        self.shot("02-categoria-in-progress.png")?;
+
+        self.drive(|shell, _, _| shell.select_screen(Screen::Library));
+        self.settle();
+        self.shot("03-biblioteca.png")?;
+
+        // The search field's own key path: every character arrives as `FieldKey::Insert`, exactly as
+        // the field's key handler feeds it.
+        self.drive(|shell, _, _| {
+            for character in "cosmos".chars() {
+                let key = FieldKey::Insert(character.to_string());
+                text_input::apply_field_key(
+                    &mut shell.library.controls.query,
+                    &mut shell.library.search_edit,
+                    &key,
+                );
+            }
+        });
+        self.settle();
+        self.shot("04-biblioteca-busqueda.png")?;
+
+        // The card's pencil handler, in the same steps: reset Biblioteca as leaving it would, open the
+        // editor for the first card the page shows.
+        self.drive(|shell, _, _| shell.library.reset());
+        let edited = shown.clone();
+        self.drive(move |shell, window, cx| {
+            let links = editor_links(&cx.entity().downgrade());
+            let editor = Editor::open(&shell.state.entries, &edited, cx, links);
+            window.focus(&editor.modal_focus, cx);
+            shell.library.open_select = None;
+            shell.editor = Some(editor);
+        });
+        self.settle();
+        self.shot("05-editor-documento.png")?;
+        self.drive(|shell, _, _| shell.editor = None);
+
+        self.drive(|shell, _, _| {
+            shell.suggestions.reset();
+            shell.state.navigate(View::Suggestions);
+        });
+        self.settle();
+        self.shot("06-sugerencias.png")?;
+
+        self.drive(|shell, _, _| shell.select_screen(Screen::Settings));
+        self.settle();
+        self.shot("07-ajustes.png")?;
+
+        self.drive(|shell, _, _| {
+            shell.state.navigate(View::Settings(SettingsSection::App))
+        });
+        self.settle();
+        self.shot("08-ajustes-aplicacion.png")?;
+
+        self.drive(|shell, _, _| {
+            shell
+                .state
+                .navigate(View::Settings(SettingsSection::Window))
+        });
+        self.settle();
+        self.shot("09-ajustes-ventana.png")?;
+
+        self.drive(|shell, _, _| {
+            shell
+                .state
+                .navigate(View::Settings(SettingsSection::Library))
+        });
+        self.settle();
+        self.shot("10-ajustes-biblioteca.png")?;
+
+        // The sort selector's open popover over Biblioteca: what pressing the order control leaves.
+        self.drive(|shell, window, cx| {
+            shell.select_screen(Screen::Library);
+            shell.library.open_select = Some(SelectKind::Sort);
+            shell.library.select_highlight = Some(1);
+            let handle = shell.library.select_focus.clone();
+            window.focus(&handle, cx);
+        });
+        self.settle();
+        self.shot("12-biblioteca-popover.png")?;
+
+        // The reader over Biblioteca, on a real document from the library.
+        self.drive(|shell, _, _| {
+            shell.library.open_select = None;
+            shell.library.select_highlight = None;
+        });
+        self.drive(move |shell, window, cx| {
+            shell.open_reader(reader_entry.clone(), window, cx);
+        });
+        self.settle();
+        self.shot("11-lector.png")?;
+
+        // The reader's zoom menu: what pressing the zoom chip leaves.
+        self.drive(|shell, window, cx| {
+            shell.reader_interact();
+            if let Some(reader) = shell.reader.as_mut() {
+                reader.toggle_zoom_menu();
+                let handle = reader.zoom_focus.clone();
+                window.focus(&handle, cx);
+            }
+        });
+        self.settle();
+        self.shot("13-lector-zoom.png")?;
+        Ok(())
+    }
+}
+
+/// Encodes an RGBA buffer as a PNG, using the crate the application already ships.
+fn write_png(path: &Path, width: u32, height: u32, pixels: &[u8]) -> Result<(), String> {
+    let file = fs::File::create(path)
+        .map_err(|error| format!("{} could not be created: {error}", path.display()))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
+    writer
+        .write_image_data(pixels)
+        .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
+    Ok(())
+}

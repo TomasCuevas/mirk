@@ -729,7 +729,7 @@ pub(crate) fn selector(
             div()
                 .flex_none()
                 .text_color(theme::fg_muted())
-                .child(svg().data(ICON_CARET).size(px(12.0))),
+                .child(svg().data(ICON_CARET).size(px(12.0)).text_color(theme::fg_muted())),
         );
 
     if open {
@@ -790,7 +790,7 @@ pub(crate) fn selector(
         holder = holder.child(deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
-                .position(point(px(0.0), px(44.0)))
+                .position(point(px(0.0), px(4.0)))
                 .snap_to_window_with_margin(px(8.0))
                 .child(menu),
         ));
@@ -857,15 +857,16 @@ fn continue_section(
 ) -> gpui::Div {
     let title = display_title(&work.entry).to_string();
     let cover: AnyElement = match covers.path(&work.entry) {
-        Some(path) => img(path)
+        Some(path) => div()
             .flex_none()
             .w(px(54.0))
             .aspect_ratio(9.0 / 11.0)
+            .overflow_hidden()
             .border_1()
             .border_color(theme::line_strong())
             .rounded(theme::r_sm())
             .bg(theme::surface_2())
-            .object_fit(ObjectFit::Cover)
+            .child(img(path).size_full().object_fit(ObjectFit::Cover))
             .into_any_element(),
         None => div()
             .flex_none()
@@ -1028,15 +1029,16 @@ fn recent_section(
         let view = describe_progress_view(item, t);
         let fill_color = book_card::parse_rgb(&view.color).unwrap_or_else(theme::fg_muted);
         let thumb: AnyElement = match covers.path(item) {
-            Some(path) => img(path)
+            Some(path) => div()
                 .flex_none()
                 .w(px(22.0))
                 .aspect_ratio(9.0 / 11.0)
+                .overflow_hidden()
                 .border_1()
                 .border_color(theme::line_strong())
                 .rounded(theme::r_xs())
                 .bg(theme::surface_2())
-                .object_fit(ObjectFit::Cover)
+                .child(img(path).size_full().object_fit(ObjectFit::Cover))
                 .into_any_element(),
             None => div()
                 .flex_none()
@@ -1293,7 +1295,12 @@ fn nav_button(
         .rounded(theme::r_sm())
         .text_color(theme::fg_subtle())
         .aria_label(SharedString::from(aria_label))
-        .child(svg().data(icon).size(px(14.0)));
+        .child(
+            svg()
+                .data(icon)
+                .size(px(14.0))
+                .text_color(theme::fg_subtle()),
+        );
     if disabled {
         button = button.opacity(0.45).cursor_default();
     } else {

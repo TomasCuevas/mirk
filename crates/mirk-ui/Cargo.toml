@@ -70,3 +70,13 @@ base64 = "0.23.1"
 # its `rustls` feature to the aws-lc-rs provider, which would add a C/CMake build for no benefit; 3.5.2
 # uses the `ring` provider already in this workspace's lock.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+# Headless screenshot capture (T18) needs gpui's `test-support` feature: `HeadlessAppContext`,
+# `Window::render_to_image` and `PlatformHeadlessRenderer` only exist behind it, and
+# `gpui_platform_linux`'s headless mode draws nothing. The renderer crate keeps its own gate:
+# `WgpuHeadlessRenderer` is only compiled under `gpui_renderer_wgpu/test-support`, which is what
+# `capture::run_capture` hands the headless context as its renderer factory. Dev-only: the shipped
+# binary is unaffected.
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_renderer_wgpu = { version = "0.3.0", features = ["test-support"] }

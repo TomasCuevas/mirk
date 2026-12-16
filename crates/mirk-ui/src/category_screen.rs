@@ -50,6 +50,7 @@ pub fn render(
         .child(
             div()
                 .id("category-back")
+                .group("category-back-icon")
                 .flex()
                 .flex_none()
                 .self_start()
@@ -66,7 +67,15 @@ pub fn render(
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
                 .on_click(move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| back(window, cx))
-                .child(svg().data(ICON_BACK).size(px(13.0)))
+                .child(
+                    svg()
+                        .data(ICON_BACK)
+                        .size(px(13.0))
+                        .text_color(theme::fg_muted())
+                        .group_hover("category-back-icon", |style| {
+                            style.text_color(theme::fg())
+                        }),
+                )
                 .child(SharedString::from(t.get("category.back"))),
         )
         .child(

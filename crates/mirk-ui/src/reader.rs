@@ -2573,7 +2573,7 @@ pub fn view_controls(
         let overlay = if in_bar {
             anchored()
                 .position_mode(gpui::AnchoredPositionMode::Local)
-                .position(point(px(0.0), px(32.0)))
+                .position(point(px(0.0), px(4.0)))
                 .snap_to_window_with_margin(px(8.0))
                 .child(menu)
         } else {
@@ -2596,6 +2596,7 @@ pub fn view_controls(
         .child(
             div()
                 .id("reader-concentrate")
+                .group("reader-concentrate-icon")
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2607,7 +2608,15 @@ pub fn view_controls(
                 .aria_label(SharedString::from(t.get("reader.concentrate")))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_event, window, cx| concentrate(window, cx))
-                .child(svg().data(ICON_CONCENTRATE).size(px(16.0))),
+                .child(
+                    svg()
+                        .data(ICON_CONCENTRATE)
+                        .size(px(16.0))
+                        .text_color(theme::fg_muted())
+                        .group_hover("reader-concentrate-icon", |style| {
+                            style.text_color(theme::fg())
+                        }),
+                ),
         )
         .into_any_element()
 }
@@ -2648,6 +2657,7 @@ fn concentration_pill(reader: &Reader, t: Translate, actions: &ReaderActions) ->
             .child(
                 div()
                     .id("reader-leave-concentration")
+                    .group("reader-leave-icon")
                     .flex()
                     .items_center()
                     .justify_center()
@@ -2659,7 +2669,15 @@ fn concentration_pill(reader: &Reader, t: Translate, actions: &ReaderActions) ->
                     .aria_label(SharedString::from(t.get("reader.exitConcentration")))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_event, window, cx| leave(window, cx))
-                    .child(svg().data(ICON_CONCENTRATE).size(px(14.0))),
+                    .child(
+                        svg()
+                            .data(ICON_CONCENTRATE)
+                            .size(px(14.0))
+                            .text_color(theme::fg_muted())
+                            .group_hover("reader-leave-icon", |style| {
+                                style.text_color(theme::fg())
+                            }),
+                    ),
             )
     } else {
         div()

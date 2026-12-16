@@ -440,7 +440,7 @@ pub(crate) fn layout_from_app(layout: mirk_app::layout::WindowLayout) -> WindowL
 }
 
 /// One library row from the command's view shape to the model shape the screens consume.
-fn entry_from_view(view: commands::LibraryEntryView) -> LibraryEntry {
+pub(crate) fn entry_from_view(view: commands::LibraryEntryView) -> LibraryEntry {
     LibraryEntry {
         id: view.id,
         path: view.path,

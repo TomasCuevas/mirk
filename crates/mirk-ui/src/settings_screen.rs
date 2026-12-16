@@ -75,7 +75,7 @@ pub(crate) fn back_button(t: &Translate, back: impl Fn(&mut Window, &mut App) + 
             div()
                 .flex_none()
                 .text_color(theme::brand())
-                .child(svg().data(ICON_BACK).size(px(12.0))),
+                .child(svg().data(ICON_BACK).size(px(12.0)).text_color(theme::brand())),
         )
         .child(SharedString::from(t.get("settings.back")))
 }
@@ -155,6 +155,7 @@ pub fn render(
         cards = cards.child(
             div()
                 .id(SharedString::from(format!("settings-card-{}", section.as_str())))
+                .group(format!("settings-card-{}", section.as_str()))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -188,7 +189,12 @@ pub fn render(
                         .border_color(theme::line())
                         .bg(theme::surface_1())
                         .text_color(theme::brand())
-                        .child(svg().data(section_icon(section)).size(px(20.0))),
+                        .child(
+                            svg()
+                                .data(section_icon(section))
+                                .size(px(20.0))
+                                .text_color(theme::brand()),
+                        ),
                 )
                 .child(
                     div()
@@ -206,11 +212,15 @@ pub fn render(
                         ),
                 )
                 .child(
-                    div()
-                        .flex_none()
-                        .text_color(theme::fg_subtle())
-                        .hover(|style| style.text_color(theme::fg()))
-                        .child(svg().data(ICON_CHEVRON).size(px(16.0))),
+                    div().flex_none().child(
+                        svg()
+                            .data(ICON_CHEVRON)
+                            .size(px(16.0))
+                            .text_color(theme::fg_subtle())
+                            .group_hover(format!("settings-card-{}", section.as_str()), |style| {
+                                style.text_color(theme::fg())
+                            }),
+                    ),
                 ),
         );
     }

@@ -117,14 +117,15 @@ pub fn render(
     // The first page of a document the library has never seen: the same rectangle and the same corner
     // radius as a library cover, so a suggestion and a library document read as the same kind of object.
     let cover: AnyElement = match preview {
-        Some(CoverPreview::Shown(image)) => img(image.clone())
+        Some(CoverPreview::Shown(image)) => div()
             .w_full()
             .aspect_ratio(9.0 / 11.0)
+            .overflow_hidden()
             .border_1()
             .border_color(theme::line())
             .rounded(theme::r_md())
             .bg(theme::surface_1())
-            .object_fit(ObjectFit::Contain)
+            .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain))
             .into_any_element(),
         _ => div()
             .flex()
@@ -218,7 +219,7 @@ fn decision_button(
         .bg(theme::surface_2())
         .text_color(color)
         .aria_label(SharedString::from(label))
-        .child(svg().data(icon).size(px(18.0)))
+        .child(svg().data(icon).size(px(18.0)).text_color(color))
 }
 
 #[cfg(test)]

@@ -186,9 +186,11 @@ pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -
         // full screen, the same way a pressed toggle does (`WindowBar.svelte` `header button.pressed`).
         let pressed = control.id == "window-maximize" && maximized;
         let label = SharedString::from(control.label.clone());
+        let icon_group = SharedString::from(format!("window-control-icon-{}", control.id));
         buttons = buttons.child(
             div()
                 .id(SharedString::from(control.id))
+                .group(icon_group.clone())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -216,9 +218,21 @@ pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -
                 // A control is a button, and pressing it must never also start a window drag. The
                 // press reaches this handler first and stops here.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // The glyph carries no colour of its own: the SVGs stroke in `currentColor`, so it takes
-                // the control's colour and follows it through hover and the pressed state.
-                .child(svg().data(control.icon).size(px(16.0))),
+                // GPUI paints an SVG with its own text colour, never the parent's: the glyph names the
+                // colour here, and follows the button's hover through the button's group.
+                .child(
+                    svg()
+                        .data(control.icon)
+                        .size(px(16.0))
+                        .text_color(if pressed { theme::fg() } else { theme::fg_muted() })
+                        .group_hover(icon_group, move |style| {
+                            style.text_color(if is_close {
+                                theme::fg_on_loud()
+                            } else {
+                                theme::fg()
+                            })
+                        }),
+                ),
         );
     }
 
@@ -232,6 +246,7 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
     let back = reader.on_back.clone();
     let back_button = div()
         .id("reader-back")
+        .group("reader-back-icon")
         .flex()
         .flex_none()
         .items_center()
@@ -244,7 +259,13 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
         .aria_label(SharedString::from(t.get("reader.back")))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_event, window, cx| back(window, cx))
-        .child(svg().data(ICON_BACK).size(px(16.0)));
+        .child(
+            svg()
+                .data(ICON_BACK)
+                .size(px(16.0))
+                .text_color(theme::fg_muted())
+                .group_hover("reader-back-icon", |style| style.text_color(theme::fg())),
+        );
 
     let cover: AnyElement = match reader.cover_path {
         Some(path) => img(path.to_path_buf())
