@@ -176,6 +176,21 @@ pub fn no_matches_line(query: &str, author: &str, t: &Translate) -> Option<Strin
     describe_no_matches(query, author, t)
 }
 
+/// The suggestions entry's label as Biblioteca draws it, or `None` when no entry is drawn (T23).
+///
+/// While suggestions are disabled the entry is not drawn at all — there is no way in, because the
+/// route falls back to Biblioteca — not even as a count of zero.
+pub fn suggestions_entry_label(
+    suggestions_enabled: bool,
+    count: Option<usize>,
+    t: &Translate,
+) -> Option<String> {
+    if !suggestions_enabled {
+        return None;
+    }
+    Some(suggestions_label(count, t))
+}
+
 /// The suggestions entry's own words in its three states (S8): "not answered", "nothing waiting",
 /// and the count.
 pub fn suggestions_label(count: Option<usize>, t: &Translate) -> String {
@@ -330,6 +345,7 @@ pub fn render(
     locale: &str,
     t: Translate,
     covers: &CoverCache,
+    suggestions_enabled: bool,
     suggestions_count: Option<usize>,
     actions: &LibraryActions,
     window: &mut Window,
@@ -358,16 +374,18 @@ pub fn render(
                 ))),
         );
     }
-    let open_suggestions = actions.open_suggestions.clone();
-    let title_row = div()
+    let mut title_row = div()
         .flex()
         .flex_row()
         .items_start()
         .justify_between()
         .gap(px(0.75 * root))
         .w_full()
-        .child(title_text)
-        .child(
+        .child(title_text);
+    // T23: with suggestions disabled there is no way in, so the entry is not drawn at all.
+    if let Some(label) = suggestions_entry_label(suggestions_enabled, suggestions_count, &t) {
+        let open_suggestions = actions.open_suggestions.clone();
+        title_row = title_row.child(
             div()
                 .id("library-suggestions-entry")
                 .flex_none()
@@ -381,8 +399,9 @@ pub fn render(
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::brand_mid()).text_color(theme::fg_on_loud()))
                 .on_click(move |_event, window, cx| open_suggestions(window, cx))
-                .child(SharedString::from(suggestions_label(suggestions_count, &t))),
+                .child(SharedString::from(label)),
         );
+    }
 
     let mut screen = div()
         .flex()
@@ -1424,6 +1443,29 @@ mod tests {
         assert_eq!(suggestions_label(None, &t), "Suggestions");
         assert_eq!(suggestions_label(Some(0), &t), "No suggestions to review");
         assert_eq!(suggestions_label(Some(3), &t), "Suggestions: 3");
+    }
+
+    #[test]
+    fn the_suggestions_entry_is_not_drawn_while_the_feature_is_off() {
+        // T23: with suggestions disabled there is no way in, so Biblioteca draws no entry at all —
+        // not even an empty one, and whatever the shell last held as a count.
+        let en = english();
+        let es = Locale::Es.translate();
+        assert_eq!(
+            suggestions_entry_label(true, None, &en).as_deref(),
+            Some("Suggestions")
+        );
+        assert_eq!(
+            suggestions_entry_label(true, Some(3), &en).as_deref(),
+            Some("Suggestions: 3")
+        );
+        assert_eq!(
+            suggestions_entry_label(true, Some(0), &es).as_deref(),
+            Some("No hay sugerencias para revisar")
+        );
+        assert_eq!(suggestions_entry_label(false, Some(3), &en), None);
+        assert_eq!(suggestions_entry_label(false, Some(0), &es), None);
+        assert_eq!(suggestions_entry_label(false, None, &en), None);
     }
 
     #[test]

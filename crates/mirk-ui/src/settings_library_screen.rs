@@ -1,9 +1,11 @@
 //! Ajustes → Biblioteca (`SettingsLibraryScreen.svelte`).
 //!
-//! The way back, the title, a card of watched folders, a card to scan, and one line of reach. Both
-//! cards answer one question — what Mirk reads — and every action, its confirmation and its failure
-//! sentence came here with them: a removal asks first and states how many documents leave, and a
-//! folder a watched one already covers is refused before anything is scanned.
+//! The way back, the title, a card of watched folders, a card to scan, the suggestions switch and
+//! one line of reach. Every card answers one question — what Mirk reads — and every action, its
+//! confirmation and its failure sentence came here with them: a removal asks first and states how
+//! many documents leave, and a folder a watched one already covers is refused before anything is
+//! scanned. The suggestions card is the reader's switch over what Mirk observes (T23): a two-state
+//! segment drawn like the language one, so on and off read at a glance.
 //!
 //! Every rule the screen states — the folders card's precedence, the covering-folder refusal, the scan
 //! status and enablement, the removal's rows and the scan report's sentences — comes from
@@ -32,6 +34,21 @@ use crate::theme;
 
 /// The two-column breakpoint the Svelte screen's `@media (min-width: 52rem)` names: 832 CSS pixels.
 const WIDE_BREAKPOINT: f64 = 52.0 * 16.0;
+
+/// The two states the suggestions control offers, in the order the segment draws them.
+///
+/// A fixed order, not `[enabled, !enabled]`: the segment reads the same before and after a click,
+/// and the filled half is the only thing that moves.
+pub const SUGGESTIONS_STATES: [bool; 2] = [true, false];
+
+/// The word one state of the suggestions control shows, from the catalogue.
+pub fn suggestions_state_label(enabled: bool, t: &Translate) -> String {
+    if enabled {
+        t.get("settings.suggestions.on")
+    } else {
+        t.get("settings.suggestions.off")
+    }
+}
 
 /// What the folders card shows below its heading, in the Svelte screen's own precedence.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -250,6 +267,8 @@ pub struct SettingsLibraryActions {
     pub cancel_removal: WindowAction,
     /// Closes the refusal modal, changing nothing.
     pub close_refusal: WindowAction,
+    /// Switches suggestions on or off, storing it and applying it in the shell at once (T23).
+    pub set_suggestions: Rc<dyn Fn(bool, &mut Window, &mut App)>,
     /// Scans the folder the form holds.
     pub scan: WindowAction,
     /// Opens the native folder chooser and fills the field with the folder chosen (R11).
@@ -270,6 +289,7 @@ pub fn render(
     state: &SettingsLibraryState,
     folders: Option<&[WatchedFolder]>,
     folders_error: Option<&str>,
+    suggestions_enabled: bool,
     layout: WindowLayout,
     window_width: Option<f64>,
     t: Translate,
@@ -290,6 +310,7 @@ pub fn render(
 
     let folders_panel = folders_panel(folders, folders_error, folders_width, &t, actions);
     let scan_panel = scan_panel(state, scan_width, &t, actions, window);
+    let suggestions_panel = suggestions_panel(suggestions_enabled, usable, &t, actions);
 
     let back = actions.back.clone();
     let mut panels = div()
@@ -309,6 +330,7 @@ pub fn render(
         .child(back_button(&t, move |window, cx| back(window, cx)))
         .child(heading(settings_section_title(SettingsSection::Library, &t)))
         .child(panels)
+        .child(suggestions_panel)
         .child(
             div()
                 .text_size(theme::text_xs())
@@ -676,6 +698,97 @@ fn scan_panel(
 
     panel(width)
         .child(panel_head(t.get("settings.folders.scanHeading"), None))
+        .child(body)
+        .into_any_element()
+}
+
+/// The suggestions card: the setting's name, its one-line explanation, and the on/off segment (T23).
+///
+/// The segment is the language control's shape — both states on screen, the chosen half filled —
+/// because the choice is between two things and neither is a consequence of the other.
+fn suggestions_panel(
+    suggestions_enabled: bool,
+    width: f32,
+    t: &Translate,
+    actions: &SettingsLibraryActions,
+) -> AnyElement {
+    let mut segment = div()
+        .id("settings-suggestions")
+        .flex()
+        .flex_none()
+        .flex_row()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .border_1()
+        .border_color(theme::line())
+        .rounded(theme::r_full())
+        .bg(theme::surface_1())
+        .aria_label(SharedString::from(t.get("settings.suggestions.heading")));
+    for option in SUGGESTIONS_STATES {
+        let active = suggestions_enabled == option;
+        let choose = actions.set_suggestions.clone();
+        let label = suggestions_state_label(option, t);
+        segment = segment.child(
+            div()
+                .id(SharedString::from(format!(
+                    "settings-suggestions-{}",
+                    if option { "on" } else { "off" }
+                )))
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_h(px(26.0))
+                .px(px(11.0))
+                .rounded(theme::r_full())
+                .text_size(theme::text_xs())
+                .text_color(if active {
+                    theme::fg_on_loud()
+                } else {
+                    theme::fg_muted()
+                })
+                .font_weight(if active {
+                    theme::weight_semibold()
+                } else {
+                    theme::weight_regular()
+                })
+                .when(active, |button| button.bg(theme::fg()))
+                .when(!active, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme::fg()))
+                })
+                .aria_label(SharedString::from(label.clone()))
+                .aria_selected(active)
+                .on_click(move |_event, window, cx| choose(option, window, cx))
+                .child(SharedString::from(label)),
+        );
+    }
+
+    let body = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .px(px(13.0))
+        .pt(px(2.0))
+        .pb(px(13.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .whitespace_normal()
+                .text_size(theme::text_sm())
+                .line_height(px(19.5))
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(t.get("settings.suggestions.hint"))),
+        )
+        .child(segment);
+
+    panel(width)
+        .child(panel_head(t.get("settings.suggestions.heading"), None))
         .child(body)
         .into_any_element()
 }
@@ -1086,6 +1199,25 @@ mod tests {
             scope_line(&watched(1, "/lib/pdfs"), &spanish()),
             "incluye subcarpetas · vigilancia activada"
         );
+    }
+
+    #[test]
+    fn the_suggestions_card_offers_both_states_in_the_catalogue_words() {
+        // T23: the two-state control names each state from the catalogue, in both languages, and the
+        // card's own name and explanation are catalogue words rather than literals here.
+        let en = english();
+        let es = spanish();
+        assert_eq!(suggestions_state_label(true, &en), "On");
+        assert_eq!(suggestions_state_label(false, &en), "Off");
+        assert_eq!(suggestions_state_label(true, &es), "Activadas");
+        assert_eq!(suggestions_state_label(false, &es), "Desactivadas");
+        for t in [&en, &es] {
+            assert_ne!(
+                t.get("settings.suggestions.heading"),
+                "settings.suggestions.heading"
+            );
+            assert_ne!(t.get("settings.suggestions.hint"), "settings.suggestions.hint");
+        }
     }
 
     #[test]

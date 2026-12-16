@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 254 keys, English and Spanish key-for-key.
+//! 258 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -197,6 +197,10 @@ pub const KEYS: &[&str] = &[
     "settings.folders.notRecursive",
     "settings.folders.enabled",
     "settings.folders.disabled",
+    "settings.suggestions.heading",
+    "settings.suggestions.hint",
+    "settings.suggestions.on",
+    "settings.suggestions.off",
     "capability.live",
     "capability.close-time",
     "capability.none",
@@ -455,6 +459,10 @@ pub fn en(key: &str) -> Option<&'static str> {
         "settings.folders.notRecursive" => "top level only",
         "settings.folders.enabled" => "watcher enabled",
         "settings.folders.disabled" => "watcher disabled",
+        "settings.suggestions.heading" => "Suggestions",
+        "settings.suggestions.hint" => "Mirk records the PDFs you open so they can join your library. Turned off, nothing new is recorded and what was already waiting stays.",
+        "settings.suggestions.on" => "On",
+        "settings.suggestions.off" => "Off",
         "capability.live" => "live reading position",
         "capability.close-time" => "progress recorded when the viewer closes",
         "capability.none" => "no reading position",
@@ -715,6 +723,10 @@ pub fn es(key: &str) -> Option<&'static str> {
         "settings.folders.notRecursive" => "solo el primer nivel",
         "settings.folders.enabled" => "vigilancia activada",
         "settings.folders.disabled" => "vigilancia desactivada",
+        "settings.suggestions.heading" => "Sugerencias",
+        "settings.suggestions.hint" => "Mirk registra los PDF que se abren para poder sumarlos a la biblioteca. Desactivadas no se registra nada nuevo y lo que ya esperaba se conserva.",
+        "settings.suggestions.on" => "Activadas",
+        "settings.suggestions.off" => "Desactivadas",
         "capability.live" => "posición de lectura en vivo",
         "capability.close-time" => "progreso registrado al cerrar el visor",
         "capability.none" => "ninguna posición de lectura",

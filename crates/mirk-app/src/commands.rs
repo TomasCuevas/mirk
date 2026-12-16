@@ -1139,6 +1139,12 @@ pub fn observe_open_documents(
     store: &Store,
     detector: &dyn OpenDocumentDetector,
 ) -> Result<usize, MirkError> {
+    // Off means off (T23): while the reader has suggestions disabled the producer records nothing,
+    // so no row appears behind their back, and the rows already waiting stay exactly as they are for
+    // the day the switch goes back on.
+    if !get_suggestions_enabled(store)? {
+        return Ok(0);
+    }
     let open = detector.open_documents()?;
     let entries = store.library()?;
     let folders = store.folders()?;
@@ -1224,6 +1230,11 @@ fn record_recent_documents(
     source: &dyn RecentDocumentsSource,
     limit: usize,
 ) -> Result<usize, MirkError> {
+    // Off means off (T23), for the history producer exactly as for its sibling: nothing is recorded
+    // while suggestions are disabled, and nothing already recorded is touched.
+    if !get_suggestions_enabled(store)? {
+        return Ok(0);
+    }
     // Everything the source has, rather than the window: the three exclusions below are this pass's
     // own judgement, and a limit here would drop eligible documents before they were even looked
     // at. The window is applied to the entries actually recorded.
@@ -1263,6 +1274,12 @@ fn record_recent_documents(
 /// [`document_identity`], so the spelling the history recorded and the one the scan stored are one
 /// document even when the strings differ.
 pub fn list_suggestions(store: &Store) -> Result<Vec<SuggestionView>, MirkError> {
+    // Off means off (T23): the queue reads empty while disabled. The rows are not removed — the
+    // store keeps them — so re-enabling offers the same documents again, and a decision already
+    // taken is never rewritten by the switch.
+    if !get_suggestions_enabled(store)? {
+        return Ok(Vec::new());
+    }
     let known = library_identities(&store.library()?);
     Ok(store
         .suggestions()?
@@ -1423,6 +1440,39 @@ pub fn set_window_layout(store: &Store, layout: &str) -> Result<(), MirkError> {
         });
     }
     store.set_setting(crate::layout::LAYOUT_SETTING, layout)
+}
+
+/// The `settings` key suggestions are switched on and off under. The interface writes it and every
+/// queue reader asks it, so the name lives in one place.
+const SUGGESTIONS_ENABLED_SETTING: &str = "suggestions_enabled";
+
+/// The stored word that turns suggestions off. Nothing else is off.
+///
+/// The switch is deliberately asymmetric: only the word this build writes turns the feature off, so
+/// nothing stored at all and any value a newer build might write read as on. A reader is never left
+/// unobserved by a word nobody chose as "off", and an unrecognised value never crashes the read.
+const SUGGESTIONS_OFF: &str = "off";
+
+/// The stored word that leaves suggestions on.
+const SUGGESTIONS_ON: &str = "on";
+
+/// Whether suggestions are on. Nothing stored is on: an installation that never chose keeps observing.
+pub fn get_suggestions_enabled(store: &Store) -> Result<bool, MirkError> {
+    Ok(store
+        .get_setting(SUGGESTIONS_ENABLED_SETTING)?
+        .as_deref()
+        != Some(SUGGESTIONS_OFF))
+}
+
+/// Stores whether suggestions are on, writing the one word [`get_suggestions_enabled`] reads.
+///
+/// A bool, not a free string, so no caller can store a value this build would read back differently
+/// than it meant.
+pub fn set_suggestions_enabled(store: &Store, enabled: bool) -> Result<(), MirkError> {
+    store.set_setting(
+        SUGGESTIONS_ENABLED_SETTING,
+        if enabled { SUGGESTIONS_ON } else { SUGGESTIONS_OFF },
+    )
 }
 
 /// Opens a document with the platform launcher, at the page the reader last reached.
@@ -3882,5 +3932,100 @@ mod tests {
             "the watched folder covers the aliased spelling too"
         );
         assert!(list_suggestions(&store).expect("list").is_empty());
+    }
+
+    // --- R4b: suggestions switched off, a consent the reader withdraws -------------------------
+
+    /// The `settings` key the suggestions switch is stored under, spelled here the way the store
+    /// holds it so this test pins the contract rather than calling the accessors it guards.
+    const SUGGESTIONS_SETTING: &str = "suggestions_enabled";
+
+    #[test]
+    fn suggestions_are_on_until_switched_off_and_an_unknown_value_reads_as_on() {
+        let store = in_memory_store();
+        assert!(
+            get_suggestions_enabled(&store).expect("read"),
+            "nothing stored is on"
+        );
+
+        set_suggestions_enabled(&store, false).expect("turn off");
+        assert!(!get_suggestions_enabled(&store).expect("read"));
+        assert_eq!(
+            store.get_setting(SUGGESTIONS_SETTING).expect("raw"),
+            Some("off".to_string())
+        );
+
+        set_suggestions_enabled(&store, true).expect("turn on");
+        assert!(get_suggestions_enabled(&store).expect("read"));
+
+        // A value this build never writes — a newer build's spelling, say — is not a crash and not
+        // an off switch: the reader is never left unobserved by a word nobody meant as "off".
+        store
+            .set_setting(SUGGESTIONS_SETTING, "sometimes")
+            .expect("write a value this build never writes");
+        assert!(get_suggestions_enabled(&store).expect("read"));
+    }
+
+    #[test]
+    fn a_disabled_queue_records_nothing_new_hides_the_queue_and_keeps_its_rows() {
+        // T23: turned off, the application stops observing; turned on, what was already waiting is
+        // waiting still, and a decision the reader took stays taken throughout.
+        let store = in_memory_store();
+        let waiting = store
+            .record_suggestion("/elsewhere/waiting.pdf")
+            .expect("record a row while on");
+        let dismissed = store
+            .record_suggestion("/elsewhere/dismissed.pdf")
+            .expect("record a second row");
+        discard_suggestion(&store, dismissed).expect("dismiss it");
+        store
+            .upsert_document(&document("/library/known.pdf", 1, 1))
+            .expect("insert a document");
+
+        store
+            .set_setting(SUGGESTIONS_SETTING, "off")
+            .expect("turn suggestions off");
+
+        // Neither producer records anything while the feature is off.
+        let detector = FixedDetector::seeing(&["/elsewhere/opened-now.pdf"]);
+        assert_eq!(
+            observe_open_documents(&store, &detector).expect("observe open"),
+            0,
+            "an open document is not recorded while suggestions are off"
+        );
+        let source = FixedRecent::naming(&[(
+            "/elsewhere/from-history.pdf",
+            Some(1_700_000_000),
+        )]);
+        assert_eq!(
+            observe_recent_documents(&store, &source).expect("observe history"),
+            0,
+            "the history records nothing while suggestions are off"
+        );
+
+        // The queue reads empty while the rows stay in the store: nothing is deleted, only hidden.
+        assert!(list_suggestions(&store).expect("list").is_empty());
+        let rows = store.suggestions().expect("raw rows");
+        assert_eq!(rows.len(), 1, "only the undecided row waits");
+        assert_eq!(rows[0].id, waiting);
+        assert_eq!(
+            store
+                .suggestion(dismissed)
+                .expect("read")
+                .expect("present")
+                .decision,
+            Some(SuggestionDecision::Discarded),
+            "the dismissed history is untouched"
+        );
+        assert_eq!(store.library().expect("library").len(), 1);
+
+        // Turned back on, the waiting row is offered again, and the decided one still is not.
+        store
+            .set_setting(SUGGESTIONS_SETTING, "on")
+            .expect("turn suggestions on");
+        let listed = list_suggestions(&store).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, waiting);
+        assert_eq!(listed[0].path, "/elsewhere/waiting.pdf");
     }
 }

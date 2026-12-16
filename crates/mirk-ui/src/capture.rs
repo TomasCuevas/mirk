@@ -452,6 +452,22 @@ impl Capture {
         self.settle();
         self.shot("10-ajustes-biblioteca.png")?;
 
+        // T23: the suggestions switch off — the card's other state in Ajustes → Biblioteca, and the
+        // entry Biblioteca loses while it is off. The switch goes back on before the rest of the tour.
+        self.drive(|shell, _, _| {
+            let store = shell.store.as_ref();
+            shell.state.choose_suggestions_enabled(store, false);
+        });
+        self.settle();
+        self.shot("10b-ajustes-biblioteca-sugerencias-apagadas.png")?;
+        self.drive(|shell, _, _| shell.select_screen(Screen::Library));
+        self.settle();
+        self.shot("10c-biblioteca-sin-entrada-sugerencias.png")?;
+        self.drive(|shell, _, _| {
+            let store = shell.store.as_ref();
+            shell.state.choose_suggestions_enabled(store, true);
+        });
+
         // The sort selector's open popover over Biblioteca: what pressing the order control leaves.
         self.drive(|shell, window, cx| {
             shell.select_screen(Screen::Library);

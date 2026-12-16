@@ -1111,6 +1111,7 @@ impl Shell {
                         self.state.locale.as_str(),
                         t,
                         &self.covers,
+                        self.state.suggestions_enabled,
                         suggestions_count,
                         &actions,
                         window,
@@ -1344,6 +1345,7 @@ impl Shell {
                         &self.settings_library,
                         self.state.folders.as_deref(),
                         self.state.folders_error.as_deref(),
+                        self.state.suggestions_enabled,
                         self.state.window_layout,
                         self.state.window_width,
                         t,
@@ -2157,6 +2159,21 @@ fn settings_library_actions(
         close_refusal: window_action(weak, |shell, _window, _cx| {
             shell.settings_library.refusal = None;
         }),
+        set_suggestions: {
+            // T23: the switch takes effect at once in the shell — the entry leaves Biblioteca and
+            // the queue leaves the state — and the store is written first so what the screen shows
+            // cannot disagree with what was stored. The tray, updater and watcher keep running: this
+            // is the suggestions queue's own consent, nothing else's.
+            let weak = weak.clone();
+            Rc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    let store = shell.store.as_ref();
+                    shell.state.choose_suggestions_enabled(store, enabled);
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
         scan: window_action(weak, |shell, window, cx| {
             run_scan(shell, window, cx);
         }),

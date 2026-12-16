@@ -42,6 +42,9 @@ pub struct AppState {
     pub folders: Option<Vec<WatchedFolder>>,
     /// The watched folders' read failure, in the store's words for the log.
     pub folders_error: Option<String>,
+    /// Whether the reader has suggestions on. Off, the queue is never read and the Sugerencias
+    /// route is not a destination; nothing stored is on, the same rule as the stored setting.
+    pub suggestions_enabled: bool,
     /// The suggestion queue, or `None` while it has not answered.
     pub suggestions: Option<Vec<Suggestion>>,
     /// The queue could not be read.
@@ -85,6 +88,7 @@ impl AppState {
             library_error: None,
             folders: None,
             folders_error: None,
+            suggestions_enabled: true,
             suggestions: None,
             suggestion_read_error: None,
             suggestion_decision_error: None,
@@ -109,6 +113,7 @@ impl AppState {
         self.load_window_preset(store);
         self.load_library(store);
         self.load_folders(store);
+        self.load_suggestions_enabled(store);
         self.load_suggestion_queue(store);
     }
 
@@ -208,6 +213,49 @@ impl AppState {
         }
     }
 
+    /// Reads the stored suggestions switch; a failed read leaves it on and reports the read.
+    ///
+    /// Nothing stored is on: an installation that never chose keeps observing what the reader
+    /// opens, which is the rule `commands::get_suggestions_enabled` owns.
+    pub(crate) fn load_suggestions_enabled(&mut self, store: &Store) {
+        match commands::get_suggestions_enabled(store) {
+            Ok(enabled) => self.suggestions_enabled = enabled,
+            Err(error) => {
+                eprintln!("the suggestions setting could not be read: {error}");
+                self.suggestions_enabled = true;
+            }
+        }
+    }
+
+    /// Stores the reader's switch and applies it to the shell at once (T23).
+    ///
+    /// Off, the queue leaves the shell's state and the Sugerencias route stops being a destination;
+    /// on, the queue is read again through [`Self::load_suggestions`], the one queue path the
+    /// periodic refresh uses, so the rows the store kept waiting reappear without a restart. The
+    /// store is written first so what the interface shows cannot disagree with what it stored.
+    pub(crate) fn choose_suggestions_enabled(&mut self, store: Option<&Store>, enabled: bool) {
+        self.suggestions_enabled = enabled;
+        match store {
+            Some(store) => {
+                if let Err(error) = commands::set_suggestions_enabled(store, enabled) {
+                    eprintln!("the suggestions setting could not be stored: {error}");
+                }
+                self.load_suggestions(store);
+            }
+            None => self.clear_suggestion_queue(),
+        }
+        // The route resolves through the same rule navigation uses, so a shell standing on
+        // Sugerencias when the switch goes off lands on Biblioteca rather than on nothing.
+        self.navigate(visible_view(self.view, self.suggestions_enabled));
+    }
+
+    /// Drops everything the shell held about the queue, leaving the store untouched.
+    fn clear_suggestion_queue(&mut self) {
+        self.suggestions = None;
+        self.suggestion_read_error = None;
+        self.suggestion_decision_error = None;
+    }
+
     /// The startup queue fill: history first, then the queue, as `App.svelte` orders it.
     pub(crate) fn load_suggestion_queue(&mut self, store: &Store) {
         self.observe_recent_documents(store);
@@ -227,7 +275,14 @@ impl AppState {
     }
 
     /// Re-reads the suggestion queue and asks the detector when its answer is not yet definitive.
+    ///
+    /// Off means off (T23): while suggestions are disabled nothing is read and the state stays
+    /// empty, so neither the startup fill nor the periodic refresh can put rows back on screen.
     pub(crate) fn load_suggestions(&mut self, store: &Store) {
+        if !self.suggestions_enabled {
+            self.clear_suggestion_queue();
+            return;
+        }
         self.load_suggestion_capability();
         self.suggestion_read_error = None;
         self.suggestion_decision_error = None;
@@ -287,8 +342,12 @@ impl AppState {
     }
 
     /// Routes to a view by writing its hash and resolving it back, the way the web shell navigated.
+    ///
+    /// With suggestions disabled, Sugerencias is not a destination: the request resolves to
+    /// Biblioteca through [`visible_view`], and the hash names where the shell really is.
     pub(crate) fn navigate(&mut self, view: View) {
-        self.hash = hash_for_view(view);
+        let resolved = visible_view(view, self.suggestions_enabled);
+        self.hash = hash_for_view(resolved);
         self.view = view_from_hash(&self.hash);
     }
 
@@ -418,6 +477,18 @@ pub(crate) fn view_title(view: View, t: &Translate) -> String {
         View::Category(category) => category_title(category, t),
         View::Settings(section) => settings_section_title(section, t),
         View::Suggestions => t.get("suggestion.heading"),
+    }
+}
+
+/// The view the shell may actually show for a requested one (T23).
+///
+/// One rule, used by navigation and by the switch itself: while suggestions are disabled the
+/// Sugerencias route is unreachable, so entering it anyway lands on Biblioteca — the screen the
+/// queue is reached from — instead of on a queue nobody asked to see.
+pub(crate) fn visible_view(view: View, suggestions_enabled: bool) -> View {
+    match view {
+        View::Suggestions if !suggestions_enabled => View::Screen(Screen::Library),
+        other => other,
     }
 }
 
@@ -805,6 +876,63 @@ mod tests {
             state.suggestion_decision_error.as_deref(),
             Some("Not running in the desktop shell.")
         );
+    }
+
+    #[test]
+    fn switching_suggestions_off_clears_the_queue_hides_the_route_and_reloads_on() {
+        // T23: the switch is the reader's. Off, the queue leaves the shell's state and the route
+        // falls back to Biblioteca; on, the queue is read again through the one queue path.
+        let store = Store::open_in_memory().expect("in-memory store");
+        let waiting = store
+            .record_suggestion("/docs/waiting.pdf")
+            .expect("record a suggestion");
+        let mut state = AppState::new();
+        state.load_suggestions_enabled(&store);
+        state.load_suggestions(&store);
+        assert!(state.suggestions_enabled, "nothing stored reads as on");
+        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
+        state.navigate(View::Suggestions);
+        assert_eq!(state.view, View::Suggestions, "the route is reachable while on");
+
+        state.choose_suggestions_enabled(Some(&store), false);
+        assert!(!state.suggestions_enabled);
+        assert!(!commands::get_suggestions_enabled(&store).expect("read"));
+        assert!(state.suggestions.is_none(), "the queue is cleared from state");
+        assert_eq!(state.view, View::Screen(Screen::Library));
+        assert_eq!(state.hash, hash_for_view(View::Screen(Screen::Library)));
+        state.navigate(View::Suggestions);
+        assert_eq!(
+            state.view,
+            View::Screen(Screen::Library),
+            "entering the route anyway falls back to Biblioteca"
+        );
+        // The row stays in the store: nothing is deleted, only out of sight.
+        let rows = store.suggestions().expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, waiting);
+
+        state.choose_suggestions_enabled(Some(&store), true);
+        assert!(state.suggestions_enabled);
+        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
+        state.navigate(View::Suggestions);
+        assert_eq!(state.view, View::Suggestions);
+    }
+
+    #[test]
+    fn a_store_with_suggestions_off_loads_the_queue_empty_and_states_no_error() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        store
+            .record_suggestion("/docs/waiting.pdf")
+            .expect("record a suggestion");
+        commands::set_suggestions_enabled(&store, false).expect("store off");
+
+        let mut state = AppState::new();
+        state.load_suggestions_enabled(&store);
+        assert!(!state.suggestions_enabled);
+        state.load_suggestions(&store);
+        assert!(state.suggestions.is_none());
+        assert!(state.suggestion_read_error.is_none());
+        assert!(state.suggestion_decision_error.is_none());
     }
 
     #[test]
