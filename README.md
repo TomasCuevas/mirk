@@ -3,8 +3,8 @@
 A cross-platform desktop app that tracks your PDF reading progress and keeps your library within
 reach — without making you dig through your folder tree again.
 
-> **Status: pre-alpha.** Planning is complete and the core is being built. There is nothing
-> installable yet, and the interfaces below may still change.
+> **Status: pre-alpha.** The application is one native Rust binary and every screen is in it. There is
+> nothing installable yet, and the interfaces below may still change.
 
 ## The problem
 
@@ -18,8 +18,8 @@ and it is real, not hypothetical.
 
 ## How mirk approaches it
 
-**A first-party reader is the core.** mirk renders PDFs itself, so progress is exact, live, and
-identical on every platform. Reading is not delegated to somebody else's viewer.
+**A first-party reader is the core.** mirk renders PDFs itself through `pdfium`, so progress is exact,
+live, and identical on every platform. Reading is not delegated to somebody else's viewer.
 
 **External viewers are a compatibility layer, not the foundation.** mirk can also read progress back
 from viewers you already use — Evince on Linux, SumatraPDF on Windows, and others — through a
@@ -38,11 +38,23 @@ land in a review queue instead of silently joining your library.
 
 ```
 crates/
-  mirk-core/       domain model, progress provenance, provider traits — no platform code
-  mirk-platform/   OS-specific implementations, selected at compile time
-  mirk-store/      SQLite persistence, migrations, portable file identity
-  mirk-desktop/    Tauri v2 application shell (window + tray)
+  mirk-core/            domain model, progress provenance, provider traits — no platform code
+  mirk-platform/        OS-specific implementations, selected at compile time
+  mirk-store/           SQLite persistence, migrations, portable file identity
+  mirk-scan/            folder scanning, watching, page counting and page rendering through pdfium
+  mirk-app/             commands, window layout and shell actions shared by the interface
+  mirk-i18n/            the English and Spanish catalogues (254 keys each)
+  mirk-library-model/   library search, sort, pagination, home categories, suggestions
+  mirk-ui-model/        screens, window keys, reader page stack, updater states
+  mirk-ui/              the desktop application: the GPUI window, every screen, the reader, the tray
 ```
+
+`mirk-ui` is the only binary. The GPUI shell owns the window (634×844 undecorated, with its own top
+bar), every screen, the reader, the settings, the tray icon, the native file pickers and the signed
+updater. The visual system lives in `crates/mirk-ui/src/theme.rs` — the design tokens the HTML boards
+in [`design/`](design/) describe. Two typefaces ship inside the binary, both under the SIL Open Font
+License: **Inter** for the interface and **Instrument Serif** for screen titles. Their static TTFs are
+in `crates/mirk-ui/assets/fonts/` and their licence texts in `scripts/licenses/`.
 
 Three axes are abstracted per platform, each behind a trait:
 
@@ -55,95 +67,85 @@ Three axes are abstracted per platform, each behind a trait:
 File identity is abstracted too: `(dev, inode)` on POSIX, `(volume serial, file index)` on Windows,
 with content hashing as the fallback when neither is available.
 
-## Building
+## Building and running
 
-Requires Rust (1.98+) and [Bun](https://bun.sh) for the frontend. On Linux, Tauri needs
-`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` and
-`libxdo-dev` from your distribution.
+Requires Rust **1.100** or newer (`rust-version` in `Cargo.toml`) and nothing else: there is no
+frontend toolchain, no bundler and no JS runtime in this repository.
+
+On Linux the GPUI shell needs the Wayland and xkbcommon development files to compile:
 
 ```bash
-bun install
-cargo build --workspace
+sudo apt-get install -y pkg-config build-essential libxkbcommon-dev libwayland-dev
 ```
 
-The interface is a Svelte 5 app whose visual system lives in one file,
-[`web/src/styles/tokens.css`](web/src/styles/tokens.css). Two fonts ship with it, both under the SIL
-Open Font License and both self-hosted rather than fetched from a CDN at runtime: **Inter** for the
-interface and **Instrument Serif** for screen titles. Their licence texts sit beside them in
-[`web/public/fonts/`](web/public/fonts/).
+`build-essential` is there because `rusqlite`'s `bundled` feature compiles SQLite from source, and
+`pkg-config` is how `xkbcommon-sys` finds its library.
+
+```bash
+scripts/fetch-pdfium.sh          # once per clone; ~8 MB, gitignored
+cargo run -p mirk-ui
+```
+
+`scripts/fetch-pdfium.sh` downloads the `pdfium` library the reader and page counting load at
+runtime (see [`spike/parser/FINDINGS.md`](spike/parser/FINDINGS.md) for the measurement that chose it
+over `lopdf`). The application looks for it at `$MIRK_PDFIUM_LIB`, then in a packaged location, then
+in `vendor/pdfium/lib`, then in the system library path — a development build without it starts, but
+cannot count pages or render a document.
+
+### The `x11` feature
+
+`mirk-ui` carries two Linux display backends. **Wayland is on by default**; **X11 is an opt-in cargo
+feature** (`--features x11`) because the X11 keyboard path links `-lxkbcommon-x11`, and a host without
+`libxkbcommon-x11-dev` should still be able to build the default. CI and the Linux packages build with
+it, since a stock Ubuntu desktop may well be an X11 session:
+
+```bash
+sudo apt-get install -y libxkbcommon-x11-dev libx11-dev libxcb1-dev libxcb-xkb-dev
+cargo build -p mirk-ui --features x11
+```
+
+On GNOME/Wayland the compositor draws its own title bar above the 44 px window bar: decorations are the
+compositor's to grant, and mutter advertises no `zxdg_toplevel_decoration_manager_v1` global.
 
 ## Running the tests
 
 ```bash
-scripts/fetch-pdfium.sh   # once per clone; ~8 MB, gitignored
+scripts/fetch-pdfium.sh          # once per clone
 cargo test --workspace
 ```
 
-Page counting uses the native `pdfium` library (see
-[`spike/parser/FINDINGS.md`](spike/parser/FINDINGS.md) for the measurement that chose it over
-`lopdf`). It is loaded at runtime, so it is fetched rather than committed. The tests that prove real
-page counting parse actual PDFs: without the library they **fail** with a message naming both
-remedies rather than passing without checking anything. Set `MIRK_PDFIUM_LIB` to point at a specific
-library file or directory instead.
+The tests that prove real page counting and page rendering parse actual PDFs: without the library they
+**fail** with a message naming both remedies rather than passing without checking anything. Set
+`MIRK_PDFIUM_LIB` to point at a specific library file or directory instead.
 
-## Developing
+A single crate's suite is `cargo test -p mirk-ui`, `-p mirk-ui-model`, `-p mirk-scan` and so on. The
+whole suite is what CI runs, together with `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets -- -D warnings` and
+`cargo check -p mirk-ui --features x11`.
 
-```bash
-bun run tauri dev
-```
+## Looking at the running application
 
-One command, and the app updates while you work. The Tauri CLI runs `bun run dev` first (Vite on
-`:1420`), then builds and opens the window pointed at that server: a change to a `.svelte` or `.ts`
-file reaches the running window without a restart, and a change under `crates/` rebuilds the Rust
-side and relaunches it. Both the hook and the URL are declared in
-[`crates/mirk-desktop/tauri.conf.json`](crates/mirk-desktop/tauri.conf.json).
-
-Because `devUrl` is set, **a debug build always expects the dev server**: running the binary on its
-own (`cargo run -p mirk-desktop`) opens an empty window unless `bun run dev` is already listening.
-That is the price of a live loop, and it is why the loop goes through the CLI. For interface work in
-isolation, `bun run dev` in a browser is enough — see “Looking at the interface” below.
-
-## Looking at the interface
-
-The desktop window's size is a stored choice (Ajustes → Ventana): two, three or four documents per
-row, or full screen. `scripts/capture-ui.mjs` starts the dev server when it is not already up, opens
-Chrome headless at the size that layout names with a device scale factor of 2, seeds a small library
-and a stored layout, and writes one PNG per screen plus one per scroll of the screen's own container:
+There is no browser harness any more: the interface is a GPUI window, so the evidence is the window
+itself. On a Wayland session the launch can be inspected without a screenshot:
 
 ```bash
-node scripts/capture-ui.mjs                     # full screen (1440×900), the app's own default
-node scripts/capture-ui.mjs --layout columns-2  # 2 per row (430×844)
-node scripts/capture-ui.mjs --layout columns-3  # 3 per row (634×844)
-node scripts/capture-ui.mjs --layout columns-4  # 4 per row (838×844)
-node scripts/capture-ui.mjs --out /tmp/ux       # somewhere else
+WAYLAND_DEBUG=client cargo run -p mirk-ui      # the toplevel's configured size is in the trace
 ```
 
-The default is the layout the application opens with when nothing is stored (full screen); naming a
-preset captures the grid that preset pins, and the seed also answers `get_window_preset` with the
-layout a window leaving full screen returns to, so the capture and a launch agree about both facts.
-
-The seed is injected as a fake `window.__TAURI_INTERNALS__` before the app boots. The application's
-IPC bridge (`web/src/lib/tauri.ts`) is not modified: the app still renders honestly in a plain
-browser, and the fixtures live in the capture script. A JavaScript exception **or a console error**
-during capture exits non-zero, because a screenshot of a crashed page — or of one whose data never
-loaded — is not evidence about design. That second half is not decoration: a command the app calls
-at startup and the seed does not answer renders the error state, and the exit code is what makes that
-impossible to mistake for the real screen.
-
-Chrome is close enough to judge layout, hierarchy and spacing; it is **not** WebKitGTK, so a
-capture does not prove paint fidelity on Linux. The output directory is gitignored: captures are
-evidence for a review, not artifacts the repository ships.
+The design boards in [`design/`](design/) stay as the visual record they were written as — HTML
+mockups of the same screens, at the same window sizes, with the tokens that now live in
+`crates/mirk-ui/src/theme.rs`.
 
 ## Status and roadmap
 
 | Phase | Scope | State |
 | --- | --- | --- |
 | 0 | Validation spikes (progress sources, metadata cost, rendering) | **Done** |
-| 1 | Rust core: store, scanner, watcher, provider registry | **In progress** — everything but recent-document ingestion from `recently-used.xbel` (T12) |
-| 2 | First-party reader (pdf.js) with live progress | Planned |
-| 3 | System tray, quick menu | **Done** — tray, quick menu and the window's own chrome |
-| 4 | Library UI, filters, manual override, review queue | **In progress** — library, filters, sort, review queue and the document editor are in; overriding progress by hand is not |
-| 5 | Packaging, Windows/macOS backends, viewer adapters | Planned |
+| 1 | Rust core: store, scanner, watcher, provider registry | **In progress** — everything but recent-document ingestion from `recently-used.xbel` in the GPUI shell |
+| 2 | First-party reader in the shell, over pdfium, with live progress | **Done** — continuous stack, zoom/fit, session clock and progress provenance |
+| 3 | System tray, quick menu | **Done** — tray, localized menu and the `open-screen` action |
+| 4 | Library UI, filters, manual override, review queue | **In progress** — library, filters, sort, review queue and the document editor are in; text fields still append and backspace only |
+| 5 | Packaging, Windows/macOS backends, viewer adapters | **In progress** — Linux `.deb`/`.rpm`/`.AppImage` with a signed updater ship from CI; Windows and macOS are compiled, not packaged |
 
 ## License
 
@@ -152,7 +154,7 @@ bundled typefaces, the system libraries a package requires but does not ship, an
 graph by licence family — are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Note that GPL-3.0 makes the macOS App Store permanently unavailable for this project. macOS
-distribution is a notarised `.dmg`.
+distribution is planned as a notarised `.dmg`.
 
 ## Contributing
 

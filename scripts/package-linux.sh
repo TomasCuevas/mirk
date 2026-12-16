@@ -3,7 +3,7 @@
 # Builds the GPUI binary and packages it as the three Linux bundles the release promises:
 # `.deb`, `.rpm` and `.AppImage` (T13, S3 of `odd/tasks/ci-and-release.md`).
 #
-# The packaging contract is the one `tauri.conf.json` and the Tauri bundles carried:
+# The packaging contract is the user-visible shape the previous Tauri bundles carried:
 #   * binary at `/usr/bin/mirk-ui`, desktop entry `mirk.desktop` with the same name, comment,
 #     category and icon identity;
 #   * the pdfium native library at `/usr/lib/Mirk/pdfium/` — the path `crates/mirk-ui`'s packaging
@@ -186,6 +186,16 @@ if [ -f "${root}/vendor/pdfium/LICENSE" ]; then
         "${tree}/usr/share/doc/mirk/pdfium-LICENSE"
 fi
 
+# The two typefaces are compiled into the binary (`include_bytes!` in `crates/mirk-ui/src/theme.rs`),
+# so their licence travels in the package beside the pdfium one: SIL OFL 1.1 requires the licence
+# text to accompany the font software, and an installed copy carries the fonts with no other file
+# naming them. The texts live in `scripts/licenses/` because the fonts are copied from the old web
+# shell into `crates/mirk-ui/assets/fonts/` and the licence has to travel with the package.
+for licence in OFL-Inter.txt OFL-InstrumentSerif.txt; do
+    install -Dm644 "${root}/scripts/licenses/${licence}" \
+        "${tree}/usr/share/doc/mirk/${licence}"
+done
+
 # --- .deb --------------------------------------------------------------------------------------
 
 deb_root="${work}/deb"
@@ -274,7 +284,7 @@ cp -a ${rpm_tree}/. %{buildroot}/
 /usr/share/doc/mirk
 SPEC
 
-# `%files` carries `/usr/share/doc/mirk` only when the pdfium licence was copied there.
+# `%files` carries `/usr/share/doc/mirk` only when a licence text was copied there.
 if [ ! -e "${rpm_tree}/usr/share/doc/mirk" ]; then
     sed -i '/^\/usr\/share\/doc\/mirk$/d' "${spec}"
 fi

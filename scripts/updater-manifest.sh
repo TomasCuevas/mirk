@@ -46,9 +46,9 @@ command -v python3 > /dev/null || die "python3 is not installed"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
-# One call for the metadata, one for the signatures. The signature of a Tauri bundle is the contents
-# of the `.sig` file the bundler wrote next to it, and it is the only thing that binds this manifest to
-# the bytes the user will download.
+# One call for the metadata, one for the signatures. The signature of a bundle is the contents
+# of the `.sig` file `scripts/sign-artifacts.sh` wrote next to it, and it is the only thing that binds
+# this manifest to the bytes the user will download.
 gh release view "${tag}" --repo "${repo}" --json tagName,body,publishedAt,createdAt,assets > "${work}/release.json" \
     || die "the release ${tag} could not be read from ${repo}"
 
@@ -68,9 +68,9 @@ repo = os.environ["MANIFEST_REPO"]
 with open(os.path.join(work, "release.json"), encoding="utf-8") as handle:
     release = json.load(handle)
 
-# The key each bundle answers to. Tauri's Linux updater asks for the platform key and falls back to the
-# format-specific one, which is why `linux-x86_64` and `linux-x86_64-appimage` carry the same artifact:
-# that is the shape the bundler itself emits, and an installed copy is already looking for it.
+# The key each bundle answers to. The shell's updater (`crates/mirk-ui/src/updater.rs`) asks for the
+# key matching the bundle flavor (`linux-x86_64-appimage`, `-deb`, `-rpm`), so the generic
+# `linux-x86_64` carries the AppImage as well: that is the shape installed copies already look for.
 BY_SUFFIX = (
     (".AppImage", "linux-x86_64-appimage"),
     (".deb", "linux-x86_64-deb"),

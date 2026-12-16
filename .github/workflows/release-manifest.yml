@@ -55,7 +55,7 @@ jobs:
         run: |
           scripts/updater-manifest.sh "${TAG}" "${GITHUB_REPOSITORY}" > "${RUNNER_TEMP}/latest.json"
 
-      - name: Upload it, replacing the one the bundler wrote
+      - name: Upload it, replacing any copy already on the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.event.release.tag_name }}

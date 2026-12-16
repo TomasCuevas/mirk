@@ -7,7 +7,9 @@ is to match the conventions below — they are what the repository's own history
 
 A desktop application that tracks reading progress in PDFs. The plan, every locked decision and the
 reasoning behind them live in [`odd/tasks/pdf-progress-tracker.md`](odd/tasks/pdf-progress-tracker.md);
-that document is the project's memory and is expected to be read before a non-trivial change.
+that document is the project's memory and is expected to be read before a non-trivial change. The
+whole application is one Rust binary (`mirk-ui`, drawn with GPUI): there is no JavaScript, no Svelte, no
+web build and no Bun in this repository.
 
 ## Before you write code
 
@@ -21,33 +23,27 @@ that document is the project's memory and is expected to be read before a non-tr
 ## Building and testing
 
 ```bash
-bun install
 scripts/fetch-pdfium.sh          # once per clone; ~8 MB, gitignored
+cargo run -p mirk-ui
 cargo test --workspace
-bun run typecheck && bun run test
 ```
 
-Page counting loads the native `pdfium` at runtime, so the tests that prove real counting **fail**
-without it rather than skipping — that is deliberate. On Linux, Tauri also needs
-`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` and `libxdo-dev`.
-
-The interface has a capture harness that an agent (or you) can use instead of taking screenshots by
-hand: `node scripts/capture-ui.mjs`. It seeds a small library, opens Chrome headless at the window size
-each layout pins, and exits non-zero on any page exception or `console.error` — a screenshot of a page
-that failed to load is not evidence about design.
-
-Bundling a package locally (`bun run tauri build`) signs update artifacts, so it needs the private key:
+Requires Rust 1.100 or newer and, on Linux, the Wayland/xkbcommon development files
+(`libxkbcommon-dev`, `libwayland-dev`, `pkg-config`, `build-essential`). The X11 backend is the
+opt-in `x11` cargo feature and needs `libxkbcommon-x11-dev`, `libx11-dev`, `libxcb1-dev` and
+`libxcb-xkb-dev` in addition:
 
 ```bash
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/mirk.key)"
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="…"    # the key's own password
-bun run tauri build            # or, with no key at all:
-bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+cargo build -p mirk-ui --features x11
 ```
 
-Without either, the build produces the `.deb` and then exits 1 with *"A public key has been found, but no
-private key"*. That is deliberate on the bundler's part and worth knowing before you assume your change
-broke something.
+The page-counting and reader tests load the native `pdfium` at runtime, so they **fail** without it
+rather than skipping — that is deliberate. `scripts/fetch-pdfium.sh` is the reproducible way to get it,
+and `MIRK_PDFIUM_LIB` points a test run at a specific file or directory.
+
+There is no browser capture harness. The interface is a GPUI window; on a Wayland session
+`WAYLAND_DEBUG=client cargo run -p mirk-ui` shows the toplevel it maps, and the HTML boards in
+[`design/`](design/) remain the visual record of what the screens should look like.
 
 ## What a good change looks like
 
@@ -59,22 +55,21 @@ broke something.
   refactor and catches nothing.
 - **No invented facts.** "I could not read the file" and "the file is empty" are different answers
   throughout this codebase, and the types say so. Prefer an honest error over a plausible zero.
-- **The interface's words live in the catalogue** (`web/src/lib/i18n.ts`), in English and Spanish. No
-  string literals in components.
+- **The interface's words live in the catalogue** (`crates/mirk-i18n`), in English and Spanish. No
+  string literals in the screens under `crates/mirk-ui/src`.
 
 ## Gates your PR has to pass
 
 ```bash
-cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-bun run typecheck        # tsc + svelte-check, 0 errors and 0 warnings
-bun run test
-bun run build
+cargo check -p mirk-ui --features x11
+scripts/version-sync.sh --check
 ```
 
-CI runs the same gates, plus a compile matrix for Windows and macOS (their backends are stubs today, so
-only compilation is checked there) and the capture smoke test.
+CI runs the same gates, plus a compile matrix for Windows and macOS (their backends are stubs today,
+so only compilation is checked there).
 
 ## Commits and pull requests
 
@@ -82,29 +77,39 @@ only compilation is checked there) and the capture smoke test.
   `docs(record): …`. The scope is the area you touched.
 - Keep a unit reviewable. Behaviour, its tests and the documentation of it land together; a PR far past
   ~400 authored lines is asked to split, and features bigger than that are chained.
-- Say what you verified and what you could not. "Verified on the running application" and "not verified
-  on WebKitGTK" are both useful sentences; neither is embarrassing.
+- Say what you verified and what you could not. "Verified on the running application" and "not
+  verified on a Windows host" are both useful sentences; neither is embarrassing.
 
 ## Releases and the update key
 
-A release is a tag plus a human decision. Pushing `v<version>` runs `.github/workflows/release.yml`, which
-builds `.deb`, `.rpm` and `.AppImage`, creates a **draft** release with those plus the GPL-3.0 source
-tarball, `THIRD-PARTY-NOTICES.md` and `SHA256SUMS`, and stops. Publishing is a click a maintainer makes
-after reading the draft: a tag is cheap to push and a published release is not cheap to un-publish.
+A release is a tag plus a human decision. Pushing `v<version>` runs `.github/workflows/release.yml`,
+which builds the GPUI binary with `scripts/package-linux.sh` into `.deb`, `.rpm` and `.AppImage`,
+signs each bundle with `scripts/sign-artifacts.sh` when the signing key is configured, generates
+`latest.json` with `scripts/updater-manifest.sh`, creates a **draft** release with those plus the
+GPL-3.0 source tarball, `THIRD-PARTY-NOTICES.md` and `SHA256SUMS`, and stops. Publishing is a click a
+maintainer makes after reading the draft: a tag is cheap to push and a published release is not cheap
+to un-publish.
 
-mirk updates itself, and that needs a signing key pair.
+`scripts/version-sync.sh --tag` refuses to build a release whose tag disagrees with
+`[workspace.package] version` in `Cargo.toml` — that one number is the only place the version lives.
 
-- **The public key** lives in `crates/mirk-desktop/tauri.conf.json` under `plugins.updater.pubkey` — the
-  base64 of the whole `.pub` file, comment line included. It ships inside every copy that is installed,
-  which is exactly why it cannot be changed later.
-- **The private key** never enters this repository, an issue, or a chat. It exists as two repository secrets:
-  `TAURI_SIGNING_PRIVATE_KEY` (the file's contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the password the
-  file was generated with — mirk's key has one).
+mirk updates itself, and that needs a minisign signing key pair.
+
+- **The public key** lives in `crates/mirk-ui/src/updater.rs` as `PUBLIC_KEY`: the base64 of the whole
+  minisign `.pub` file, comment line included. It ships inside every copy that is installed, which is
+  exactly why it cannot be changed later.
+- **The private key** never enters this repository, an issue, or a chat. It exists as two repository
+  secrets: `TAURI_SIGNING_PRIVATE_KEY` (the base64 of the minisign secret key file) and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the password the key was generated with — mirk's key has one).
+  The names are older than the GPUI shell, from when the Tauri CLI did the signing; `scripts/sign-artifacts.sh`
+  now hands the same two values to `minisign` itself, so the secrets did not have to be rotated for a
+  rename.
 
 ```bash
-bun tauri signer generate -w ~/.tauri/mirk.key      # once; it asks for a password
-gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/mirk.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD    # interactive: `gh` reads it without echoing
+minisign -G -p ~/.minisign/mirk.pub -s ~/.minisign/mirk.key   # once; it asks for a password
+base64 --wrap=0 ~/.minisign/mirk.pub                          # the value for PUBLIC_KEY
+base64 --wrap=0 ~/.minisign/mirk.key | gh secret set TAURI_SIGNING_PRIVATE_KEY
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD              # interactive: `gh` reads it without echoing
 ```
 
 Both secrets are needed when the key has a password — mirk's does. `gh secret set NAME` with no value prompts
@@ -117,11 +122,21 @@ verify any future release, and no later version can repair that: the only remedy
 download a new build by hand. A leaked private key is a rotation, and a rotation has the same consequence
 for installed copies — generate a new pair, replace the public key, and say so in the release notes.
 
-`bundle.createUpdaterArtifacts` is on, so a signed build produces a `.sig` per bundle and the workflow
-publishes `latest.json` with it. The release is deliberately **not** marked pre-release: GitHub serves
-`/releases/latest/download/latest.json` from the newest release that is neither a draft nor a pre-release,
-so a marked one would be invisible to the updater. `0.x` already says pre-1.0, and the release body says
-pre-alpha in words.
+Packing and signing locally uses the same scripts the workflow does (they need `dpkg-dev`, `rpm`,
+`appimagetool` and `minisign`):
+
+```bash
+scripts/package-linux.sh --out dist/
+export TAURI_SIGNING_PRIVATE_KEY="$(base64 --wrap=0 ~/.minisign/mirk.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="…"    # the key's own password
+scripts/sign-artifacts.sh dist/Mirk_*.deb dist/Mirk-*.rpm dist/Mirk_*.AppImage
+```
+
+Without the two environment variables the workflow still builds a draft — unsigned, with no `.sig` and
+no `latest.json`, and it says so in the run summary rather than failing a fork outright. The release is
+deliberately **not** marked pre-release: GitHub serves `/releases/latest/download/latest.json` from the
+newest release that is neither a draft nor a pre-release, so a marked one would be invisible to the
+updater. `0.x` already says pre-1.0, and the release body says pre-alpha in words.
 
 ## Licensing
 
