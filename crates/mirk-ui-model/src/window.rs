@@ -212,17 +212,6 @@ pub fn full_screen(window_maximized: Option<bool>) -> Option<bool> {
     window_maximized
 }
 
-/// The catalogue key that names a layout in Ajustes → Ventana.
-///
-/// The key is derived from the layout rather than stored in a table, so a layout cannot be offered with
-/// another layout's words.
-pub fn layout_label_key(layout: WindowLayout) -> String {
-    match layout {
-        WindowLayout::Auto => "settings.window.auto".to_string(),
-        WindowLayout::Columns3 => "settings.window.columns3".to_string(),
-    }
-}
-
 /// The fit rules the page view offers (S9 of `odd/tasks/reader.md`, S11 of `ui-0.3.0.md`).
 ///
 /// These are the page view's two fitted rules; `auto` is a question about the WINDOW and its answer is
@@ -518,28 +507,6 @@ mod tests {
     #[test]
     fn lets_full_screen_fill_the_width_instead_of_naming_a_count() {
         assert_eq!(grid_columns(WindowLayout::Auto), "auto-fill");
-    }
-
-    #[test]
-    fn labels_every_layout_in_both_languages_differently() {
-        let labels: Vec<String> = WindowLayout::ALL
-            .iter()
-            .map(|layout| layout_label_key(*layout))
-            .collect();
-        let mut distinct = labels.clone();
-        distinct.sort();
-        distinct.dedup();
-        assert_eq!(distinct.len(), WindowLayout::ALL.len());
-
-        for (index, key) in labels.iter().enumerate() {
-            let (en, es) = listed_in_both(key);
-            assert_ne!(en, es, "{key}");
-            assert_eq!(
-                labels.iter().position(|other| other == key),
-                Some(index),
-                "\"{key}\" must be its own layout's label"
-            );
-        }
     }
 
     #[test]

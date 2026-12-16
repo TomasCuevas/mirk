@@ -53,7 +53,7 @@ use mirk_library_model::library::{
     LIBRARY_REFRESH_MS, SORT_KEYS,
 };
 use mirk_store::Store;
-use mirk_ui_model::screens::{Screen, SettingsSection, View};
+use mirk_ui_model::screens::{Screen, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
 use mirk_ui_model::window::{screen_padding, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
@@ -309,18 +309,6 @@ impl Shell {
                 search_edit.apply_ime(&mut controls.query, op);
             },
         );
-        let folder_link = field_link(
-            &weak,
-            |shell| FieldSnapshot {
-                text: shell.settings_library.folder.clone(),
-                edit: shell.settings_library.folder_edit.clone(),
-            },
-            |shell, op| {
-                let state = &mut shell.settings_library;
-                state.folder_edit.apply_ime(&mut state.folder, op);
-            },
-        );
-
         Self {
             state,
             pending_update: None,
@@ -328,7 +316,7 @@ impl Shell {
             data_directory,
             covers,
             library: LibraryState::new(cx, library_link),
-            settings_library: settings_library_screen::SettingsLibraryState::new(cx, folder_link),
+            settings_library: settings_library_screen::SettingsLibraryState::new(cx),
             editor: None,
             screen_scroller: ScrollHandle::new(),
             reader: None,
@@ -864,7 +852,7 @@ impl Shell {
             } = &event.completion
             {
                 if *discovered > 0 {
-                    self.rollback_onboarding_folder(root, &preexisting, path);
+                    self.rollback_cancelled_scan(root, &preexisting, path);
                 }
             }
             return;
@@ -899,9 +887,8 @@ impl Shell {
         }
     }
 
-    /// Removes the watched folder a cancelled onboarding scan created, leaving any pre-existing
-    /// folder alone.
-    fn rollback_onboarding_folder(&mut self, root: &str, preexisting: &[i64], path: &str) {
+    /// Removes the watched folder a cancelled scan created, leaving any pre-existing folder alone.
+    fn rollback_cancelled_scan(&mut self, root: &str, preexisting: &[i64], path: &str) {
         let Some(store) = self.store.as_ref() else {
             return;
         };
@@ -923,6 +910,162 @@ impl Shell {
             }
             Err(error) => {
                 eprintln!("the cancelled scan's folder could not be rolled back: {error}")
+            }
+        }
+    }
+
+    /// Applies the native folder picker's answer to the merged Ajustes Biblioteca section (S9).
+    fn settings_folder_picked(
+        &mut self,
+        picked: Result<Option<String>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = &picked {
+            eprintln!("the folder chooser could not be opened: {error}");
+        }
+        let Ok(Some(path)) = picked else {
+            return;
+        };
+        self.choose_settings_folder(path, cx);
+    }
+
+    /// Refuses a folder already covered inline; otherwise scans it on the shared background service.
+    fn choose_settings_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.settings_library.scanning.is_some() {
+            return;
+        }
+        let folders = self.state.folders.clone().unwrap_or_default();
+        let t = self.t();
+        if let Some(message) = settings_library_screen::refusal_message(&folders, &path, &t) {
+            self.settings_library.notice =
+                Some(settings_library_screen::LibraryNotice::Refused(message));
+            self.settings_library.scan_error = None;
+            cx.notify();
+            return;
+        }
+        self.start_settings_scan(path, cx);
+    }
+
+    /// Starts the merged Ajustes scan on the shared `folder_scan` worker and forwards its answer.
+    fn start_settings_scan(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.folder_scan.is_running() {
+            return;
+        }
+        let preexisting: Vec<i64> = self
+            .store
+            .as_ref()
+            .and_then(|store| store.folders().ok())
+            .map(|folders| folders.into_iter().map(|folder| folder.id).collect())
+            .unwrap_or_default();
+        match self.folder_scan.start(path.clone()) {
+            Ok(pending) => {
+                self.settings_library.scanning = Some(path.clone());
+                self.settings_library.scan_error = None;
+                self.settings_library.notice = None;
+                cx.notify();
+                let generation = pending.generation;
+                let receiver = pending.receiver;
+                let weak = cx.entity().downgrade();
+                cx.spawn(async move |_this, cx| {
+                    let completion = loop {
+                        match receiver.try_recv() {
+                            Ok(completion) => break completion,
+                            Err(mpsc::TryRecvError::Empty) => {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(50))
+                                    .await;
+                            }
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                break folder_scan::ScanCompletion::Failed {
+                                    path: path.clone(),
+                                    reason: "the scan worker stopped without an answer".to_string(),
+                                    reason_code: "unknown".to_string(),
+                                };
+                            }
+                        }
+                    };
+                    let event = folder_scan::ScanEvent {
+                        generation,
+                        completion,
+                    };
+                    weak.update(cx, |shell, cx| {
+                        shell.settings_scan_settled(event, preexisting);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            Err(error) => {
+                eprintln!("the folder scan could not start: {error}");
+                self.settings_library.scanning = None;
+                self.settings_library.scan_error = Some(settings_library_screen::ScanErrorRow {
+                    path,
+                    reason_code: "unknown".to_string(),
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    /// Stops the running merged Ajustes scan; a late completion rolls a newly recorded folder back.
+    fn stop_settings_scan(&mut self, cx: &mut Context<Self>) {
+        self.folder_scan.cancel();
+        self.settings_library.scanning = None;
+        self.settings_library.notice = None;
+        cx.notify();
+    }
+
+    /// Retries the last failed settings scan attempt.
+    fn retry_settings_scan(&mut self, cx: &mut Context<Self>) {
+        let Some(error) = self.settings_library.scan_error.take() else {
+            return;
+        };
+        self.start_settings_scan(error.path, cx);
+    }
+
+    /// Settles a background scan started in Ajustes, ignoring a late cancelled generation.
+    fn settings_scan_settled(&mut self, event: folder_scan::ScanEvent, preexisting: Vec<i64>) {
+        let accepted = self.folder_scan.accept(event.generation);
+        if !accepted {
+            if let folder_scan::ScanCompletion::Finished {
+                root,
+                discovered,
+                path,
+                ..
+            } = &event.completion
+            {
+                if *discovered > 0 {
+                    self.rollback_cancelled_scan(root, &preexisting, path);
+                }
+            }
+            return;
+        }
+        self.settings_library.scanning = None;
+        match event.completion {
+            folder_scan::ScanCompletion::Cancelled { .. } => {}
+            folder_scan::ScanCompletion::Failed {
+                path,
+                reason,
+                reason_code,
+            } => {
+                eprintln!("the folder could not be scanned: {reason}");
+                self.settings_library.scan_error =
+                    Some(settings_library_screen::ScanErrorRow { path, reason_code });
+            }
+            folder_scan::ScanCompletion::Finished {
+                path, discovered, ..
+            } => {
+                if discovered > 0 {
+                    if let Some(store) = self.store.as_ref() {
+                        self.state.load_library(store);
+                        self.state.load_folders(store);
+                    }
+                }
+                self.settings_library.notice = Some(settings_library_screen::scan_finished_notice(
+                    &path, discovered,
+                ));
+                self.settings_library.scan_error = None;
             }
         }
     }
@@ -1238,85 +1381,22 @@ impl Shell {
                     })
                 }
                 View::Screen(Screen::Settings) => {
-                    let open = {
-                        let weak = weak.clone();
-                        Rc::new(
-                            move |section: SettingsSection, _window: &mut Window, cx: &mut App| {
-                                weak.update(cx, |shell, cx| {
-                                    if section == SettingsSection::Library {
-                                        // The manual route is the one control the sub-screen owns, so
-                                        // it opens afresh on every visit as the web component did.
-                                        shell.settings_library.folder.clear();
-                                        shell.settings_library.folder_edit.reset();
-                                        shell.settings_library.manual_open = false;
-                                    }
-                                    shell.state.navigate(View::Settings(section));
-                                    cx.notify();
-                                })
-                                .ok();
-                            },
-                        )
-                    };
-                    settings_screen::render(
-                        &self.state.update,
-                        self.state.window_layout,
-                        self.state.window_width,
+                    let library_actions = settings_library_actions(&weak);
+                    let app_actions = settings_app_actions(&weak);
+                    settings_screen::render(settings_screen::SettingsScreenView {
+                        library: &self.settings_library,
+                        folders: self.state.folders.as_deref(),
+                        folders_error: self.state.folders_error.as_deref(),
+                        folder_health: &self.state.folder_health,
+                        entries: &self.state.entries,
+                        locale: self.state.locale,
+                        version: Some(env!("CARGO_PKG_VERSION")),
+                        update: &self.state.update,
+                        layout: self.state.window_layout,
                         t,
-                        open,
-                    )
-                }
-                View::Settings(SettingsSection::App) => {
-                    let actions = settings_app_screen::SettingsAppActions {
-                        back: window_action(&weak, |shell, _window, _cx| {
-                            shell.state.select_screen(Screen::Settings);
-                        }),
-                        set_locale: {
-                            let weak = weak.clone();
-                            Rc::new(
-                                move |locale: mirk_i18n::Locale,
-                                      window: &mut Window,
-                                      cx: &mut App| {
-                                    weak.update(cx, |shell, cx| {
-                                        match shell.store.as_ref() {
-                                            Some(store) => shell.state.choose_locale(store, locale),
-                                            None => shell.state.locale = locale,
-                                        }
-                                        // R1: the tray is re-worded so the language changes without a
-                                        // restart, reading the visibility from the window as usual.
-                                        shell.refresh_tray(window, cx, None);
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                },
-                            )
-                        },
-                        check_update: window_action(&weak, |shell, _window, cx| {
-                            shell.start_update_check(cx);
-                        }),
-                        install_update: window_action(&weak, |shell, _window, cx| {
-                            shell.start_update_install(cx);
-                        }),
-                    };
-                    settings_app_screen::render(
-                        self.state.locale,
-                        Some(env!("CARGO_PKG_VERSION")),
-                        &self.state.update,
-                        t,
-                        &actions,
-                    )
-                }
-                View::Settings(SettingsSection::Library) => {
-                    let actions = settings_library_actions(&weak);
-                    settings_library_screen::render(
-                        &self.settings_library,
-                        self.state.folders.as_deref(),
-                        self.state.folders_error.as_deref(),
-                        self.state.window_layout,
-                        self.state.window_width,
-                        t,
-                        &actions,
-                        window,
-                    )
+                        library_actions: &library_actions,
+                        app_actions: &app_actions,
+                    })
                 }
             }
         };
@@ -2014,18 +2094,49 @@ fn onboarding_actions(weak: &WeakEntity<Shell>) -> onboarding::OnboardingActions
     }
 }
 
-/// What Ajustes → Biblioteca's controls do in the shell.
+/// What the merged Ajustes screen's Biblioteca controls do in the shell.
 fn settings_library_actions(
     weak: &WeakEntity<Shell>,
 ) -> settings_library_screen::SettingsLibraryActions {
     settings_library_screen::SettingsLibraryActions {
-        back: window_action(weak, |shell, _window, _cx| {
-            shell.state.select_screen(Screen::Settings);
-        }),
         open_folder: Rc::new(|path: &str, _window: &mut Window, _cx: &mut App| {
             let launcher = mirk_platform::backends().launcher;
             if let Err(error) = commands::open_folder(launcher.as_ref(), Path::new(path)) {
                 eprintln!("the folder could not be opened: {error}");
+            }
+        }),
+        choose_folder: {
+            // The native chooser blocks, so it runs off the UI thread; its answer starts the
+            // background scan through the same `folder_scan` service onboarding uses.
+            let weak = weak.clone();
+            Rc::new(move |_window: &mut Window, cx: &mut App| {
+                weak.update(cx, |_shell, cx| {
+                    let executor = cx.background_executor().clone();
+                    cx.spawn(async move |this, cx| {
+                        let picked = executor.spawn(async move { dialogs::pick_folder() }).await;
+                        this.update(cx, |shell, cx| {
+                            if let Err(error) = &picked {
+                                eprintln!("the folder chooser could not be opened: {error}");
+                            }
+                            shell.settings_folder_picked(picked, cx);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })
+                .ok();
+            })
+        },
+        stop_scan: window_action(weak, |shell, _window, cx| {
+            shell.stop_settings_scan(cx);
+        }),
+        retry_scan: window_action(weak, |shell, _window, cx| {
+            shell.retry_settings_scan(cx);
+        }),
+        recheck_folders: window_action(weak, |shell, _window, _cx| {
+            if let Some(store) = shell.store.as_ref() {
+                shell.state.load_folders(store);
             }
         }),
         ask_removal: {
@@ -2042,7 +2153,6 @@ fn settings_library_actions(
                     match plan {
                         Ok(Some(removal)) => {
                             shell.settings_library.removal = Some(removal);
-                            shell.settings_library.refusal = None;
                             let handle = shell.settings_library.modal_focus.clone();
                             window.focus(&handle, cx);
                         }
@@ -2061,7 +2171,7 @@ fn settings_library_actions(
             })
         },
         confirm_removal: window_action(weak, |shell, _window, _cx| {
-            // The modal closes before the call, so a failure cannot leave a stale confirmation on
+            // The dialog closes before the call, so a failure cannot leave a stale confirmation on
             // screen over a store that has already changed.
             let Some(pending) = shell.settings_library.removal.take() else {
                 return;
@@ -2074,6 +2184,7 @@ fn settings_library_actions(
             };
             match outcome {
                 Ok(()) => {
+                    shell.settings_library.notice = None;
                     if let Some(store) = shell.store.as_ref() {
                         shell.state.load_folders(store);
                         shell.state.load_library(store);
@@ -2085,124 +2196,37 @@ fn settings_library_actions(
         cancel_removal: window_action(weak, |shell, _window, _cx| {
             shell.settings_library.removal = None;
         }),
-        close_refusal: window_action(weak, |shell, _window, _cx| {
-            shell.settings_library.refusal = None;
-        }),
-        scan: window_action(weak, |shell, window, cx| {
-            run_scan(shell, window, cx);
-        }),
-        choose_folder: {
-            // R11: the chooser runs off the UI thread because the native dialog blocks, and its answer
-            // only fills the field — the scan is still the action that reads the folder.
-            let weak = weak.clone();
-            Rc::new(move |_window: &mut Window, cx: &mut App| {
-                weak.update(cx, |_shell, cx| {
-                    let executor = cx.background_executor().clone();
-                    cx.spawn(async move |this, cx| {
-                        let picked = executor.spawn(async move { dialogs::pick_folder() }).await;
-                        this.update(cx, |shell, cx| {
-                            if let Err(error) = &picked {
-                                eprintln!("the folder chooser could not be opened: {error}");
-                            }
-                            let current = shell.settings_library.folder.clone();
-                            shell.settings_library.folder =
-                                settings_library_screen::folder_after_choice(&current, picked);
-                            shell
-                                .settings_library
-                                .folder_edit
-                                .jump_to_end(&shell.settings_library.folder);
-                            cx.notify();
-                        })
-                        .ok();
-                    })
-                    .detach();
-                })
-                .ok();
-            })
-        },
-        toggle_manual: window_action(weak, |shell, _window, _cx| {
-            shell.settings_library.manual_open = !shell.settings_library.manual_open;
-        }),
-        folder_focus: window_action(weak, |shell, window, cx| {
-            let handle = shell.settings_library.folder_focus.clone();
-            window.focus(&handle, cx);
-        }),
-        folder_key: field_key_action(weak, |shell, key, window, cx| {
-            {
-                let state = &mut shell.settings_library;
-                if !text_input::handle_clipboard_key(
-                    &mut state.folder,
-                    &mut state.folder_edit,
-                    &key,
-                    cx,
-                ) {
-                    text_input::apply_field_key(&mut state.folder, &mut state.folder_edit, &key);
-                }
-            }
-            if key == FieldKey::Enter {
-                run_scan(shell, window, cx);
-            }
-        }),
-        folder_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
-            let state = &mut shell.settings_library;
-            state.folder_edit.pointer(&state.folder, &pointer);
-        }),
     }
 }
 
-/// Scans the folder the Biblioteca sub-screen holds (R22, R25).
-///
-/// A folder a watched one already covers is refused before anything is scanned, and the modal names
-/// the folder that covers it. A scan that runs refreshes both views it can change: the library it
-/// added documents to and the folder list that named it.
-fn run_scan(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
-    if !settings_library_screen::can_scan(
-        shell.settings_library.scanning,
-        &shell.settings_library.folder,
-    ) {
-        return;
+/// What the merged Ajustes screen's Aplicación controls do in the shell.
+fn settings_app_actions(weak: &WeakEntity<Shell>) -> settings_app_screen::SettingsAppActions {
+    settings_app_screen::SettingsAppActions {
+        set_locale: {
+            let weak = weak.clone();
+            Rc::new(
+                move |locale: mirk_i18n::Locale, window: &mut Window, cx: &mut App| {
+                    weak.update(cx, |shell, cx| {
+                        match shell.store.as_ref() {
+                            Some(store) => shell.state.choose_locale(store, locale),
+                            None => shell.state.locale = locale,
+                        }
+                        // R1: the tray is re-worded so the language changes without a restart,
+                        // reading the visibility from the window as usual.
+                        shell.refresh_tray(window, cx, None);
+                        cx.notify();
+                    })
+                    .ok();
+                },
+            )
+        },
+        check_update: window_action(weak, |shell, _window, cx| {
+            shell.start_update_check(cx);
+        }),
+        install_update: window_action(weak, |shell, _window, cx| {
+            shell.start_update_install(cx);
+        }),
     }
-    let path = shell.settings_library.folder.trim().to_string();
-    let folders = shell.state.folders.clone().unwrap_or_default();
-    if let Some(refusal) = settings_library_screen::refusal_for(&folders, &path) {
-        shell.settings_library.refusal = Some(refusal);
-        shell.settings_library.removal = None;
-        let handle = shell.settings_library.modal_focus.clone();
-        window.focus(&handle, cx);
-        cx.notify();
-        return;
-    }
-    shell.settings_library.refusal = None;
-    shell.settings_library.scanning = true;
-    shell.settings_library.scan_error = None;
-    shell.settings_library.scan_report = None;
-
-    let outcome = match shell.store.as_ref() {
-        Some(store) => {
-            let identity = mirk_platform::backends().file_identity;
-            commands::scan_path(store, identity.as_ref(), Path::new(&path))
-                .map(state::scan_report_from_view)
-                .map_err(state::failure_from_reason)
-        }
-        None => Err(mirk_library_model::library::failure_reason(
-            Some(&shell.t().get("app.outsideTauri")),
-            None,
-        )),
-    };
-    match outcome {
-        Ok(report) => {
-            shell.settings_library.scan_report = Some(report);
-            if let Some(store) = shell.store.as_ref() {
-                shell.state.load_library(store);
-                shell.state.load_folders(store);
-            }
-        }
-        Err(failure) => {
-            eprintln!("the folder could not be scanned: {}", failure.reason);
-            shell.settings_library.scan_error = Some(failure);
-        }
-    }
-    shell.settings_library.scanning = false;
 }
 
 /// Sizes the GPUI window to the layout the reader just chose (S6).
@@ -2603,6 +2627,9 @@ impl Render for Shell {
         }
         let t = self.t();
         let maximized = self.state.full_screen() == Some(true);
+        let settings_crumb = (self.state.view == View::Screen(Screen::Settings)
+            && self.reader.is_none())
+        .then(|| t.get("settings.crumb"));
         let weak = cx.entity().downgrade();
         let bar_actions = window_bar::BarActions {
             close: window_action(&weak, |shell, window, cx| shell.hide_window(window, cx)),
@@ -2663,6 +2690,7 @@ impl Render for Shell {
                             on_jump_key: actions.jump_key.clone(),
                             on_jump_pointer: actions.jump_pointer.clone(),
                         }),
+                        None,
                     ));
                 }
                 root = root.child(reader::render(reader, t, &actions));
@@ -2695,7 +2723,13 @@ impl Render for Shell {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .child(window_bar::render(t, maximized, &bar_actions, None))
+                            .child(window_bar::render(
+                                t,
+                                maximized,
+                                &bar_actions,
+                                None,
+                                settings_crumb.as_deref(),
+                            ))
                             .child(screen_area),
                     ),
             );
@@ -2719,10 +2753,14 @@ impl Render for Shell {
             }
         }
 
-        // Ajustes → Biblioteca's confirmation and refusal sit over the whole window (R26, R27).
-        if self.state.view == View::Settings(SettingsSection::Library) {
+        // The scoped removal confirmation sits over the whole window while Ajustes is open (S9).
+        if self.state.view == View::Screen(Screen::Settings)
+            && self.reader.is_none()
+            && self.onboarding.is_none()
+        {
             let actions = settings_library_actions(&weak);
-            for modal in settings_library_screen::modals(&self.settings_library, t, &actions) {
+            if let Some(modal) = settings_screen::removal_modal(&self.settings_library, t, &actions)
+            {
                 root = root.child(modal);
             }
         }

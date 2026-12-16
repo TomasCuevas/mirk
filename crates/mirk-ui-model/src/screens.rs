@@ -38,39 +38,6 @@ impl Screen {
     }
 }
 
-/// The sections Ajustes is an index of.
-///
-/// The V2 windows have two window states rather than a per-size setting, so the old Ventana section is
-/// gone and `#/settings/window` falls back to the Ajustes index. Biblioteca and Aplicación remain until
-/// the merged Ajustes screen replaces the index.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SettingsSection {
-    Library,
-    App,
-}
-
-/// Every settings section, in the index's order.
-pub const SETTINGS_SECTIONS: [SettingsSection; 2] =
-    [SettingsSection::Library, SettingsSection::App];
-
-impl SettingsSection {
-    /// The section's own name, the word the hash and the catalogue key carry.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            SettingsSection::Library => "library",
-            SettingsSection::App => "app",
-        }
-    }
-
-    /// Whether a string names a settings section. Anything else is not a sub-screen.
-    pub fn parse(value: &str) -> Option<SettingsSection> {
-        SETTINGS_SECTIONS
-            .iter()
-            .copied()
-            .find(|section| section.as_str() == value)
-    }
-}
-
 /// The home categories and the stale threshold have ONE home: `mirk-library-model` owns the
 /// definitions `library.ts` gave them, and this module re-exports them so a screen and a hash never
 /// disagree about a category's name or its order.
@@ -94,22 +61,20 @@ pub fn hash_for_screen(screen: Screen) -> String {
     format!("#/{}", screen.as_str())
 }
 
-/// A hash-named view: one of the rail screens, one home category's list on a screen of its own (B2),
-/// or one of Ajustes' sub-screens (R43).
+/// A hash-named view: one of the rail screens or one home category's list on a screen of its own
+/// (B2). Ajustes is one merged screen, so every `#/settings...` alias lands on it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
     Screen(Screen),
     Category(HomeCategory),
-    Settings(SettingsSection),
 }
 
 /// The view a hash names, defaulting to Inicio.
 ///
 /// A category list is a screen of its own rather than a flag on Inicio, so a reload or a shared link
 /// lands on the list the reader was looking at; an unknown category falls back to Inicio the same way
-/// [`screen_from_hash`] falls back for an unknown screen. An unknown settings sub-screen belongs to
-/// Ajustes, so it lands on the index — with the three choices in front of the reader — rather than on
-/// Inicio.
+/// [`screen_from_hash`] falls back for an unknown screen. Every old `#/settings/...` alias lands on
+/// the one merged Ajustes screen rather than on Inicio.
 pub fn view_from_hash(hash: &str) -> View {
     let name = hash_name(hash);
 
@@ -119,11 +84,8 @@ pub fn view_from_hash(hash: &str) -> View {
         }
     }
 
-    if let Some(section) = name.strip_prefix("settings/") {
-        return match SettingsSection::parse(section) {
-            Some(section) => View::Settings(section),
-            None => View::Screen(Screen::Settings),
-        };
+    if name == Screen::Settings.as_str() || name.starts_with("settings/") {
+        return View::Screen(Screen::Settings);
     }
 
     View::Screen(Screen::parse(name).unwrap_or(Screen::Home))
@@ -133,20 +95,18 @@ pub fn view_from_hash(hash: &str) -> View {
 pub fn hash_for_view(view: View) -> String {
     match view {
         View::Category(category) => format!("#/category/{}", category.as_str()),
-        View::Settings(section) => format!("#/settings/{}", section.as_str()),
         View::Screen(screen) => hash_for_screen(screen),
     }
 }
 
 /// The navbar destination a view belongs to.
 ///
-/// A category list belongs to Inicio and a settings sub-screen belongs to Ajustes, so the rail keeps
-/// that destination marked while the reader is inside one rather than marking nothing. The rule lives
-/// here, once, because it is the same rule for every kind of view.
+/// A category list belongs to Inicio, so the rail keeps that destination marked while the reader is
+/// inside one rather than marking nothing. The rule lives here, once, because it is the same rule for
+/// every kind of view.
 pub fn navbar_screen(view: View) -> Screen {
     match view {
         View::Category(_) => Screen::Home,
-        View::Settings(_) => Screen::Settings,
         View::Screen(screen) => screen,
     }
 }
@@ -174,25 +134,6 @@ pub fn reader_origin(view: View) -> ReaderOrigin {
     } else {
         ReaderOrigin::Home
     }
-}
-
-/// The name of one settings section, as the index and the sub-screen's own heading show it.
-pub fn settings_section_title(section: SettingsSection, t: &Translate) -> String {
-    t.get(&format!("settings.{}.title", section.as_str()))
-}
-
-/// The one sentence the index says under a section's name, saying what lives inside it (R43/S1).
-///
-/// It is a separate string from the sub-screen's purpose line on purpose: the index answers "what is in
-/// there" for a reader choosing, and the sub-screen answers "what is this for" for a reader who has
-/// already chosen.
-pub fn settings_section_summary(section: SettingsSection, t: &Translate) -> String {
-    t.get(&format!("settings.{}.summary", section.as_str()))
-}
-
-/// The one line a sub-screen states about itself, saying what it is for (R43/S4).
-pub fn settings_section_purpose(section: SettingsSection, t: &Translate) -> String {
-    t.get(&format!("settings.{}.purpose", section.as_str()))
 }
 
 /// The navbar label for a screen.
@@ -357,36 +298,6 @@ mod tests {
         Locale::Es.translate()
     }
 
-    /// How many sentences a value holds, by the rule the "one plain sentence" claim is read with.
-    fn sentence_count(value: &str) -> usize {
-        let chars: Vec<char> = value.chars().collect();
-        let mut count = 0;
-        let mut start = 0;
-        let mut index = 0;
-        while index < chars.len() {
-            let ends = matches!(chars[index], '.' | '!' | '?' | '…');
-            if ends && index + 1 < chars.len() && chars[index + 1].is_whitespace() {
-                let part: String = chars[start..=index].iter().collect();
-                if !part.trim().is_empty() {
-                    count += 1;
-                }
-                let mut next = index + 1;
-                while next < chars.len() && chars[next].is_whitespace() {
-                    next += 1;
-                }
-                start = next;
-                index = next;
-                continue;
-            }
-            index += 1;
-        }
-        let tail: String = chars[start..].iter().collect();
-        if !tail.trim().is_empty() {
-            count += 1;
-        }
-        count
-    }
-
     fn watched(id: i64, path: &str) -> WatchedFolder {
         WatchedFolder {
             id,
@@ -494,153 +405,28 @@ mod tests {
     #[test]
     fn reader_origin_answers_with_one_of_its_two_screens_for_a_view_that_cannot_open_a_document() {
         assert_eq!(
-            reader_origin(View::Settings(SettingsSection::App)),
-            ReaderOrigin::Home
-        );
-        assert_eq!(
             reader_origin(View::Screen(Screen::Settings)),
             ReaderOrigin::Home
         );
     }
 
     #[test]
-    fn settings_keeps_the_two_remaining_sections_in_order() {
-        assert_eq!(
-            SETTINGS_SECTIONS.map(SettingsSection::as_str),
-            ["library", "app"]
-        );
-    }
-
-    #[test]
-    fn settings_is_reachable_at_the_two_remaining_addresses() {
-        assert_eq!(
-            hash_for_view(View::Settings(SettingsSection::Library)),
-            "#/settings/library"
-        );
-        assert_eq!(
-            hash_for_view(View::Settings(SettingsSection::App)),
-            "#/settings/app"
-        );
-
-        assert_eq!(
-            view_from_hash("#/settings/library"),
-            View::Settings(SettingsSection::Library)
-        );
-        assert_eq!(
-            view_from_hash("#/settings/app"),
-            View::Settings(SettingsSection::App)
-        );
-    }
-
-    #[test]
-    fn settings_falls_back_to_the_index_for_the_retired_window_and_reading_sections() {
-        assert_eq!(SettingsSection::parse("window"), None);
-        assert_eq!(
-            view_from_hash("#/settings/window"),
-            View::Screen(Screen::Settings)
-        );
-        assert_eq!(
-            view_from_hash("#/settings/reading"),
-            View::Screen(Screen::Settings)
-        );
-    }
-
-    #[test]
-    fn settings_round_trips_every_sub_screen_through_its_hash_like_every_category() {
-        for section in SETTINGS_SECTIONS {
-            let view = View::Settings(section);
-            assert_eq!(view_from_hash(&hash_for_view(view)), view);
+    fn every_settings_alias_opens_the_one_merged_ajustes_screen() {
+        for hash in [
+            "#/settings",
+            "#/settings/library",
+            "#/settings/app",
+            "#/settings/window",
+            "#/settings/nonsense",
+            "#/settings/",
+        ] {
+            assert_eq!(
+                view_from_hash(hash),
+                View::Screen(Screen::Settings),
+                "{hash}"
+            );
         }
-    }
-
-    #[test]
-    fn settings_falls_back_to_the_index_for_an_unknown_sub_screen() {
-        assert_eq!(
-            view_from_hash("#/settings/nonsense"),
-            View::Screen(Screen::Settings)
-        );
-        assert_eq!(
-            view_from_hash("#/settings/"),
-            View::Screen(Screen::Settings)
-        );
-        // The index itself is still a plain screen, and still round-trips.
-        assert_eq!(view_from_hash("#/settings"), View::Screen(Screen::Settings));
         assert_eq!(hash_for_view(View::Screen(Screen::Settings)), "#/settings");
-    }
-
-    #[test]
-    fn settings_recognises_only_the_sub_screens_it_has() {
-        for section in SETTINGS_SECTIONS {
-            assert_eq!(SettingsSection::parse(section.as_str()), Some(section));
-        }
-        assert_eq!(SettingsSection::parse("library2"), None);
-        assert_eq!(SettingsSection::parse(""), None);
-        assert_eq!(SettingsSection::parse("category"), None);
-    }
-
-    #[test]
-    fn names_every_section_and_says_what_lives_inside_it_in_one_sentence() {
-        for section in SETTINGS_SECTIONS {
-            let name = section.as_str();
-            let title = settings_section_title(section, &english());
-            let summary = settings_section_summary(section, &english());
-
-            assert!(!title.trim().is_empty(), "{name}");
-            assert!(!summary.trim().is_empty(), "{name}");
-            assert_ne!(summary, title, "{name}");
-            assert_eq!(sentence_count(&summary), 1, "{name}: \"{summary}\"");
-
-            assert_ne!(settings_section_title(section, &spanish()), title, "{name}");
-            assert_ne!(
-                settings_section_summary(section, &spanish()),
-                summary,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn gives_every_sub_screen_a_line_saying_what_it_is_for() {
-        for section in SETTINGS_SECTIONS {
-            let name = section.as_str();
-            let purpose = settings_section_purpose(section, &english());
-
-            assert!(!purpose.trim().is_empty(), "{name}");
-            assert_eq!(sentence_count(&purpose), 1, "{name}: \"{purpose}\"");
-            assert_ne!(
-                purpose,
-                settings_section_summary(section, &english()),
-                "{name}"
-            );
-            assert_ne!(
-                settings_section_purpose(section, &spanish()),
-                purpose,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_section_says_its_own_thing_in_the_index_summary_and_in_the_sub_screens_purpose() {
-        for section in SETTINGS_SECTIONS {
-            let name = section.as_str();
-            let words = [
-                settings_section_title(section, &english()),
-                settings_section_summary(section, &english()),
-                settings_section_purpose(section, &english()),
-            ];
-            let mut distinct = words.to_vec();
-            distinct.sort();
-            distinct.dedup();
-            assert_eq!(distinct.len(), 3, "{name}");
-        }
-    }
-
-    #[test]
-    fn keeps_the_section_marked_in_the_navbar_while_a_sub_screen_is_open() {
-        for section in SETTINGS_SECTIONS {
-            assert_eq!(navbar_screen(View::Settings(section)), Screen::Settings);
-        }
     }
 
     #[test]
