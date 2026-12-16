@@ -55,11 +55,6 @@ chmod 0600 "${key}"
 head -n 1 "${key}" | grep -q '^untrusted comment:' \
     || die "TAURI_SIGNING_PRIVATE_KEY does not decode to a minisign secret key (no 'untrusted comment:' line)"
 
-# POSIX sh quoting, for the command string `script` runs on the other side of the pty.
-shell_quote() {
-    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
-}
-
 for artifact in "$@"; do
     [ -f "${artifact}" ] || die "artifact not found: ${artifact}"
 
@@ -72,13 +67,44 @@ for artifact in "$@"; do
     comment="timestamp:$(date +%s)	file:$(basename "${artifact}")	version:${version}"
 
     # `minisign -S` reads the key's password from the terminal (`/dev/tty`), and a CI runner has no
-    # terminal. A pseudo-terminal owned by `script` is what answers that prompt: the password
-    # travels over stdin, never in an argument list (where `ps` and the job log would both show it).
-    # A key without a password skips the pty and signs directly.
-    sign_command="minisign -S -s $(shell_quote "${key}") -m $(shell_quote "${artifact}") -x $(shell_quote "${plain}") -t $(shell_quote "${comment}")"
+    # terminal. `script -c` piped the password too early and the runner's minisign read EOF and
+    # answered "get_password()"; a small Python pty driver waits for the prompt and only then
+    # types the password, which never appears in an argument list (where `ps` or the job log would
+    # show it). A key without a password skips the pty and signs directly.
     if [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
-        if ! printf '%s\n' "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" \
-            | script -q -e -c "${sign_command}" /dev/null > "${log}" 2>&1; then
+        if ! python3 - "${key}" "${artifact}" "${plain}" "${comment}" "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" > "${log}" 2>&1 <<'DRIVER'
+import os, pty, select, sys
+
+key, artifact, plain, comment, password = sys.argv[1:6]
+args = ["minisign", "-S", "-s", key, "-m", artifact, "-x", plain, "-t", comment]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(args[0], args)
+
+buffer = b""
+typed = False
+while True:
+    ready, _, _ = select.select([fd], [], [], 60)
+    if not ready:
+        break
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    sys.stdout.buffer.write(chunk)
+    sys.stdout.buffer.flush()
+    buffer += chunk
+    if not typed and b"assword" in buffer:
+        os.write(fd, (password + "\n").encode())
+        typed = True
+_, status = os.waitpid(pid, 0)
+if os.WIFEXITED(status):
+    sys.exit(os.WEXITSTATUS(status))
+sys.exit(1)
+DRIVER
+        then
             # The signer's own words, minus anything that would echo the password back out.
             grep -v -F -- "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" "${log}" \
                 | sed 's/^/  signer: /' >&2 || true
