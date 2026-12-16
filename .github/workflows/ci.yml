@@ -51,10 +51,11 @@ jobs:
       - name: Version single-source (S4)
         run: scripts/version-sync.sh --check
 
-      # Tauri v2 links GTK3 and WebKitGTK 4.1, `mirk` bundles a tray icon (libayatana-appindicator),
-      # and `patchelf` is what AppImage/`deb` packaging rewrites ELF headers with. `build-essential`
-      # is here because `rusqlite`'s `bundled` feature compiles SQLite from source.
-      - name: Tauri system dependencies
+      # Tauri v2 still lives in the workspace until T14, so its GTK/WebKitGTK headers stay here for
+      # `cargo test --workspace`. GPUI's X11 backend needs `libxkbcommon-x11-dev` (and the X11/xkbcommon
+      # development files it links against); `pkg-config` is how `xkbcommon-sys` finds them, and
+      # `build-essential` is here because `rusqlite`'s `bundled` feature compiles SQLite from source.
+      - name: Tauri and GPUI X11 system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -63,6 +64,13 @@ jobs:
             libsoup-3.0-dev \
             librsvg2-dev \
             libayatana-appindicator3-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            pkg-config \
             patchelf \
             build-essential
 
@@ -95,6 +103,12 @@ jobs:
       # once, instead of as forty unrelated test failures.
       - name: Assert the native pdfium library is present
         run: ls -l vendor/pdfium/lib
+
+      # The default `mirk-ui` build stays wayland-only on a developer host without
+      # `libxkbcommon-x11-dev`; the shipped Linux binary carries both backends, so CI compiles the
+      # X11 path with the system dependency declared above.
+      - name: cargo check -p mirk-ui --features x11
+        run: cargo check -p mirk-ui --features x11
 
       # ---------------------------------------------------------------------------------------------
       # FORMATTING IS ENFORCED (T7).

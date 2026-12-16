@@ -2,17 +2,33 @@ name: Release
 
 # S3 and S4 of `odd/tasks/ci-and-release.md`, plus the delivery gate in S9.
 #
-# Pushing a tag matching `v*` builds the Linux packages, creates a **draft** release, and attaches
-# everything that release promises: `.deb`, `.rpm`, `.AppImage`, the GPL-3.0 source tarball,
-# `THIRD-PARTY-NOTICES.md`, and `SHA256SUMS` over all of them.
+# Pushing a tag matching `v*` builds the GPUI binary, packages Linux `.deb`, `.rpm` and `.AppImage`
+# bundles with `scripts/package-linux.sh`, creates a **draft** release, and attaches everything that
+# release promises: the three bundles, their `.sig` files (when the signing key is configured),
+# `latest.json`, the GPL-3.0 source tarball, `THIRD-PARTY-NOTICES.md`, and `SHA256SUMS` over all of
+# them.
 #
 # Three things this workflow deliberately does NOT do:
 #   * It never publishes. The release is a draft and marking it published is a human decision (S3);
 #     a tag is cheap to push and a published release is not cheap to un-publish.
 #   * It ships Linux only (S10). No Windows artifacts, no macOS artifacts, no notarization, no package
-#     repositories. The backends those would carry return `NotSupported` today.
+#     repositories. The compile matrix in `ci.yml` still checks Windows and macOS; the backends those
+#     platforms would package return `NotSupported` today.
 #   * It does not re-run the test suite. A tag is pushed onto a commit that `ci.yml` already gated, and
-#     repeating 808 tests here would double the release's runtime to learn nothing new.
+#     repeating the tests here would double the release's runtime to learn nothing new.
+#
+# ------------------------------------------------------------------------------------------------
+# PACKAGING (T13)
+#
+# The Tauri CLI and `tauri-action` no longer build the release. `scripts/package-linux.sh` builds
+# `mirk-ui` with the X11 backend enabled (`--features x11`) and produces the same user-visible
+# contract the Tauri bundles carried:
+#   * binary at `/usr/bin/mirk-ui`, desktop entry `mirk.desktop`, the same icon set and metadata;
+#   * pdfium bundled at `/usr/lib/Mirk/pdfium/`, where `crates/mirk-ui`'s packaging resolver finds it
+#     from the executable's own path (both installed packages and an AppImage mount);
+#   * artifacts named `Mirk_<version>_amd64.deb`, `Mirk-<version>-1.x86_64.rpm` and
+#     `Mirk_<version>_amd64.AppImage`;
+#   * AppImage's official runtime exports `$APPIMAGE` into `AppRun`, which our recipe preserves.
 #
 # ------------------------------------------------------------------------------------------------
 # PRERELEASE: NOT MARKED, AND THE REASON IS THE UPDATER (S3, L8)
@@ -20,29 +36,30 @@ name: Release
 # The release is a draft AND `prerelease: false`. The draft is unchanged — publishing is still a human
 # promotion. What changed is the pre-release MARK, which the reader reversed when T5 put the two facts
 # side by side: GitHub serves `/releases/latest/download/...` from the newest released, NON-prerelease
-# version, so a marked release is invisible to the one endpoint `tauri.conf.json` points at. A pre-alpha
-# that installs copies able to update cannot afford that, and nothing is lost by dropping the mark:
-# `0.1.0` already says pre-1.0 through SemVer, and the release body says pre-alpha in words.
+# version, so a marked release is invisible to the one endpoint `crates/mirk-ui/src/updater.rs` points
+# at. A pre-alpha that installs copies able to update cannot afford that, and nothing is lost by
+# dropping the mark: `0.1.0` already says pre-1.0 through SemVer, and the release body says pre-alpha
+# in words.
 #
 # ------------------------------------------------------------------------------------------------
 # UPDATER SIGNING (S7 / T5)
 #
-# The public key is in `tauri.conf.json` (`plugins.updater.pubkey`), and the private half exists only as
-# the repository secret `TAURI_SIGNING_PRIVATE_KEY` — never here, never in a commit. What that buys:
-# every release gets a `.sig` per bundle plus a `latest.json` manifest, and a copy that is already
-# installed verifies the signature against the key it shipped with before running anything new.
+# The public key is baked into `crates/mirk-ui/src/updater.rs` (`PUBLIC_KEY`, formerly
+# `plugins.updater.pubkey` in `tauri.conf.json`), and the private half exists only as the repository
+# secret `TAURI_SIGNING_PRIVATE_KEY` — never here, never in a commit. What that buys: every release
+# gets a `.sig` per bundle plus a `latest.json` manifest, and a copy that is already installed
+# verifies the signature against the key it shipped with before running anything new.
 #
 # Three consequences this workflow has to keep true:
-#   * `uploadUpdaterJson: true` on the signed step. Without it the artifacts are signed and the manifest
-#     is missing, which is a release that can be verified and still cannot update anybody.
-#   * `bundle.createUpdaterArtifacts: true` is in `tauri.conf.json`, so the CLI signs whenever it bundles.
-#     A build with no private key cannot do that, so the unsigned step below turns the flag OFF for its
-#     own run through `--config`: it exists for forks and for a repository whose secret was deleted, and
-#     what it produces is a draft with no updater promise at all (no `.sig`, no `latest.json`).
-#   * The signing env vars are only handed to `tauri-action` when the secret is non-empty. An *empty*
-#     `TAURI_SIGNING_PRIVATE_KEY` is not the same as an unset one: the Tauri CLI treats the variable as
-#     present and fails to decode it. Hence the two mutually exclusive build steps, which is also what
-#     makes the unsigned path testable by whoever forks this repository.
+#   * Each bundle is signed with the same minisign `.sig` contract the shell verifies, through
+#     `scripts/sign-artifacts.sh` (`bun tauri signer sign` while the CLI is still in the tree; T14
+#     replaces the signer behind that script).
+#   * The manifest is generated by `scripts/updater-manifest.sh` from the uploaded `.sig` assets, so
+#     it carries public download URLs rather than API URLs (L12) and refuses to publish an artifact
+#     without its signature.
+#   * The signing env vars are only handed to the signer when the secret is non-empty. What the
+#     unsigned path produces is a draft with no `.sig`, no `latest.json` and no updater promise —
+#     honest about what it cannot say, instead of failing a fork outright.
 #
 # The key that signs this project is backed up by its maintainer. That is not a formality: the public
 # key is baked into every copy already installed, so a lost private key cannot be replaced by a new
@@ -79,6 +96,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Still needed for the existing updater signer (`bun tauri signer sign`) and its lockfile until
+      # T14 removes the Tauri/Svelte tree; the GPUI build itself does not use Bun.
       - name: Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -92,17 +111,26 @@ jobs:
         with:
           key: linux
 
-      - name: Tauri system dependencies
+      # A stock `ubuntu-24.04` runner has none of the X11/xkbcommon development files, the AppImage
+      # tooling's squashfs helper or `rpmbuild`; every system dependency the GPUI build and the three
+      # packages need is declared here rather than assumed.
+      - name: GPUI and packaging system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libsoup-3.0-dev \
-            librsvg2-dev \
-            libayatana-appindicator3-dev \
+            build-essential \
+            pkg-config \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
             patchelf \
-            build-essential
+            dpkg-dev \
+            rpm \
+            squashfs-tools \
+            file
 
       # Same key as `ci.yml`: the cache is keyed on the hash of the script that decides which upstream
       # pdfium archive to download, so a change in its origin invalidates the cache by construction.
@@ -138,92 +166,88 @@ jobs:
             {
               echo "### Unsigned release"
               echo
-              echo "\`TAURI_SIGNING_PRIVATE_KEY\` is not configured here, so the artifacts in this draft are unsigned and no \`latest.json\` updater manifest exists. mirk's own repository sets that secret; a fork that wants signed releases has to generate its own key pair, replace \`plugins.updater.pubkey\` in \`tauri.conf.json\`, and store the private key as the secret (see CONTRIBUTING.md)."
+              echo "\`TAURI_SIGNING_PRIVATE_KEY\` is not configured here, so the artifacts in this draft are unsigned and no \`latest.json\` updater manifest exists. mirk's own repository sets that secret; a fork that wants signed releases has to generate its own key pair, replace \`PUBLIC_KEY\` in \`crates/mirk-ui/src/updater.rs\`, and store the private key as the secret (see CONTRIBUTING.md)."
             } >> "${GITHUB_STEP_SUMMARY}"
           else
             echo "key=present" >> "${GITHUB_OUTPUT}"
             echo "TAURI_SIGNING_PRIVATE_KEY is configured: bundles will be signed and latest.json will be uploaded."
           fi
 
-      # The Tauri CLI runs `beforeBuildCommand` from `tauri.conf.json` (`bun run build`), so the
-      # frontend dependencies must be installed first.
-      - name: bun install --frozen-lockfile
+      - name: bun install --frozen-lockfile (updater signer)
+        if: steps.signing.outputs.key == 'present'
         run: bun install --frozen-lockfile
 
-      # The unsigned path's escape hatch, and it is a FILE for a reason: `args` is appended to the CLI's
-      # command line, so an inline JSON blob would have to survive quoting this workflow does not control.
-      # A path cannot be misquoted.
-      - name: Disable updater artifacts for the unsigned build
-        if: steps.signing.outputs.key == 'absent'
-        run: echo '{"bundle":{"createUpdaterArtifacts":false}}' > "${RUNNER_TEMP}/unsigned-build.json"
+      # `appimagetool` is an AppImage itself; `package-linux.sh` runs it with
+      # `APPIMAGE_EXTRACT_AND_RUN=1`, so no FUSE mount is needed on the runner.
+      - name: Install appimagetool
+        run: |
+          tool="${RUNNER_TEMP}/appimagetool"
+          curl --fail --location --silent --show-error \
+            --output "${tool}" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x "${tool}"
+          echo "APPIMAGETOOL=${tool}" >> "${GITHUB_ENV}"
 
-      # Pinned to the commit of `v1.0.0`, not to a tag: this is the one action in the repository that is
-      # handed the signing key and writes release assets. A tag can be re-pointed and a major tag moves
-      # without a commit here; a commit SHA cannot. Moving this pin is a deliberate commit whose diff is
-      # the new SHA.
-      - name: Build Linux bundles and create the draft release (signed)
+      - name: Build the GPUI binary and package .deb, .rpm and .AppImage
+        run: |
+          scripts/package-linux.sh \
+            --version "$(scripts/version-sync.sh --print)" \
+            --out "${RUNNER_TEMP}/assets"
+
+      - name: Sign the bundles with the updater key
         if: steps.signing.outputs.key == 'present'
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           # Both secrets are required: mirk's key was generated WITH a password (L8, decision of the reader),
-          # and the CLI cannot decrypt the private key without it. An unset password secret arrives here as
-          # the empty string and the build fails with a decryption error, which is better than a silent
-          # success that ships an unsigned bundle — the same reason the signed and unsigned paths are
-          # separate steps.
+          # and the signer cannot decrypt the private key without it. An unset password secret arrives here as
+          # the empty string and the step fails, which is better than a silent success that ships unsigned.
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: mirk ${{ github.ref_name }}
-          releaseDraft: true
-          # S3 / L8: see the header. `latest.json` is only reachable at `/releases/latest/...` when the
-          # release it belongs to is not marked pre-release.
-          prerelease: false
-          # The Tauri app lives at `crates/mirk-desktop`, while the Bun workspace, `bun.lock` and the
-          # `tauri` script are at the repository root — so the CLI runs from the root and finds the app
-          # through the Cargo workspace, exactly as `README.md` documents (`bun run tauri dev`).
-          # Spelling the script out avoids the action's package-manager detection falling back to a
-          # globally installed CLI.
-          tauriScript: bun run tauri
-          args: --bundles deb,rpm,appimage
-          # S7: the manifest that lets the copies already installed claim this release.
-          uploadUpdaterJson: true
+        run: |
+          scripts/sign-artifacts.sh \
+            "${RUNNER_TEMP}/assets"/Mirk_*.deb \
+            "${RUNNER_TEMP}/assets"/Mirk-*.rpm \
+            "${RUNNER_TEMP}/assets"/Mirk_*.AppImage
 
-      # Identical to the step above except for `env:` and for the update artifacts it must NOT produce —
-      # and the difference is the point. Both steps must stay in sync; if one is edited, edit the other.
-      - name: Build Linux bundles and create the draft release (unsigned — see the header)
-        if: steps.signing.outputs.key == 'absent'
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: mirk ${{ github.ref_name }}
-          releaseDraft: true
-          # S3 / L8: the same mark as the signed step above, for the same reason.
-          prerelease: false
-          # The Tauri app lives at `crates/mirk-desktop`, while the Bun workspace, `bun.lock` and the
-          # `tauri` script are at the repository root — so the CLI runs from the root and finds the app
-          # through the Cargo workspace, exactly as `README.md` documents (`bun run tauri dev`).
-          # Spelling the script out avoids the action's package-manager detection falling back to a
-          # globally installed CLI.
-          tauriScript: bun run tauri
-          # `createUpdaterArtifacts` is ON in `tauri.conf.json` and the CLI will not sign without a key, so
-          # this run turns it off through the file written above. What it produces is a draft with no `.sig`
-          # and no `latest.json`: honest about what it cannot promise, instead of failing a fork outright.
-          args: --bundles deb,rpm,appimage --config ${{ runner.temp }}/unsigned-build.json
-          uploadUpdaterJson: false
-
-      # Everything from here down adds what `tauri-action` does not produce. The assets the action made
-      # are downloaded first, so `SHA256SUMS` can cover them too.
-      - name: Collect the assets the action produced
+      - name: Create or reuse the draft release and upload the bundles
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p "${RUNNER_TEMP}/assets"
-          gh release download "${GITHUB_REF_NAME}" --dir "${RUNNER_TEMP}/assets" --pattern '*' --clobber
-          ls -l "${RUNNER_TEMP}/assets"
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            : > "${RUNNER_TEMP}/release-notes.md"
+            gh release create "${tag}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --draft \
+              --title "mirk ${tag}" \
+              --notes-file "${RUNNER_TEMP}/release-notes.md"
+          fi
+          cd "${RUNNER_TEMP}/assets"
+          shopt -s nullglob
+          uploads=(Mirk_*.deb Mirk-*.rpm Mirk_*.AppImage Mirk*.sig)
+          [ "${#uploads[@]}" -ge 3 ] || {
+            echo "::error title=Missing bundle::The package step produced fewer than the three promised bundles."
+            ls -l
+            exit 1
+          }
+          gh release upload "${tag}" "${uploads[@]}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber
+
+      # The manifest the shell's updater reads, generated from the release's own `.sig` assets so it
+      # carries public download URLs and the platform keys the new artifact names carry. It is
+      # rewritten again on publish by `release-manifest.yml`, when the release body and publish time
+      # are final.
+      - name: Generate and upload latest.json (signed)
+        if: steps.signing.outputs.key == 'present'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/updater-manifest.sh "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}" \
+            > "${RUNNER_TEMP}/assets/latest.json"
+          gh release upload "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/assets/latest.json" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber
 
       # GPL-3.0 wants the Corresponding Source next to the binary, and `git archive` of the checked-out
       # commit is the preferred form for modification: this workflow only runs on a tag push, so `HEAD`
@@ -259,7 +283,7 @@ jobs:
       # `SHA256SUMS` covers every other asset in the draft. It cannot cover itself, which is the one
       # gap a checksum file always has; the tarball and the notices are the parts that matter, and the
       # packages are covered by their own bytes.
-      - name: SHA256SUMS over every asset, then upload what the action does not produce
+      - name: SHA256SUMS over every asset, then upload what the packaging path does not produce
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -270,7 +294,7 @@ jobs:
           # rather than an unexpanded pattern.
           for extension in deb rpm AppImage; do
             compgen -G "*.${extension}" > /dev/null || {
-              echo "::error title=Missing bundle::The draft has no .${extension} asset. Check the --bundles arguments and the packaging log above."
+              echo "::error title=Missing bundle::The draft has no .${extension} asset. Check the packaging log above."
               ls -l
               exit 1
             }
@@ -284,8 +308,8 @@ jobs:
             | while IFS= read -r asset; do sha256sum "${asset}"; done >> SHA256SUMS
           cat SHA256SUMS
 
-          # Only the three assets this workflow adds. Re-uploading the packages would rewrite the bytes
-          # that were just hashed.
+          # Only the three assets this workflow's final step adds. Re-uploading the packages would
+          # rewrite the bytes that were just hashed.
           #
           # `--repo` is not decoration: this step runs from `${RUNNER_TEMP}/assets`, outside the checkout,
           # and `gh` resolves the repository from the git remote. Without it the run fails with

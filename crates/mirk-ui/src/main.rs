@@ -14,6 +14,7 @@ mod home_screen;
 mod library_screen;
 mod modal;
 mod navbar;
+mod packaging;
 mod reader;
 mod reconcile;
 mod settings_app_screen;
@@ -2423,6 +2424,9 @@ fn placeholder_box() -> Div {
 }
 
 fn main() {
+    // S5: an installed package carries pdfium inside its own layout; record that directory before
+    // any reader or cover call can ask the resolver where the library lives.
+    packaging::register_packaged_pdfium();
     application().run(|cx: &mut App| {
         theme::load_fonts(cx);
 

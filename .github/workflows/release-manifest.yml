@@ -2,16 +2,11 @@ name: Release manifest
 
 # S7 of `odd/tasks/ci-and-release.md`, second half.
 #
-# The release workflow builds the bundles, signs them and uploads a `latest.json` — but that manifest
-# names each asset by its **API** URL, which is not the file: unauthenticated it is a 404 while the
-# release is a draft, and afterwards it is a JSON description of the asset rather than the bytes. An
-# installed copy downloads what this manifest points at and verifies it against the signature inside,
-# so a manifest pointing at a description is an update that can never install. That was measured on
-# the first real release, not suspected (L12).
-#
-# This workflow therefore rewrites the manifest once the release is PUBLISHED, when the public
-# download URLs exist, with `scripts/updater-manifest.sh`. Publishing stays a human decision; this
-# only makes the promise true the moment it is made.
+# `release.yml` now writes `latest.json` itself through `scripts/updater-manifest.sh` (the Tauri
+# manifest named each asset by its **API** URL, which is not the file; measured on the first real
+# release, L12). This workflow remains the refresh path after the release is PUBLISHED or its notes
+# are edited, when the release body and publish time inside the manifest are final. Publishing stays
+# a human decision; this only makes the promise true the moment it is made.
 #
 # Triggered on `release: published` rather than on the tag, because that is the event that separates
 # "the artifacts exist" from "the artifacts are downloadable". A tag push fires the build; a human

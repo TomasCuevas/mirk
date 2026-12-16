@@ -9,6 +9,13 @@ description = "The mirk desktop application: a native GPUI window over mirk-core
 name = "mirk-ui"
 path = "src/main.rs"
 
+[features]
+# The X11 backend is opt-in so a developer host without `libxkbcommon-x11-dev` keeps building the
+# Wayland-only default; CI and the Linux packages build with `--features x11` and declare that
+# system dependency.
+default = []
+x11 = ["gpui_platform/x11"]
+
 [dependencies]
 gpui = "0.3.0"
 # `gpui_platform`'s own defaults pull in no Linux display backend: its dependency on
@@ -18,8 +25,8 @@ gpui = "0.3.0"
 #
 # `x11` is a backend this build must carry (an X11 session has no Wayland socket), but `xkbcommon`'s
 # `x11` feature links `-lxkbcommon-x11` and this host only has the runtime `libxkbcommon-x11.so.0`,
-# not the `libxkbcommon-x11-dev` symlink the linker needs. Add it back once that build dependency is
-# declared in packaging (T13): features = ["wayland", "x11"].
+# not the `libxkbcommon-x11-dev` symlink the linker needs. It is therefore the crate's own opt-in
+# `x11` feature (default off here); CI and the Linux packages enable it with `--features x11`.
 gpui_platform = { version = "0.3.0", features = ["wayland"] }
 mirk-i18n = { workspace = true }
 mirk-app = { workspace = true }

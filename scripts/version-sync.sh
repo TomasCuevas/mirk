@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The version has one source: `crates/mirk-desktop/tauri.conf.json` (S4 of
+# The version has one source: `Cargo.toml`'s `[workspace.package] version` (S4 of
 # `odd/tasks/ci-and-release.md`).
 #
 # Why it needs one at all: a release used to be able to update two of the three places the version
@@ -8,13 +8,13 @@
 # user-visible consequence is an installed app that lies about what it is — and, once the updater
 # exists, an update check that compares the wrong number against `latest.json`.
 #
-# The source of truth is the Tauri config because it is the file the packagers read: `deb`, `rpm` and
-# `AppImage` metadata all come from it, so it is the one that cannot be wrong without the artifacts
-# being wrong too. `Cargo.toml` (the workspace `[workspace.package] version`, which every crate
-# inherits with `version.workspace = true`) and `package.json` follow it.
+# The source of truth is Cargo.toml because the GPUI Linux packagers read it: `crates/mirk-ui`'s
+# binary and the deb/rpm/AppImage metadata all come from the workspace version, so it is the one that
+# cannot be wrong without the artifacts being wrong too. While the Tauri tree still exists (until
+# T14) `crates/mirk-desktop/tauri.conf.json` and `package.json` follow it.
 #
 # Usage:
-#   scripts/version-sync.sh                 # write tauri.conf.json's version into the other two
+#   scripts/version-sync.sh                 # write Cargo.toml's version into tauri.conf.json and package.json
 #   scripts/version-sync.sh --check         # exit 1 when the three disagree; write nothing
 #   scripts/version-sync.sh --print         # print the canonical version and exit
 #   scripts/version-sync.sh --tag v0.1.0    # exit 1 unless the tag matches the canonical version
@@ -81,8 +81,8 @@ read_cargo_workspace_version() {
 
 canonical_version() {
     local version
-    version="$(read_json_version "${tauri_conf}")"
-    [ -n "${version}" ] || die "no \"version\" key found in ${tauri_conf}"
+    version="$(read_cargo_workspace_version "${cargo_toml}")"
+    [ -n "${version}" ] || die "no [workspace.package] version found in ${cargo_toml}"
     printf '%s\n' "${version}"
 }
 
@@ -188,8 +188,8 @@ report() {
     cargo="${2}"
     package="${3}"
     {
-        printf '  crates/mirk-desktop/tauri.conf.json  %s   (source of truth)\n' "${tauri:-<missing>}"
-        printf '  Cargo.toml [workspace.package]      %s\n' "${cargo:-<missing>}"
+        printf '  Cargo.toml [workspace.package]      %s   (source of truth)\n' "${cargo:-<missing>}"
+        printf '  crates/mirk-desktop/tauri.conf.json  %s\n' "${tauri:-<missing>}"
         printf '  package.json                        %s\n' "${package:-<missing>}"
     } >&2
 }
@@ -209,8 +209,8 @@ mode_check() {
         echo "version-sync: the version disagrees between files"
         report "${tauri}" "${cargo}" "${package}"
         echo
-        echo "Fix it by running scripts/version-sync.sh (it writes tauri.conf.json's version into the other two),"
-        echo "or by changing crates/mirk-desktop/tauri.conf.json first if the version itself is wrong."
+        echo "Fix it by running scripts/version-sync.sh (it writes Cargo.toml's version into the other two),"
+        echo "or by changing Cargo.toml's [workspace.package] version first if the version itself is wrong."
     } >&2
     return 1
 }
@@ -222,33 +222,33 @@ mode_tag() {
     normalized="${tag#v}"
 
     if [ "${normalized}" = "${version}" ]; then
-        printf 'version-sync: tag %s matches crates/mirk-desktop/tauri.conf.json (%s)\n' "${tag}" "${version}"
+        printf 'version-sync: tag %s matches Cargo.toml (%s)\n' "${tag}" "${version}"
         return 0
     fi
 
     {
         echo "version-sync: the tag does not match the version in the tree"
         echo "  tag                                  ${tag} (compared as ${normalized})"
-        echo "  crates/mirk-desktop/tauri.conf.json  ${version}"
+        echo "  Cargo.toml [workspace.package]      ${version}"
         echo
         echo "A release must not publish a binary whose --version disagrees with the tag. Either move the tag,"
-        echo "or bump crates/mirk-desktop/tauri.conf.json and run scripts/version-sync.sh, commit, and re-tag."
+        echo "or bump Cargo.toml [workspace.package] and run scripts/version-sync.sh, commit, and re-tag."
     } >&2
     return 1
 }
 
 mode_sync() {
-    local version cargo package
+    local version tauri package
     version="$(canonical_version)"
     assert_semver "${version}"
-    cargo="$(read_cargo_workspace_version "${cargo_toml}")"
+    tauri="$(read_json_version "${tauri_conf}")"
     package="$(read_json_version "${package_json}")"
 
-    if [ "${cargo}" = "${version}" ]; then
-        printf 'version-sync: Cargo.toml already at %s\n' "${version}"
+    if [ "${tauri}" = "${version}" ]; then
+        printf 'version-sync: crates/mirk-desktop/tauri.conf.json already at %s\n' "${version}"
     else
-        write_cargo_workspace_version "${cargo_toml}" "${version}"
-        printf 'version-sync: Cargo.toml [workspace.package] %s -> %s\n' "${cargo:-<missing>}" "${version}"
+        write_json_version "${tauri_conf}" "${version}"
+        printf 'version-sync: crates/mirk-desktop/tauri.conf.json %s -> %s\n' "${tauri:-<missing>}" "${version}"
     fi
 
     if [ "${package}" = "${version}" ]; then
@@ -274,9 +274,9 @@ usage() {
     cat <<'USAGE'
 scripts/version-sync.sh — keep the version in one place
 
-Source of truth: crates/mirk-desktop/tauri.conf.json (the file the Linux packagers read).
+Source of truth: Cargo.toml [workspace.package] (the file the Linux packagers read).
 
-  (no argument)          write that version into Cargo.toml [workspace.package] and package.json
+  (no argument)          write that version into crates/mirk-desktop/tauri.conf.json and package.json
   --check                exit 1 when the three disagree; write nothing
   --print                print the canonical version
   --tag <ref>            exit 1 unless <ref> (with or without a leading "v") matches it

@@ -2,13 +2,14 @@
 #
 # Writes the updater manifest (`latest.json`) for a release, to stdout.
 #
-# Why this exists instead of trusting the manifest the bundler uploads: `tauri-action`'s
-# `uploadUpdaterJson` names each asset by its **API** URL
-# (`https://api.github.com/repos/<repo>/releases/assets/<id>`), and that URL is not the file. Asking
-# it without a token answers `404` while the release is a draft, and after publishing it answers a
-# JSON description of the asset rather than the bytes. The application compares what it downloaded
-# against the signature in this manifest, so a manifest pointing at a description is an update that
-# can never install — measured on the first real release (L12 of `odd/tasks/ci-and-release.md`).
+# Why this exists instead of trusting a bundler to write the manifest: Tauri's manifest named each
+# asset by its **API** URL (`https://api.github.com/repos/<repo>/releases/assets/<id>`), and that URL
+# is not the file. Asking it without a token answers `404` while the release is a draft, and after
+# publishing it answers a JSON description of the asset rather than the bytes. The application
+# compares what it downloaded against the signature in this manifest, so a manifest pointing at a
+# description is an update that can never install — measured on the first real release (L12 of
+# `odd/tasks/ci-and-release.md`). The GPUI release workflow writes its manifest through this script
+# from the start, and `release-manifest.yml` still refreshes it after publishing or editing notes.
 #
 # The public download URL has a shape that does not depend on the API:
 #
@@ -48,7 +49,7 @@ trap 'rm -rf "${work}"' EXIT
 # One call for the metadata, one for the signatures. The signature of a Tauri bundle is the contents
 # of the `.sig` file the bundler wrote next to it, and it is the only thing that binds this manifest to
 # the bytes the user will download.
-gh release view "${tag}" --repo "${repo}" --json tagName,body,publishedAt,assets > "${work}/release.json" \
+gh release view "${tag}" --repo "${repo}" --json tagName,body,publishedAt,createdAt,assets > "${work}/release.json" \
     || die "the release ${tag} could not be read from ${repo}"
 
 mkdir -p "${work}/signatures"
