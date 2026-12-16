@@ -17,6 +17,7 @@ mod library_screen;
 mod modal;
 mod navbar;
 mod packaging;
+mod platform;
 mod popover;
 mod reader;
 mod reconcile;
@@ -40,13 +41,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ScrollHandle, Task, TitlebarOptions,
+    AnyElement, App, Bounds, Context, Div, QuitMode, ScrollHandle, Task, TitlebarOptions,
     WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, point, prelude::*, px,
     size,
 };
 use gpui_platform::application;
 use mirk_app::commands;
-use mirk_app::shell::{self, ShellActions};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
     current_unix_seconds, library_authors, FailureReason, LibraryEntry, SORT_KEYS, SortKey,
@@ -56,7 +56,9 @@ use mirk_library_model::suggestions::{SUGGESTION_SORTS, SuggestionSort};
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
-use mirk_ui_model::window::{NavMode, ReaderFit, WindowLayout, reader_wide_mode};
+use mirk_ui_model::window::{
+    DEFAULT_WINDOW_LAYOUT, NavMode, ReaderFit, WindowLayout, reader_wide_mode,
+};
 
 use crate::book_card::CardAction;
 use crate::covers::{CoverCache, CoverRequest};
@@ -69,14 +71,14 @@ use crate::popover::PopoverKey;
 use crate::text_input::{
     FieldImeOp, FieldKey, FieldKeyAction, FieldLink, FieldPointer, FieldPointerAction, FieldSnapshot,
 };
-use crate::tray::{Tray, TrayEvent};
-
-/// How often the tray's clicks are collected for the window (T12).
+/// The application identifier the desktop entry and the Wayland/X11 window share (T20, S2).
 ///
-/// The tray's menu runs on a plain thread and GPUI gives no way to wake the window from one without an
-/// async runtime this workspace does not have, so a foreground timer collects what it recorded. A menu
-/// click is rare and the poll costs nothing beside a repaint.
-const TRAY_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// `mirk.desktop` installs itself under this basename with `StartupWMClass=mirk`, so the dock and
+/// alt-tab group the window with the installed entry and draw its icon and "Mirk" name.
+pub(crate) const APP_ID: &str = "mirk";
+
+/// The product name the desktop entry and the window title carry (T20, S2).
+const APP_NAME: &str = "Mirk";
 
 /// How often the window's real shape is compared with the stored layout (S2, T12).
 ///
@@ -121,14 +123,8 @@ pub struct Shell {
     reader_timer_deadline: Option<Instant>,
     /// The fifteen-second refresh loop, kept alive with the window.
     _refresh_task: Task<()>,
-    /// The tray icon, or `None` when this desktop could not show one (T12).
-    tray: Option<Tray>,
-    /// The tray's click poll, kept alive with the window.
-    _tray_task: Task<()>,
     /// The layout reconcile loop, kept alive with the window.
     _reconcile_task: Task<()>,
-    /// The folder watch and the ingestion loop, running until the quit hook stops them (T16).
-    services: services::Services,
 }
 
 /// One choice an open Biblioteca selector can land on with Enter (T15).
@@ -155,7 +151,7 @@ impl Shell {
     ///
     /// A failed open is a screen-level error, never a panic: the reason and its catalogue code land in
     /// the state and the screen draws the sentence.
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>, apply_layout: bool) -> Self {
         let mut state = AppState::new();
         let store = match open_store() {
             Ok(store) => {
@@ -168,9 +164,35 @@ impl Shell {
             }
         };
 
+        // A tray request made while the window did not exist names the screen the new window opens
+        // on (T20).
+        if let Some(screen) = platform::take_pending_screen(cx) {
+            if !state.open_screen_request(screen) {
+                eprintln!("the tray asked for a screen this build does not know: {screen}");
+            }
+        }
+
+        // The tray icon and the two background loops outlive this window (T20): hiding removes the
+        // toplevel, so they are application state and not fields of the root view.
+        platform::ensure(cx, Some(state.locale.as_str()), true);
+
+        // A production window takes the stored layout at open, including after a hide/show round trip;
+        // the headless capture opens at the size it was handed and leaves the platform's zoom alone.
+        if apply_layout {
+            apply_window_layout(window, state.window_layout);
+        }
         state.window_width = Some(window.viewport_size().width.to_f64());
         state.window_maximized = Some(window.is_maximized());
         let window_visible_active = window.is_visible() && window.is_window_active();
+
+        // A native window-manager close (the compositor's own titlebar button on GNOME) is the user
+        // asking to close the application, not to hide it in the tray; hiding is the bar/tray Hide
+        // control. With `QuitMode::Explicit` a removed window no longer quits on its own, so the
+        // close request is turned into the same real quit the bar's close control performs.
+        window.on_window_should_close(cx, |_window, cx| {
+            cx.quit();
+            false
+        });
 
         // S7 / T12B: the discreet check runs once when the window opens, from the shell, before any
         // screen exists — the Ajustes index carries its waiting mark.
@@ -217,11 +239,11 @@ impl Shell {
             this.reader_activity_changed(window);
         })
         .detach();
-        cx.observe_window_visibility(window, |this, _visibility, window, _cx| {
+        cx.observe_window_visibility(window, |this, _visibility, window, cx| {
             this.reader_activity_changed(window);
             // The menu's visibility entry follows the window, the way the Tauri shell re-worded its
             // tray from the same observer (R14).
-            this.refresh_tray(window, None);
+            this.refresh_tray(window, cx, None);
         })
         .detach();
 
@@ -230,33 +252,11 @@ impl Shell {
             .and_then(|path| path.parent().map(Path::to_path_buf));
         let covers = CoverCache::new(data_directory.as_deref().map(commands::covers_directory));
 
-        // The tray's menu is worded from the stored language and the window's real visibility
-        // (R12–R15). A desktop that cannot show a tray — no session bus, no host for the icon — is
-        // reported and the window still opens: a tray failure must never take the window with it.
-        let tray = match Tray::build(&shell::tray_menu_entries(
-            Some(state.locale.as_str()),
-            window.is_visible(),
-        )) {
-            Ok(tray) => Some(tray),
-            Err(error) => {
-                eprintln!("the tray could not be created: {error}");
-                None
-            }
-        };
-
-        // T16: the two services the Tauri shell started from its `setup` hook. The folder watch
-        // catches documents that arrive while the application runs, and the ingestion loop records
-        // the reading positions external viewers report; both run on their own threads until the
-        // quit hook stops them.
-        let services = services::Services::start();
-
         // T11's named gap: closing the application with a document open never passed through
         // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
-        // with the process. GPUI runs the app-quit hooks before tearing the window down.
+        // with the process. GPUI runs the app-quit hooks before tearing the window down. The platform
+        // services stop through the application-level hook `platform::ensure` registered first.
         cx.on_app_quit(move |shell, _cx| {
-            // The services stop first, so no background pass writes while the reader's own writes
-            // are being flushed, and both stores they own are closed before the process ends.
-            shell.services.stop();
             shell.flush_reader_on_teardown();
             async {}
         })
@@ -274,23 +274,6 @@ impl Shell {
                             shell.reconcile_tick(&mut debounce, window, cx)
                         })
                         .is_ok()
-                    })
-                    .unwrap_or(false);
-                if !alive {
-                    break;
-                }
-            }
-        });
-
-        // T12: the tray's clicks are performed on the window; the loop ends with the shell or when
-        // there is no tray to collect from.
-        let tray_task = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(TRAY_POLL_INTERVAL).await;
-                let alive = cx
-                    .update(|window, cx| {
-                        this.update(cx, |shell, cx| shell.process_tray_events(window, cx))
-                            .unwrap_or(false)
                     })
                     .unwrap_or(false);
                 if !alive {
@@ -360,11 +343,8 @@ impl Shell {
             window_visible_active,
             reader_timer: None,
             reader_timer_deadline: None,
-            tray,
             _refresh_task: refresh,
-            _tray_task: tray_task,
             _reconcile_task: reconcile_task,
-            services,
         }
     }
 
@@ -474,92 +454,61 @@ impl Shell {
         cx.notify();
     }
 
-    /// Drains the tray's clicks and performs them on the window.
-    ///
-    /// Returns whether the shell is alive: `false` ends the poll task, which is how no tray at all and
-    /// a closed shell both stop it.
-    fn process_tray_events(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let events = match self.tray.as_ref() {
-            Some(tray) => tray.drain(),
-            None => return false,
-        };
-        if events.is_empty() {
-            return true;
-        }
-        for event in events {
-            self.perform_tray_event(event, window, cx);
-        }
-        cx.notify();
-        true
-    }
-
-    /// Performs one tray click (R12–R15).
-    ///
-    /// The window actions go through `mirk_app::shell::dispatch`, the one path the top bar's own
-    /// controls share (A4), so the tray's quit and the bar's close cannot drift apart. The settings
-    /// entry has no window action: it brings the window up first — a screen nobody can see is not an
-    /// opened screen — and then routes the shell to that screen.
-    fn perform_tray_event(
-        &mut self,
-        event: TrayEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            TrayEvent::Action(action) => {
-                let shell = WindowShell {
-                    window: &mut *window,
-                    app: &**cx,
-                };
-                if let Err(error) = shell::dispatch(action, &shell) {
-                    eprintln!("the tray could not perform {action:?}: {error}");
-                    return;
-                }
-                // Show and Hide change what the menu should say; the state comes from the action that
-                // just ran, because the window's own answer lags a hide on this desktop (R14).
-                let visible_after = match action {
-                    shell::ShellAction::Show => Some(true),
-                    shell::ShellAction::Hide => Some(false),
-                    _ => None,
-                };
-                self.refresh_tray(window, visible_after);
-            }
-            TrayEvent::Settings => {
-                let shell = WindowShell {
-                    window: &mut *window,
-                    app: &**cx,
-                };
-                let shown = match shell::dispatch(shell::ShellAction::Show, &shell) {
-                    Ok(()) => true,
-                    Err(error) => {
-                        eprintln!(
-                            "the tray could not show the window for the settings screen: {error}"
-                        );
-                        false
-                    }
-                };
-                self.refresh_tray(window, Some(shown));
-                if !self.state.open_screen_request(TRAY_SETTINGS_SCREEN) {
-                    eprintln!(
-                        "the tray asked for a screen this build does not know: {TRAY_SETTINGS_SCREEN}"
-                    );
-                }
-            }
-        }
-    }
-
     /// Re-words the tray for the stored language and the window's real visibility (R12–R15).
     ///
     /// `visible_after` is `Some` only when the caller itself just changed the window, because the
     /// platform's answer lags that change; every other caller reads the window. Nothing is stored
     /// between refreshes, so the two can never disagree.
-    fn refresh_tray(&mut self, window: &Window, visible_after: Option<bool>) {
-        let Some(tray) = self.tray.as_mut() else {
-            return;
-        };
+    fn refresh_tray(&self, window: &Window, cx: &mut App, visible_after: Option<bool>) {
         let visible = visible_after.unwrap_or_else(|| window.is_visible());
-        let items = shell::tray_menu_entries(Some(self.state.locale.as_str()), visible);
-        tray.set_items(&items);
+        platform::set_menu(cx, Some(self.state.locale.as_str()), visible);
+    }
+
+    /// Applies one layout choice: stores it, sizes the window from it and reports the window's new
+    /// state. Ajustes → Ventana and the bar's maximise control both call this, the one path the Svelte
+    /// shell kept through `chooseWindowLayout` (T20, S2).
+    fn choose_window_layout(
+        &mut self,
+        layout: WindowLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let persisted = match self.store.as_ref() {
+            Some(store) => self.state.save_window_layout(store, layout),
+            None => {
+                self.state.window_layout = layout;
+                if layout != WindowLayout::Auto {
+                    self.state.last_preset = layout;
+                }
+                true
+            }
+        };
+        if !persisted {
+            return;
+        }
+        apply_window_layout(window, layout);
+        self.state.window_width = Some(window.viewport_size().width.to_f64());
+        self.state.window_maximized = Some(window.is_maximized());
+        cx.notify();
+    }
+
+    /// Toggles the window between full screen and the reader's remembered preset — the bar's maximise
+    /// control and its double click. Both follow the window's real state, never the stored preference
+    /// alone (S20).
+    fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = state::maximize_control_layout(self.state.full_screen(), self.state.last_preset);
+        self.choose_window_layout(next, window, cx);
+    }
+
+    /// Hides the application: flushes the open reader and removes the window from the compositor (T20).
+    ///
+    /// GPUI 0.3 has no hide API, but removing the window destroys its Wayland/X11 toplevel, so it
+    /// leaves alt-tab and the dock entirely. The tray and the watcher loops live in the application
+    /// global, so they keep running; the tray's Show opens a fresh window over the same store.
+    fn hide_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_reader_on_teardown();
+        platform::set_menu(cx, Some(self.state.locale.as_str()), false);
+        window.remove_window();
     }
 
     /// Starts a signed update check from the Ajustes control (T12B).
@@ -1340,7 +1289,7 @@ impl Shell {
                                         }
                                         // R1: the tray is re-worded so the language changes without a
                                         // restart, reading the visibility from the window as usual.
-                                        shell.refresh_tray(window, None);
+                                        shell.refresh_tray(window, cx, None);
                                         cx.notify();
                                     })
                                     .ok();
@@ -1374,17 +1323,7 @@ impl Shell {
                                       window: &mut Window,
                                       cx: &mut App| {
                                     weak.update(cx, |shell, cx| {
-                                        match shell.store.as_ref() {
-                                            Some(store) => {
-                                                shell.state.save_window_layout(store, layout);
-                                            }
-                                            None => shell.state.window_layout = layout,
-                                        }
-                                        apply_window_layout(window, layout);
-                                        shell.state.window_width =
-                                            Some(window.viewport_size().width.to_f64());
-                                        shell.state.window_maximized = Some(window.is_maximized());
-                                        cx.notify();
+                                        shell.choose_window_layout(layout, window, cx);
                                     })
                                     .ok();
                                 },
@@ -1763,45 +1702,6 @@ impl Shell {
         if let Err(message) = outcome {
             eprintln!("the document could not be opened with the system viewer: {message}");
         }
-    }
-}
-
-/// The tray's window actions over the GPUI window (R12–R15, A4: one path for show, hide and quit).
-///
-/// Implementing `mirk_app::shell::ShellActions` is what makes the tray's clicks go through
-/// `mirk_app::shell::dispatch` — the same decision the Tauri shell made over its window — instead of a
-/// second match here that could drift from it.
-struct WindowShell<'a> {
-    /// The window the action acts on.
-    window: &'a mut Window,
-    /// The application, for the one action that ends it.
-    app: &'a App,
-}
-
-impl ShellActions for WindowShell<'_> {
-    fn minimize(&self) -> Result<(), String> {
-        self.window.minimize_window();
-        Ok(())
-    }
-
-    /// GPUI 0.3 has no window hide, so the tray's Hide minimises the window — the same operation the
-    /// window bar's own hide control performs.
-    fn hide(&self) -> Result<(), String> {
-        self.window.minimize_window();
-        Ok(())
-    }
-
-    /// Asks the compositor to bring this window back: a real activation token on Wayland, a raise
-    /// request on X11.
-    fn show(&self) -> Result<(), String> {
-        self.window.activate_window();
-        Ok(())
-    }
-
-    /// Quits through GPUI's own quit path, which runs the app-quit hooks that flush the reader.
-    fn close(&self) -> Result<(), String> {
-        self.app.quit();
-        Ok(())
     }
 }
 
@@ -2779,6 +2679,12 @@ impl Render for Shell {
         let t = self.t();
         let maximized = self.state.full_screen() == Some(true);
         let weak = cx.entity().downgrade();
+        let bar_actions = window_bar::BarActions {
+            hide: window_action(&weak, |shell, window, cx| shell.hide_window(window, cx)),
+            toggle_maximize: window_action(&weak, |shell, window, cx| {
+                shell.toggle_full_screen(window, cx)
+            }),
+        };
 
         let mut root = div()
             .size_full()
@@ -2804,6 +2710,7 @@ impl Render for Shell {
                     root = root.child(window_bar::render(
                         t,
                         maximized,
+                        &bar_actions,
                         Some(window_bar::ReaderChrome {
                             title: &reader.title,
                             byline: &reader.byline,
@@ -2859,7 +2766,7 @@ impl Render for Shell {
                     .child(navbar::render(nav_mode, view, t, on_select))
             };
             root = root
-                .child(window_bar::render(t, maximized, None))
+                .child(window_bar::render(t, maximized, &bar_actions, None))
                 .child(body);
         }
 
@@ -2910,31 +2817,127 @@ fn placeholder_box() -> Div {
         .rounded(theme::r_lg())
 }
 
+/// The stored layout the next window should open with, falling back to the default when the store
+/// cannot be read — a failed read must never stop a window opening.
+fn stored_window_layout() -> WindowLayout {
+    open_store()
+        .ok()
+        .and_then(|store| commands::get_window_layout(&store).ok().flatten())
+        .and_then(|key| WindowLayout::parse(&key))
+        .unwrap_or(DEFAULT_WINDOW_LAYOUT)
+}
+
+/// The initial window size for `layout`: the preset's pinned size, or the 634 × 844 restore frame for
+/// full screen, which `Shell::new` then maximises (T20, S2).
+pub(crate) fn initial_window_size_for(layout: WindowLayout) -> (f32, f32) {
+    match layout {
+        WindowLayout::Auto => (634.0, 844.0),
+        preset => app_layout(preset)
+            .window_size()
+            .map(|(width, height)| (width as f32, height as f32))
+            .unwrap_or((634.0, 844.0)),
+    }
+}
+
+/// The options every Mirk window opens with: undecorated client bar, the shared app id and title, and
+/// the minimum width the narrowest preset names (T20, S2).
+fn main_window_options(bounds: Bounds<gpui::Pixels>) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_decorations: Some(WindowDecorations::Client),
+        titlebar: Some(TitlebarOptions {
+            title: Some(APP_NAME.into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        app_id: Some(APP_ID.to_string()),
+        window_min_size: Some(size(px(430.0), px(844.0))),
+        ..Default::default()
+    }
+}
+
+/// Opens the main window at the size of the stored layout, reading it from the store first so the
+/// first frame already has the right shape (T20, S3).
+pub(crate) fn open_main_window(cx: &mut App) {
+    let layout = stored_window_layout();
+    let (width, height) = initial_window_size_for(layout);
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    cx.open_window(main_window_options(bounds), |window, cx| {
+        cx.new(|cx| Shell::new(window, cx, true))
+    })
+    .detach_and_log_err(cx);
+    cx.activate(true);
+}
+
+/// Shows the application's window for a tray entry: brings an existing window forward, or opens a new
+/// one after a real hide and routes it to `screen` when one was asked for (T20).
+pub(crate) fn show_main_window(cx: &mut App, screen: Option<&'static str>) {
+    let existing = cx
+        .windows()
+        .into_iter()
+        .find_map(|handle| handle.downcast::<Shell>());
+    if let Some(handle) = existing {
+        let _ = handle.update(cx, |shell, window, cx| {
+            if let Some(screen) = screen {
+                if !shell.state.open_screen_request(screen) {
+                    eprintln!("the tray asked for a screen this build does not know: {screen}");
+                }
+            }
+            window.activate_window();
+            shell.refresh_tray(window, cx, Some(true));
+            cx.notify();
+        });
+        return;
+    }
+    platform::set_pending_screen(cx, screen);
+    open_main_window(cx);
+}
+
 fn main() {
     // S5: an installed package carries pdfium inside its own layout; record that directory before
     // any reader or cover call can ask the resolver where the library lives.
     packaging::register_packaged_pdfium();
-    application().run(|cx: &mut App| {
-        theme::load_fonts(cx);
+    // T20: hiding removes the only window without ending the application, so closing the last window
+    // must not quit on its own; only the close/quit controls call `cx.quit()`.
+    application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(|cx: &mut App| {
+            theme::load_fonts(cx);
+            cx.set_app_identity(APP_ID, APP_NAME);
+            open_main_window(cx);
+        });
+}
 
-        // The window the boards draw: 634 × 844, undecorated (the bar is drawn by the application), and
-        // not resizable until the reader's layout choice says otherwise.
-        let bounds = Bounds::centered(None, size(px(634.0), px(844.0)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_decorations: Some(WindowDecorations::Client),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("mirk".into()),
-                    appears_transparent: true,
-                    traffic_light_position: None,
-                }),
-                window_min_size: Some(size(px(430.0), px(844.0))),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| Shell::new(window, cx)),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_carries_the_installed_app_id_and_name() {
+        let bounds = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(634.0), px(844.0)),
+        };
+        let options = main_window_options(bounds);
+        assert_eq!(options.app_id.as_deref(), Some("mirk"));
+        assert_eq!(
+            options
+                .titlebar
+                .as_ref()
+                .and_then(|titlebar| titlebar.title.as_deref()),
+            Some("Mirk")
+        );
+        assert!(matches!(
+            options.window_decorations,
+            Some(WindowDecorations::Client)
+        ));
+    }
+
+    #[test]
+    fn a_window_opens_at_the_size_its_stored_layout_pins() {
+        assert_eq!(initial_window_size_for(WindowLayout::Columns2), (430.0, 844.0));
+        assert_eq!(initial_window_size_for(WindowLayout::Columns3), (634.0, 844.0));
+        assert_eq!(initial_window_size_for(WindowLayout::Columns4), (838.0, 844.0));
+        assert_eq!(initial_window_size_for(WindowLayout::Auto), (634.0, 844.0));
+    }
 }

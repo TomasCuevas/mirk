@@ -429,6 +429,23 @@ pub(crate) fn failure_from_reason(view: commands::ReasonView) -> FailureReason {
     }
 }
 
+/// The layout the bar's maximise control chooses next (T20, S2).
+///
+/// A window that really is full screen comes back to the reader's preset; anything else — including a
+/// state not known yet — asks for full screen, because that is the only thing the unpressed control
+/// can mean. The decision is the Svelte shell's `toggleWindowLayout`, kept as a value so the bar and
+/// the model cannot disagree about which way the control toggles.
+pub(crate) fn maximize_control_layout(
+    full_screen: Option<bool>,
+    last_preset: WindowLayout,
+) -> WindowLayout {
+    if full_screen == Some(true) {
+        last_preset
+    } else {
+        WindowLayout::Auto
+    }
+}
+
 /// Converts `mirk_app::layout`'s layout name back to the interface model's.
 pub(crate) fn layout_from_app(layout: mirk_app::layout::WindowLayout) -> WindowLayout {
     match layout {
@@ -654,6 +671,23 @@ mod tests {
                 .get_setting(mirk_app::layout::PRESET_SETTING)
                 .expect("read preset"),
             Some("columns-4".to_string())
+        );
+    }
+
+    #[test]
+    fn the_maximise_control_toggles_between_full_screen_and_the_remembered_preset() {
+        use window_model::WindowLayout as Layout;
+        assert_eq!(
+            maximize_control_layout(Some(true), Layout::Columns2),
+            Layout::Columns2
+        );
+        assert_eq!(
+            maximize_control_layout(Some(false), Layout::Columns4),
+            Layout::Auto
+        );
+        assert_eq!(
+            maximize_control_layout(None, Layout::Columns3),
+            Layout::Auto
         );
     }
 

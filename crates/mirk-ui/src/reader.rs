@@ -220,6 +220,45 @@ fn fit_key(rule: ReaderFit, layout: WindowLayout, width: f64, height: f64) -> St
     format!("{}|{}|{:.2}x{:.2}", rule.as_str(), layout.as_str(), width, height)
 }
 
+/// Whether the reader's scroll container may move itself under a wheel or touch gesture.
+///
+/// Under the page fit the sheet has nowhere to scroll: the whole page already sits inside the viewport
+/// and the wheel turns pages instead. GPUI's scroll container must therefore keep `overflow_y_hidden`
+/// there, or its own scroll listener adds the wheel delta to the offset after the page turn and shifts
+/// the page out of the viewport. Every other rule lets the container scroll as usual.
+pub fn manual_scroll_allowed(rule: Option<FitRule>) -> bool {
+    rule != Some(FitRule::Page)
+}
+
+/// The scroll offset that puts `page` wholly inside the viewport with the stack's padding around it
+/// under the page fit rule.
+///
+/// The stack's top padding is what the preferred offset subtracts: a page's box starts at the padding
+/// plus its predecessors, while the viewport starts at the scroll offset, so `box.top - padding`
+/// leaves one padding band above the sheet and, because the fit already reserved a second band below
+/// it, one below as well. The result is clamped to the interval where the whole page is visible and
+/// the offset stays inside the stack; a page the fit rule could not fit stays at the nearest valid
+/// offset rather than inventing one.
+pub fn fit_page_scroll_offset(
+    layout: &PageLayout,
+    page: u32,
+    viewport_height: f64,
+) -> Option<f64> {
+    let box_ = layout.boxes.iter().find(|candidate| candidate.page == page)?;
+    if !viewport_height.is_finite() {
+        return None;
+    }
+    let viewport = viewport_height.max(0.0);
+    let max_top = (layout.height - viewport).max(0.0);
+    let lowest = (box_.top + box_.height - viewport).max(0.0);
+    let highest = box_.top.min(max_top);
+    if highest < lowest {
+        return Some(lowest.min(max_top));
+    }
+    let preferred = box_.top - layout.padding;
+    Some(preferred.clamp(lowest, highest))
+}
+
 /// How far through the document the reader is, as a whole number of percent.
 ///
 /// `None` when the page count is unknown: a rail with no total would be a rail invented from nothing.
@@ -1639,17 +1678,46 @@ impl Reader {
         }
         doc.layout = Some(layout.clone());
 
+        // The page fit keeps the page the reader is on wholly inside the viewport (T20). A page turn
+        // and a jump leave an offset inside these bounds already; this only corrects an offset left by
+        // an earlier zoom or a manual scroll under another rule.
+        let page_fit = doc
+            .fit_rule
+            .map(|rule| resolved_fit_rule(rule, self.window_layout))
+            == Some(FitRule::Page);
+        let max_top = (layout.height - doc.viewport_height).max(0.0);
+
         // The page the reader typed in the bar, brought to the top of the viewport.
         if let Some(target) = jump_to_page.take() {
             if let Some(box_) = layout.boxes.get(target as usize) {
-                doc.scroll_top = box_.top;
-                doc.set_offset(box_.top);
+                let offset = if page_fit {
+                    fit_page_scroll_offset(&layout, target + 1, doc.viewport_height)
+                        .unwrap_or(box_.top.min(max_top))
+                } else {
+                    box_.top.min(max_top)
+                };
+                doc.scroll_top = offset;
+                doc.set_offset(offset);
+                doc.reported = Some(target + 1);
+                *current_page = target;
+                bookkeeping.page_reported(*id, target);
             }
         }
-        let max_top = (layout.height - doc.viewport_height).max(0.0);
         if doc.scroll_top > max_top {
             doc.scroll_top = max_top;
             doc.set_offset(max_top);
+        }
+        if page_fit {
+            let target = doc
+                .reported
+                .unwrap_or_else(|| current_page.saturating_add(1))
+                .clamp(1, layout.boxes.len().max(1) as u32);
+            if let Some(offset) = fit_page_scroll_offset(&layout, target, doc.viewport_height) {
+                if (offset - doc.scroll_top).abs() >= 0.5 {
+                    doc.scroll_top = offset;
+                    doc.set_offset(offset);
+                }
+            }
         }
 
         let plan = match page_window(
@@ -2199,14 +2267,19 @@ fn scroller(reader: &Reader, doc: &Document, layout: &PageLayout, actions: &Read
         .map(|plan| position_label(&plan.visible, doc.session.num_pages()))
         .unwrap_or_else(|| "No pages".to_string());
 
-    div()
+    let mut surface = div()
         .id("reader-scroller")
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
         .right(px(0.0))
-        .bottom(px(0.0))
-        .overflow_y_scroll()
+        .bottom(px(0.0));
+    surface = if manual_scroll_allowed(reader.fitted_rule()) {
+        surface.overflow_y_scroll()
+    } else {
+        surface.overflow_y_hidden()
+    };
+    surface
         .overflow_x_hidden()
         .track_scroll(&doc.scroller)
         .aria_label(SharedString::from(position))
@@ -2762,6 +2835,49 @@ mod tests {
         // inner 632, usable 576, field 576, column 576 - 0 - 20.
         assert_eq!(area.column_width, 556.0);
         assert_eq!(area.column_left, 1.0 + 56.0);
+    }
+
+    #[test]
+    fn a_fitted_page_stays_wholly_inside_the_viewport() {
+        let sizes: Vec<Option<PageSize>> = (0..4)
+            .map(|_| Some(PageSize { width: 210.0, height: 297.0 }))
+            .collect();
+        let width = 600.0;
+        let height = 800.0;
+        let scale = fit_scale(FitRule::Page, &sizes, width, height, PAGE_STACK_PADDING)
+            .expect("a page fits");
+        let layout = page_layout(
+            &sizes,
+            LayoutOptions::new(scale).with_padding(PAGE_STACK_PADDING),
+        )
+        .expect("the pages lay out");
+        for box_ in &layout.boxes {
+            let offset = fit_page_scroll_offset(&layout, box_.page, height)
+                .expect("the page exists");
+            let top = box_.top - offset;
+            let bottom = box_.top + box_.height - offset;
+            assert!(top >= -0.001, "page {} starts at {top}", box_.page);
+            assert!(bottom <= height + 0.001, "page {} ends at {bottom}", box_.page);
+            assert!(
+                offset >= 0.0 && offset <= (layout.height - height).max(0.0) + 0.001,
+                "page {} offset {offset} inside the stack",
+                box_.page
+            );
+        }
+        // The first page starts at the stack's own top: zero offset is its padded placement.
+        assert_eq!(fit_page_scroll_offset(&layout, 1, height), Some(0.0));
+        // A middle page leaves the padding above its sheet, so the page fits without a cut.
+        let middle = fit_page_scroll_offset(&layout, 2, height).expect("page 2 exists");
+        let second = &layout.boxes[1];
+        assert!((second.top - middle - PAGE_STACK_PADDING).abs() < 0.001);
+        assert!(fit_page_scroll_offset(&layout, 99, height).is_none());
+    }
+
+    #[test]
+    fn only_the_page_fit_takes_manual_scrolling_away_from_the_container() {
+        assert!(!manual_scroll_allowed(Some(FitRule::Page)));
+        assert!(manual_scroll_allowed(Some(FitRule::Width)));
+        assert!(manual_scroll_allowed(None));
     }
 
     #[test]

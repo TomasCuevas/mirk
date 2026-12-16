@@ -30,7 +30,7 @@ use mirk_library_model::library::{
 };
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
-use mirk_ui_model::window::{library_page_size, DEFAULT_WINDOW_LAYOUT};
+use mirk_ui_model::window::{library_page_size, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
 use crate::document_editor::Editor;
 use crate::library_screen::SelectKind;
@@ -166,7 +166,7 @@ fn run_capture(scratch: &Scratch) -> Result<(), String> {
     let window = cx
         .open_window(
             size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
-            |window, cx| cx.new(|cx| Shell::new(window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(window, cx, false)),
         )
         .map_err(|error| format!("the headless window could not be opened: {error}"))?;
     let handle: AnyWindowHandle = window.into();
@@ -295,9 +295,21 @@ struct Capture {
 impl Capture {
     /// Drives the shell's own state, then lets the test platform draw the frame it dirtied.
     fn drive(&mut self, change: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)) {
+        let handle = self.handle;
+        let shell = self.shell.clone();
+        self.drive_window(handle, &shell, change);
+    }
+
+    /// Drives one window's shell root by its handle.
+    fn drive_window(
+        &mut self,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        change: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>),
+    ) {
         self.cx
-            .update_window(self.handle, |_, window, app| {
-                self.shell.update(app, |shell, cx| {
+            .update_window(handle, |_, window, app| {
+                shell.update(app, |shell, cx| {
                     change(shell, window, cx);
                     cx.notify();
                 });
@@ -311,11 +323,22 @@ impl Capture {
         self.drive(|_, _, cx| cx.notify());
     }
 
+    /// Settles one window by its handle and shell root.
+    fn settle_window(&mut self, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        self.cx.run_until_parked();
+        self.drive_window(handle, shell, |_, _, cx| cx.notify());
+    }
+
     /// Writes the window's current frame to `name` inside the output directory.
     fn shot(&mut self, name: &str) -> Result<(), String> {
+        self.shot_window(self.handle, name)
+    }
+
+    /// Writes one window's current frame to `name` inside the output directory.
+    fn shot_window(&mut self, handle: AnyWindowHandle, name: &str) -> Result<(), String> {
         let image = self
             .cx
-            .capture_screenshot(self.handle)
+            .capture_screenshot(handle)
             .map_err(|error| format!("{name}: the frame could not be captured: {error}"))?;
         let path = self.output.join(name);
         write_png(&path, image.width(), image.height(), image.as_raw())?;
@@ -444,8 +467,9 @@ impl Capture {
             shell.library.open_select = None;
             shell.library.select_highlight = None;
         });
+        let shown_reader = reader_entry.clone();
         self.drive(move |shell, window, cx| {
-            shell.open_reader(reader_entry.clone(), window, cx);
+            shell.open_reader(shown_reader.clone(), window, cx);
         });
         self.settle();
         self.shot("11-lector.png")?;
@@ -461,7 +485,72 @@ impl Capture {
         });
         self.settle();
         self.shot("13-lector-zoom.png")?;
+
+        // The reader under the page fit rule: the whole sheet must sit inside the viewport (T20).
+        self.drive(|shell, _, _| {
+            shell.reader_interact();
+            if let Some(reader) = shell.reader.as_mut() {
+                reader.zooming = false;
+                reader.choose_fit(ReaderFit::Page);
+            }
+        });
+        self.settle();
+        self.shot("14-lector-ajustar-pagina.png")?;
+
+        // A wide window with full screen as the stored layout: the sidebar navigation and the
+        // auto-filling grid must replace the narrow arrangement (T20, S2).
+        self.shoot_wide(838.0, 844.0, "15-biblioteca-838.png")?;
+        self.shoot_wide(1920.0, 1080.0, "16-biblioteca-pantalla-completa.png")?;
+        self.shoot_reader_wide(reader_entry, "17-lector-pantalla-completa.png")?;
         Ok(())
+    }
+
+    /// Opens another headless window at `width` × `height`, shows Biblioteca under the full-screen
+    /// layout and shoots it.
+    fn shoot_wide(&mut self, width: f32, height: f32, name: &str) -> Result<(), String> {
+        let window = self
+            .cx
+            .open_window(size(px(width), px(height)), |window, cx| {
+                cx.new(|cx| Shell::new(window, cx, false))
+            })
+            .map_err(|error| format!("{name}: the wide window could not be opened: {error}"))?;
+        let handle: AnyWindowHandle = window.into();
+        let shell = window
+            .entity(&self.cx)
+            .map_err(|error| format!("{name}: the shell root could not be read: {error}"))?;
+        self.drive_window(handle, &shell, |shell, _, _| {
+            shell.state.window_layout = WindowLayout::Auto;
+            shell.state.window_width = Some(width as f64);
+            shell.select_screen(Screen::Library);
+        });
+        self.settle_window(handle, &shell);
+        self.shot_window(handle, name)
+    }
+
+    /// Opens a full-screen-width window, opens the reader on `entry` and shoots it: its bar must be
+    /// the wide one and the gutter must be drawn beside the paper (T20, S2).
+    fn shoot_reader_wide(
+        &mut self,
+        entry: LibraryEntry,
+        name: &str,
+    ) -> Result<(), String> {
+        let window = self
+            .cx
+            .open_window(size(px(1920.0), px(1080.0)), |window, cx| {
+                cx.new(|cx| Shell::new(window, cx, false))
+            })
+            .map_err(|error| format!("{name}: the wide reader window could not be opened: {error}"))?;
+        let handle: AnyWindowHandle = window.into();
+        let shell = window
+            .entity(&self.cx)
+            .map_err(|error| format!("{name}: the shell root could not be read: {error}"))?;
+        self.drive_window(handle, &shell, move |shell, window, cx| {
+            shell.state.window_layout = WindowLayout::Auto;
+            shell.state.window_width = Some(1920.0);
+            shell.open_reader(entry, window, cx);
+        });
+        self.settle_window(handle, &shell);
+        self.shot_window(handle, name)
     }
 }
 

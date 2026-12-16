@@ -161,6 +161,7 @@ Name=Mirk
 Comment=Track how far you have read in every PDF you own.
 Exec=mirk-ui
 Icon=mirk
+StartupWMClass=mirk
 Terminal=false
 Categories=Office;
 DESKTOP

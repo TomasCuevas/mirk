@@ -28,7 +28,7 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/tray.png");
 const ICON_SIZE: u32 = 32;
 
 /// The tooltip is the product name rather than a translated word, so it does not follow the language.
-const TOOLTIP: &str = "mirk";
+const TOOLTIP: &str = "Mirk";
 
 /// The tray icon's id, so a later rebuild finds the same icon instead of adding a second one.
 const TRAY_ID: &str = "mirk-tray";

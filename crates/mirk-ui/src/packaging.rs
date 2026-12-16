@@ -96,4 +96,22 @@ mod tests {
         std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
         assert_eq!(packaged_pdfium_candidate(&executable), None);
     }
+
+    #[test]
+    fn the_desktop_entry_groups_the_window_under_the_installed_name_and_icon() {
+        let script = include_str!("../../../scripts/package-linux.sh");
+        for line in [
+            "Name=Mirk",
+            "Icon=mirk",
+            "StartupWMClass=mirk",
+            "Exec=mirk-ui",
+        ] {
+            assert!(
+                script.lines().any(|candidate| candidate == line),
+                "the desktop entry must carry `{line}`"
+            );
+        }
+        assert!(script.contains("/usr/share/applications/mirk.desktop"));
+        assert!(script.contains("/usr/share/icons/hicolor/512x512/apps/mirk.png"));
+    }
 }

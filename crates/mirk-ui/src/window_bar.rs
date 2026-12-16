@@ -114,11 +114,30 @@ pub struct ReaderChrome<'a> {
     pub on_jump_pointer: FieldPointerAction,
 }
 
+/// What the bar's window-state controls ask the shell to do beyond the two GPUI can do alone.
+///
+/// Minimise and close are window/platform calls the bar owns; hide and maximise change application
+/// state — the tray's visibility and the stored layout — so they go through the shell's own paths
+/// (T20, S2).
+#[derive(Clone)]
+pub struct BarActions {
+    /// Removes the window and leaves the application in the tray.
+    pub hide: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Toggles between full screen and the reader's remembered preset.
+    pub toggle_maximize: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
 /// The bar itself. `maximized` is whether the window really is in the wide arrangement: the restore
 /// drawing and the pressed control are the window's state, never a guess. `reader` is `Some` while a
 /// document has the window and is not concentrating.
-pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -> AnyElement {
+pub fn render(
+    t: Translate,
+    maximized: bool,
+    actions: &BarActions,
+    reader: Option<ReaderChrome<'_>>,
+) -> AnyElement {
     let reading = reader.is_some();
+    let on_double_click = actions.toggle_maximize.clone();
     let mut bar = div()
         .id("window-bar")
         .flex()
@@ -132,10 +151,15 @@ pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -
         .bg(theme::glass())
         .border_b_1()
         .border_color(theme::glass_border())
-        // The bar is the window's drag handle: pressing it (but not one of its buttons) starts the move
-        // gesture.
-        .on_mouse_down(MouseButton::Left, |_, window, _| {
-            window.start_window_move();
+        // The bar is the window's drag handle: a press that is not a double click starts the move
+        // gesture, and the second press of a double click toggles the window's two states, exactly as
+        // the Svelte shell's top bar did (S4 of `window-drag.md`).
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if event.click_count >= 2 {
+                on_double_click(window, cx);
+            } else {
+                window.start_window_move();
+            }
         });
 
     if let Some(reader) = reader {
@@ -187,6 +211,8 @@ pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -
         let pressed = control.id == "window-maximize" && maximized;
         let label = SharedString::from(control.label.clone());
         let icon_group = SharedString::from(format!("window-control-icon-{}", control.id));
+        let hide = actions.hide.clone();
+        let toggle_maximize = actions.toggle_maximize.clone();
         buttons = buttons.child(
             div()
                 .id(SharedString::from(control.id))
@@ -210,8 +236,8 @@ pub fn render(t: Translate, maximized: bool, reader: Option<ReaderChrome<'_>>) -
                     cx.stop_propagation();
                     match control.id {
                         "window-minimize" => window.minimize_window(),
-                        "window-hide" => window.minimize_window(),
-                        "window-maximize" => window.zoom_window(),
+                        "window-hide" => hide(window, cx),
+                        "window-maximize" => toggle_maximize(window, cx),
                         _ => cx.quit(),
                     }
                 })
