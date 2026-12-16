@@ -3,7 +3,7 @@ name = "mirk-library-model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The library and suggestion queue's pure decisions, ported from library.ts and suggestions.ts"
+description = "The library's pure decisions, ported from library.ts"
 
 [dependencies]
 mirk-i18n = { workspace = true }

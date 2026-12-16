@@ -356,7 +356,7 @@ pub struct RecentDocument {
 ///
 /// Detection on this axis is heuristic on every platform `mirk` targets. Thumbnail indexers,
 /// backups and antivirus software all open PDFs without a human reading them, so results must be
-/// treated as *suggestions* to be reviewed rather than as facts.
+/// treated as candidates to corroborate rather than as facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenDocument {
     /// Absolute path of the open file.

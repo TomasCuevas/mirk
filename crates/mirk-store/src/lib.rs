@@ -16,7 +16,6 @@
 //! | `viewers` | Known viewers and their declared capability, so it is not recomputed on every launch. |
 //! | `folders` | Directories the user nominated as the source of truth, plus whether the watcher is enabled. |
 //! | `settings` | A small key/value store for choices the interface and the desktop process share; the first is the interface language, which the tray follows (R1). |
-//! | `suggestions` | Documents discovered outside watched folders, awaiting the user's accept-or-discard decision. |
 //! | `reading_sessions` | One row per reading session in `mirk`'s own reader: document, start, end, and the visible-and-focused milliseconds actually spent reading. |
 //! | `page_visits` | One row per page that was actually on screen in the reader: the session it happened in, when it was observed, and how long it stayed there. |
 //!
@@ -131,10 +130,8 @@
 //!   need: [`Store::record_folder`], [`Store::folders`], [`Store::forget_folder`],
 //!   [`Store::folder_removal`], [`WatchedFolder`] and the pure [`covering_folder`] rule that
 //!   decides whether a folder is already covered by a watch (R20, R22, R27);
-//! - the `suggestions` table is written and read only through the queue's own methods —
-//!   [`Store::record_suggestion`], [`Store::record_suggestion_with_history`],
-//!   [`Store::suggestions`], [`Store::suggestion`] and [`Store::decide_suggestion`] — because the
-//!   suggestion queue is the only caller, and a decision is the reader's (R4);
+//! - the frozen `suggestions` table is left dormant in the historical schema: no code reads or
+//!   writes it any more, and its migration steps stay untouched so existing databases open;
 //! - metadata writes (`size`, `mtime`, `discovered_via`, `platform`, `status`) — the
 //!   [`mirk_core::Document`] value type does not carry them yet, so [`Store::upsert_document`]
 //!   leaves those columns unset for the scanner (T6) to fill;
@@ -404,7 +401,7 @@ ALTER TABLE documents ADD COLUMN user_author TEXT;
 /// the application observing the same file again.
 ///
 /// The unique index is what makes "one suggestion per path" a database invariant rather than a
-/// promise the read-then-write in [`Store::record_suggestion`] makes and might break. It is safe to
+/// promise the read-then-write the queue used to make might break. It is safe to
 /// add here because no shipped build ever wrote a suggestion row, so the table is empty of
 /// duplicates; a hand-edited database with two rows for one path will fail the step honestly rather
 /// than silently pick one.
@@ -746,66 +743,6 @@ const SCHEMA_V12: [&str; 5] = [
 /// `IF NOT EXISTS`, so the step asks first: an interrupted upgrade that already added the column must
 /// open rather than fail on SQLite's `duplicate column name`.
 const SCHEMA_V14: &str = "ALTER TABLE progress ADD COLUMN zoom TEXT;";
-
-/// A document `mirk` observed open outside the watched folders, awaiting the reader's decision (R4).
-///
-/// A suggestion is **not** library data: it carries a path and no document foreign key, so a
-/// suggestion whose file is gone is a row that names nothing, not a document with a missing file.
-/// What turns it into data is [`Store::decide_suggestion`], and only the reader can ask for that.
-///
-/// `seen_count` is how many times the application has observed the document open since the reader
-/// last acted on it, and it is `first_seen_at` — not the latest sighting — that orders the queue, so
-/// a document that keeps being opened does not jump around. `decision` is `None` until the reader
-/// decides, and is never cleared afterwards.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Suggestion {
-    /// The `suggestions.id` primary key.
-    pub id: i64,
-    /// Absolute path of the document, exactly as the detector reported it.
-    pub path: PathBuf,
-    /// How many times the application has observed it open while it was undecided.
-    pub seen_count: u32,
-    /// Unix seconds when the application first observed it.
-    pub first_seen_at: i64,
-    /// Unix seconds when the desktop's own history recorded the reader opening this document, or
-    /// [`None`] when no source knows.
-    ///
-    /// This is the reader's own moment — what the GTK recent-files list wrote down — and it is a
-    /// **separate column** from `first_seen_at`, which is the moment the application noticed the
-    /// file. L46 already paid for that lesson once: one column for "when I looked" and "when the
-    /// reader opened it" made every row look freshly read. `None` says no source said, which is a
-    /// different fact from a document opened long ago, and it is what a detector that records no
-    /// time writes.
-    pub history_at: Option<i64>,
-    /// The reader's decision, or [`None`] while it is still awaiting one.
-    pub decision: Option<SuggestionDecision>,
-    /// Unix seconds when the reader decided, or [`None`] while no decision exists.
-    pub decided_at: Option<i64>,
-}
-
-/// Which decision the reader took on a suggestion (R4).
-///
-/// The two variants are persisted by their stable ids (`"accepted"` / `"discarded"`), so a row
-/// written by this build means the same thing to the next one. The decision is the reader's and
-/// nobody else's: nothing in this workspace may accept or discard a suggestion on its own, which is
-/// why this type has no `Default` and no automatic source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SuggestionDecision {
-    /// The reader accepted it: the document joined the library.
-    Accepted,
-    /// The reader dismissed it: it must not be offered again.
-    Discarded,
-}
-
-impl SuggestionDecision {
-    /// A stable machine-readable identifier, suitable for persisting and for the interface.
-    pub const fn id(self) -> &'static str {
-        match self {
-            SuggestionDecision::Accepted => "accepted",
-            SuggestionDecision::Discarded => "discarded",
-        }
-    }
-}
 
 /// A stored document, together with its database id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2676,170 +2613,6 @@ impl Store {
             .map_err(|_| MirkError::Storage(format!("document count {count} is not a usize")))
     }
 
-    // --- The suggestion queue (R4) --------------------------------------------------------------
-
-    /// Records one observation of `path` outside the watched folders and returns the row id.
-    ///
-    /// The first observation inserts a row with `seen_count = 1` and `first_seen_at` at [`unix_now`];
-    /// every later one while the row is **undecided** bumps `seen_count`. A row the reader has
-    /// already decided is left exactly as it is: not bumped, not re-opened, and above all not
-    /// cleared. That is what "a re-detection cannot erase what the reader decided" means here — the
-    /// application observing the same file again must never put a dismissed document back in front
-    /// of the reader, and accepting one twice is not a decision that exists.
-    ///
-    /// This writes no history time, because the detector that calls it has none: `/proc` says a file
-    /// is open now, not when a person opened it. [`Store::record_suggestion_with_history`] is the
-    /// same write for a source that does know.
-    ///
-    /// The lookup and the write are not one transaction, the same accepted residual as
-    /// [`Store::record_folder`] and [`Store::upsert_document`]: `mirk` opens one store per process
-    /// today. A racing second writer cannot duplicate the path, because `suggestions.path` is
-    /// UNIQUE — it fails with a constraint error instead of forking the queue.
-    pub fn record_suggestion(&self, path: impl AsRef<Path>) -> Result<i64, MirkError> {
-        self.record_suggestion_with_history(path, None)
-    }
-
-    /// Records one observation of `path`, together with when the desktop's history says the reader
-    /// opened it.
-    ///
-    /// The behaviour is exactly [`Store::record_suggestion`]'s — decided rows are never touched —
-    /// with one addition: an undecided row keeps the **newest** history time any observation
-    /// reported. It is a high-water mark rather than last-write-wins for the reason L46 recorded
-    /// when it made the same choice for `progress.read_at`: a later pass that knew an older moment
-    /// would otherwise walk the fact backwards and make a document opened today look older than the
-    /// store already knew it was. `None` never erases a known time, and two unknowns stay unknown.
-    ///
-    /// `first_seen_at` is not involved: it is when the application noticed the file, and the
-    /// history's time is a different fact about a different actor.
-    pub fn record_suggestion_with_history(
-        &self,
-        path: impl AsRef<Path>,
-        history_at: Option<i64>,
-    ) -> Result<i64, MirkError> {
-        let path = path_to_string(path.as_ref())?;
-
-        let existing: Option<(i64, Option<String>, Option<i64>)> = self
-            .connection
-            .query_row(
-                "SELECT id, decision, history_at FROM suggestions WHERE path = ?1 ORDER BY id LIMIT 1",
-                params![path],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()
-            .map_err(storage_error)?;
-
-        match existing {
-            // A decided suggestion is history: it is returned as it stands, never touched.
-            Some((id, Some(_), _)) => Ok(id),
-            Some((id, None, known)) => {
-                self.connection
-                    .execute(
-                        "UPDATE suggestions SET seen_count = seen_count + 1, history_at = ?1 \
-                         WHERE id = ?2",
-                        params![newest_history_at(known, history_at), id],
-                    )
-                    .map_err(storage_error)?;
-                Ok(id)
-            }
-            None => {
-                self.connection
-                    .execute(
-                        "INSERT INTO suggestions \
-                         (path, seen_count, first_seen_at, decided_at, decision, history_at) \
-                         VALUES (?1, 1, ?2, NULL, NULL, ?3)",
-                        params![path, unix_now(), history_at],
-                    )
-                    .map_err(storage_error)?;
-                Ok(self.connection.last_insert_rowid())
-            }
-        }
-    }
-
-    /// Every suggestion still awaiting the reader's decision, oldest first.
-    ///
-    /// Ordered by `first_seen_at` and then by id, so the queue is a function of the data and not of
-    /// the machine's clock granularity or of when the caller asked. Decided rows are deliberately
-    /// absent: the screen shows what still needs an answer, and the record of a decision is read
-    /// back by id through [`Store::suggestion`].
-    pub fn suggestions(&self) -> Result<Vec<Suggestion>, MirkError> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id, path, seen_count, first_seen_at, decision, decided_at, history_at \
-                 FROM suggestions WHERE decision IS NULL ORDER BY first_seen_at ASC, id ASC",
-            )
-            .map_err(storage_error)?;
-
-        let rows = statement
-            .query_map([], suggestion_columns)
-            .map_err(storage_error)?;
-
-        let mut suggestions = Vec::new();
-        for row in rows {
-            suggestions.push(suggestion_from_columns(row.map_err(storage_error)?)?);
-        }
-        Ok(suggestions)
-    }
-
-    /// One suggestion by id, decided or not.
-    pub fn suggestion(&self, id: i64) -> Result<Option<Suggestion>, MirkError> {
-        let columns: Option<SuggestionColumns> = self
-            .connection
-            .query_row(
-                "SELECT id, path, seen_count, first_seen_at, decision, decided_at, history_at \
-                 FROM suggestions WHERE id = ?1",
-                params![id],
-                suggestion_columns,
-            )
-            .optional()
-            .map_err(storage_error)?;
-
-        columns.map(suggestion_from_columns).transpose()
-    }
-
-    /// Records the reader's decision on a suggestion, once.
-    ///
-    /// A row that already carries a decision is refused with
-    /// [`MirkError::SuggestionAlreadyDecided`], naming which suggestion and what is on record, rather
-    /// than being overwritten: the first answer is the reader's, and a second write would erase it.
-    /// The `WHERE decision IS NULL` on the statement is what makes the guard atomic, so a second
-    /// caller between the read and the write cannot slip a decision past it.
-    pub fn decide_suggestion(
-        &self,
-        id: i64,
-        decision: SuggestionDecision,
-    ) -> Result<Suggestion, MirkError> {
-        let affected = self
-            .connection
-            .execute(
-                "UPDATE suggestions SET decision = ?1, decided_at = ?2 \
-                 WHERE id = ?3 AND decision IS NULL",
-                params![decision.id(), unix_now(), id],
-            )
-            .map_err(storage_error)?;
-
-        if affected == 0 {
-            return match self.suggestion(id)? {
-                Some(existing) => Err(MirkError::SuggestionAlreadyDecided {
-                    path: existing.path.to_string_lossy().into_owned(),
-                    decision: existing
-                        .decision
-                        .map(SuggestionDecision::id)
-                        .unwrap_or("decided"),
-                }),
-                None => Err(MirkError::Storage(format!(
-                    "no suggestion with id {id} to decide"
-                ))),
-            };
-        }
-
-        self.suggestion(id)?.ok_or_else(|| {
-            MirkError::Storage(format!(
-                "suggestion {id} disappeared after its decision was recorded"
-            ))
-        })
-    }
-
     fn find_id_by_identity(&self, identity: &FileId) -> Result<Option<i64>, MirkError> {
         let (kind, volume, index, hash) = encode_identity(identity);
         self.connection
@@ -3513,7 +3286,7 @@ fn upgrade_locked(connection: &mut Connection, origin: Option<&Path>) -> Result<
 
     if version < 12 {
         // The step only creates the two tables and their indexes; it rewrites no existing row, so a
-        // library that upgrades keeps every document, position and suggestion exactly as it was. A
+        // library that upgrades keeps every document and position exactly as it was. A
         // failure here takes the whole upgrade back with the caller's transaction.
         for statement in SCHEMA_V12 {
             transaction
@@ -4233,78 +4006,6 @@ fn intern(value: &str) -> &'static str {
     leaked
 }
 
-/// The `suggestions` columns every read shares, before they are interpreted.
-type SuggestionColumns = (
-    i64,
-    String,
-    i64,
-    i64,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-);
-
-/// Reads one `suggestions` row into its raw columns.
-fn suggestion_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionColumns> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-    ))
-}
-
-/// The newer of two history times, where `None` carries no information rather than zero.
-///
-/// A known time is never lowered and never erased by an observation that has none: the history's
-/// moment is a fact a source recorded, and a later pass that cannot see it is not evidence that it
-/// did not happen.
-fn newest_history_at(known: Option<i64>, observed: Option<i64>) -> Option<i64> {
-    match (known, observed) {
-        (Some(known), Some(observed)) => Some(known.max(observed)),
-        (Some(known), None) => Some(known),
-        (None, observed) => observed,
-    }
-}
-
-/// Interprets a raw row, refusing a decision id this build does not know.
-///
-/// An unrecognised id is an error rather than an undecided row, exactly as [`parse_confidence`]
-/// treats an unknown confidence: a value a newer build wrote must not be silently presented as
-/// "still awaiting a decision", because the reader could then decide it again and overwrite the
-/// answer already on record.
-fn suggestion_from_columns(columns: SuggestionColumns) -> Result<Suggestion, MirkError> {
-    let (id, path, seen_count, first_seen_at, decision, decided_at, history_at) = columns;
-    let seen_count = u32::try_from(seen_count).map_err(|_| {
-        MirkError::Storage(format!(
-            "suggestion {id} has an invalid seen count {seen_count}"
-        ))
-    })?;
-    let decision = match decision.as_deref() {
-        None => None,
-        Some("accepted") => Some(SuggestionDecision::Accepted),
-        Some("discarded") => Some(SuggestionDecision::Discarded),
-        Some(other) => {
-            return Err(MirkError::Storage(format!(
-                "suggestion {id} carries an unknown decision `{other}`"
-            )))
-        }
-    };
-
-    Ok(Suggestion {
-        id,
-        path: PathBuf::from(path),
-        seen_count,
-        first_seen_at,
-        decision,
-        decided_at,
-        history_at,
-    })
-}
-
 fn path_to_string(path: &Path) -> Result<String, MirkError> {
     path.to_str().map(str::to_owned).ok_or_else(|| {
         MirkError::InvalidPath(format!("path is not valid UTF-8: {}", path.display()))
@@ -4538,9 +4239,9 @@ mod tests {
         (dir, path)
     }
 
-    /// Builds a database exactly as version 10 left it: V1..V10 applied, one suggestion awaiting the
-    /// reader's decision, and the version stamp. The V11 migration must add the history column
-    /// without touching the suggestion it exists for.
+    /// Builds a database exactly as version 10 left it: V1..V10 applied, one row in the dormant
+    /// `suggestions` table, and the version stamp. The V11 migration must add the history column
+    /// without touching the row it exists for.
     fn a_version_10_database() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("create temp dir");
         let path = dir.path().join("mirk.sqlite3");
@@ -4575,6 +4276,33 @@ mod tests {
             .expect("stamp version 10");
         drop(connection);
         (dir, path)
+    }
+
+    /// Reads one row of the dormant `suggestions` table straight from SQLite.
+    ///
+    /// The table and its migration steps are frozen history; no public API reads it any more, so a
+    /// migration test that proves an old database's rows survive asks SQL directly.
+    fn raw_suggestion_row(
+        store: &Store,
+        id: i64,
+    ) -> (String, i64, i64, Option<String>, Option<i64>) {
+        store
+            .connection
+            .query_row(
+                "SELECT path, seen_count, first_seen_at, decision, history_at \
+                 FROM suggestions WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .expect("read the dormant suggestions row")
     }
 
     /// Builds a database exactly as version 13 left it: every frozen schema step through V12, a
@@ -4797,7 +4525,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_10_database_gains_the_history_time_without_losing_a_suggestion() {
+    fn a_version_10_database_gains_the_history_column_and_keeps_its_rows() {
         // The column the migration exists for: the reader's own moment from the desktop's history,
         // which must never be confused with `first_seen_at` — the moment the application noticed the
         // file. L46 already paid for putting those two in one column.
@@ -4808,25 +4536,21 @@ mod tests {
             store.schema_version().expect("schema version"),
             Store::CURRENT_SCHEMA_VERSION
         );
+        assert!(
+            column_exists(&store.connection, "suggestions", "history_at")
+                .expect("ask about the V11 column"),
+            "the V11 step adds the history column"
+        );
 
         // What the older build recorded survives whole, and it reads back with no history time:
         // the migration adds a fact, it does not invent one.
-        let suggestion = store.suggestion(1).expect("read").expect("still present");
-        assert_eq!(suggestion.path, PathBuf::from("/elsewhere/suggested.pdf"));
-        assert_eq!(suggestion.seen_count, 3);
-        assert_eq!(suggestion.first_seen_at, 1_700_000_000);
-        assert_eq!(suggestion.decision, None);
-        assert_eq!(suggestion.history_at, None);
-
-        // And the column is live afterwards, as its own fact: recording the history's time leaves
-        // the application's own sighting time exactly where it was.
-        store
-            .record_suggestion_with_history("/elsewhere/suggested.pdf", Some(1_600_000_000))
-            .expect("record the history's time");
-        let suggestion = store.suggestion(1).expect("read").expect("present");
-        assert_eq!(suggestion.history_at, Some(1_600_000_000));
-        assert_eq!(suggestion.first_seen_at, 1_700_000_000);
-        assert_eq!(suggestion.seen_count, 4);
+        let (row_path, seen_count, first_seen_at, decision, history_at) =
+            raw_suggestion_row(&store, 1);
+        assert_eq!(row_path, "/elsewhere/suggested.pdf");
+        assert_eq!(seen_count, 3);
+        assert_eq!(first_seen_at, 1_700_000_000);
+        assert_eq!(decision, None);
+        assert_eq!(history_at, None);
     }
 
     #[test]
@@ -4840,9 +4564,9 @@ mod tests {
             store.schema_version().expect("schema version"),
             Store::CURRENT_SCHEMA_VERSION
         );
-        let suggestion = store.suggestion(1).expect("read").expect("present");
-        assert_eq!(suggestion.seen_count, 3);
-        assert_eq!(suggestion.history_at, None);
+        let (_, seen_count, _, _, history_at) = raw_suggestion_row(&store, 1);
+        assert_eq!(seen_count, 3);
+        assert_eq!(history_at, None);
         drop(store);
 
         // A database that already carries the column and is still stamped 10 is what an interrupted
@@ -4860,58 +4584,10 @@ mod tests {
             store.schema_version().expect("schema version"),
             Store::CURRENT_SCHEMA_VERSION
         );
-        let suggestion = store.suggestion(1).expect("read").expect("present");
-        assert_eq!(suggestion.path, PathBuf::from("/elsewhere/suggested.pdf"));
-        assert_eq!(suggestion.seen_count, 3, "the rows are intact");
-        assert_eq!(suggestion.history_at, None);
-    }
-
-    #[test]
-    fn a_suggestion_keeps_the_histories_time_apart_and_never_moves_it_backwards() {
-        let store = Store::open_in_memory().expect("open in memory");
-
-        // The `/proc` detector says a file is open now and has no moment to offer, so the row says
-        // honestly that no source said when it was opened.
-        let untyped = store
-            .record_suggestion("/elsewhere/open.pdf")
-            .expect("record");
-        let suggestion = store.suggestion(untyped).expect("read").expect("present");
-        assert_eq!(suggestion.history_at, None);
-
-        // A source that does know writes the reader's moment, in its own column.
-        let history = store
-            .record_suggestion_with_history("/elsewhere/opened.pdf", Some(1_600_000_000))
-            .expect("record");
-        let suggestion = store.suggestion(history).expect("read").expect("present");
-        assert_eq!(suggestion.history_at, Some(1_600_000_000));
-        assert_ne!(
-            suggestion.first_seen_at, 1_600_000_000,
-            "when mirk looked is not when the reader opened it"
-        );
-
-        // A later pass that knows an older moment cannot walk the fact backwards, and one that knows
-        // nothing cannot erase it — the same high-water mark `progress.read_at` uses (L46).
-        store
-            .record_suggestion_with_history("/elsewhere/opened.pdf", Some(1_500_000_000))
-            .expect("record an older moment");
-        store
-            .record_suggestion("/elsewhere/opened.pdf")
-            .expect("record an observation with no moment");
-        let suggestion = store.suggestion(history).expect("read").expect("present");
-        assert_eq!(suggestion.history_at, Some(1_600_000_000));
-        assert_eq!(suggestion.seen_count, 3);
-
-        // A decided suggestion is history: nothing about it is touched, its time included.
-        store
-            .decide_suggestion(history, SuggestionDecision::Discarded)
-            .expect("discard");
-        store
-            .record_suggestion_with_history("/elsewhere/opened.pdf", Some(1_700_000_000))
-            .expect("record a decided path again");
-        let suggestion = store.suggestion(history).expect("read").expect("present");
-        assert_eq!(suggestion.decision, Some(SuggestionDecision::Discarded));
-        assert_eq!(suggestion.history_at, Some(1_600_000_000));
-        assert_eq!(suggestion.seen_count, 3);
+        let (row_path, seen_count, _, _, history_at) = raw_suggestion_row(&store, 1);
+        assert_eq!(row_path, "/elsewhere/suggested.pdf");
+        assert_eq!(seen_count, 3, "the rows are intact");
+        assert_eq!(history_at, None);
     }
 
     #[test]
@@ -5928,18 +5604,19 @@ mod tests {
         assert_eq!(progress[0].confidence, Confidence::Exact);
         assert_eq!(progress[0].read_at, Some(1_600_000_000));
 
-        let suggestion = store.suggestion(1).expect("read").expect("still present");
-        assert_eq!(suggestion.seen_count, 2);
-        assert_eq!(suggestion.first_seen_at, 1_650_000_000);
+        let (_, seen_count, first_seen_at, decision, history_at) = raw_suggestion_row(&store, 1);
+        assert_eq!(seen_count, 2);
+        assert_eq!(first_seen_at, 1_650_000_000);
+        assert_eq!(decision, None);
         assert_eq!(
-            suggestion.history_at, None,
+            history_at, None,
             "the V11 default survives the upgrade: no history time was ever recorded"
         );
 
-        let suggestion = store.suggestion(2).expect("read").expect("still present");
-        assert_eq!(suggestion.seen_count, 3);
-        assert_eq!(suggestion.first_seen_at, 1_700_000_000);
-        assert_eq!(suggestion.history_at, Some(1_600_000_000));
+        let (_, seen_count, first_seen_at, _, history_at) = raw_suggestion_row(&store, 2);
+        assert_eq!(seen_count, 3);
+        assert_eq!(first_seen_at, 1_700_000_000);
+        assert_eq!(history_at, Some(1_600_000_000));
 
         assert_eq!(store.folders().expect("list folders").len(), 1);
         assert_eq!(
@@ -5976,12 +5653,12 @@ mod tests {
             12
         );
         assert_eq!(
-            store.suggestion(1).expect("read").expect("row").history_at,
+            raw_suggestion_row(&store, 1).4,
             None,
             "the V11 column default survives the upgrade and the reopen"
         );
         assert_eq!(
-            store.suggestion(2).expect("read").expect("row").history_at,
+            raw_suggestion_row(&store, 2).4,
             Some(1_600_000_000),
             "a history time recorded after V11 survives too"
         );
@@ -6100,14 +5777,8 @@ mod tests {
         assert_eq!(progress.len(), 1);
         assert_eq!(progress[0].page, 12);
         assert_eq!(progress[0].read_at, Some(1_600_000_000));
-        assert_eq!(
-            store.suggestion(1).expect("read").expect("row").history_at,
-            None
-        );
-        assert_eq!(
-            store.suggestion(2).expect("read").expect("row").history_at,
-            Some(1_600_000_000)
-        );
+        assert_eq!(raw_suggestion_row(&store, 1).4, None);
+        assert_eq!(raw_suggestion_row(&store, 2).4, Some(1_600_000_000));
         assert_eq!(store.folders().expect("list folders").len(), 1);
         assert_eq!(
             store.get_setting("language").expect("read the setting"),

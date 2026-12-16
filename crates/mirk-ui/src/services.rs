@@ -15,16 +15,16 @@
 //! whole five-second rearm interval.
 //!
 //! A loop that changes library rows does not wake the window from its own thread: the shell's own
-//! fifteen-second refresh calls [`state::AppState::refresh_periodic`], which re-reads the library
-//! and the suggestion queue, so a document the watch counted appears at the next refresh and a
-//! position the sweep recorded shows on its card there too.
+//! fifteen-second refresh calls [`state::AppState::refresh_periodic`], which re-reads the library,
+//! so a document the watch counted appears at the next refresh and a position the sweep recorded
+//! shows on its card there too.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use mirk_app::{commands, track, watch};
+use mirk_app::{track, watch};
 use mirk_store::{Store, WatchedFolder};
 
 /// The signal that ends a background loop, and the wait that makes quitting prompt.
@@ -155,10 +155,9 @@ fn open_with_folders() -> Result<(Store, Vec<WatchedFolder>), String> {
 /// [`track::POLL_INTERVAL`].
 ///
 /// The launch sweep records positions written while the application was closed; the tick records
-/// what an external viewer reports as open, re-runs the launch sweep when the library's set of
-/// documents changed, and feeds the reviewable suggestion queue from the same open-document
-/// detector. Every failure is reported and the loop goes on: a store that is briefly busy must not
-/// end tracking.
+/// what an external viewer reports as open, and re-runs the launch sweep when the library's set of
+/// documents changed. Every failure is reported and the loop goes on: a store that is briefly busy
+/// must not end tracking.
 fn run_tracking(stop: Arc<Stop>) {
     let detector = mirk_platform::backends().open_documents;
     let providers = mirk_platform::progress_providers();
@@ -203,13 +202,6 @@ fn run_tracking(stop: Arc<Stop>) {
                     detector.as_ref(),
                     &providers,
                 ));
-                // R4: the same detector feeds the reviewable suggestion queue. This is a second
-                // walk of `/proc` on this tick and it is deliberate: the queue is populated only
-                // from what the application actually observed open, and the two callers want
-                // different things from the same snapshot.
-                if let Err(error) = commands::observe_open_documents(&store, detector.as_ref()) {
-                    eprintln!("suggestion detection: {error}");
-                }
             }
             Err(failure) => {
                 eprintln!(

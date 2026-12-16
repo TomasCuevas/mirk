@@ -95,20 +95,13 @@ pub fn hash_for_screen(screen: Screen) -> String {
 }
 
 /// A hash-named view: one of the rail screens, one home category's list on a screen of its own (B2),
-/// one of Ajustes' sub-screens (R43), or the suggestions screen.
+/// or one of Ajustes' sub-screens (R43).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
     Screen(Screen),
     Category(HomeCategory),
     Settings(SettingsSection),
-    Suggestions,
 }
-
-/// The hash the suggestions screen answers to (S1 of `odd/tasks/suggestions-screen.md`).
-///
-/// It is its own address and not a flag on Biblioteca, so a reload — or a link the reader keeps — lands
-/// on the queue rather than on the library, exactly as a home category and an Ajustes sub-screen do.
-const SUGGESTIONS_HASH: &str = "suggestions";
 
 /// The view a hash names, defaulting to Inicio.
 ///
@@ -116,16 +109,9 @@ const SUGGESTIONS_HASH: &str = "suggestions";
 /// lands on the list the reader was looking at; an unknown category falls back to Inicio the same way
 /// [`screen_from_hash`] falls back for an unknown screen. An unknown settings sub-screen belongs to
 /// Ajustes, so it lands on the index — with the three choices in front of the reader — rather than on
-/// Inicio. The suggestions screen is neither a navbar screen nor a child of one in the type's own
-/// terms: it is reached from Biblioteca but is not a view OF Biblioteca's listing, so it gets its own
-/// kind rather than a category-like seat inside [`SCREENS`], which would have made it a fourth navbar
-/// entry.
+/// Inicio.
 pub fn view_from_hash(hash: &str) -> View {
     let name = hash_name(hash);
-
-    if name == SUGGESTIONS_HASH {
-        return View::Suggestions;
-    }
 
     if let Some(category) = name.strip_prefix("category/") {
         if let Some(category) = HomeCategory::parse(category) {
@@ -148,23 +134,19 @@ pub fn hash_for_view(view: View) -> String {
     match view {
         View::Category(category) => format!("#/category/{}", category.as_str()),
         View::Settings(section) => format!("#/settings/{}", section.as_str()),
-        View::Suggestions => format!("#/{SUGGESTIONS_HASH}"),
         View::Screen(screen) => hash_for_screen(screen),
     }
 }
 
 /// The navbar destination a view belongs to.
 ///
-/// A category list belongs to Inicio, a settings sub-screen belongs to Ajustes, and the suggestions queue
-/// belongs to Biblioteca — the screen it is reached from — so the rail keeps that destination marked
-/// while the reader is inside one rather than marking nothing. The rule lives here, once, because it is
-/// the same rule for every kind of view; and because Biblioteca is what stays marked, the suggestions
-/// screen is not a fourth navbar entry.
+/// A category list belongs to Inicio and a settings sub-screen belongs to Ajustes, so the rail keeps
+/// that destination marked while the reader is inside one rather than marking nothing. The rule lives
+/// here, once, because it is the same rule for every kind of view.
 pub fn navbar_screen(view: View) -> Screen {
     match view {
         View::Category(_) => Screen::Home,
         View::Settings(_) => Screen::Settings,
-        View::Suggestions => Screen::Library,
         View::Screen(screen) => screen,
     }
 }
@@ -182,10 +164,10 @@ pub enum ReaderOrigin {
 
 /// The origin of a document opened while `view` was on screen.
 ///
-/// A category list and the queue are views OF a navbar screen — Inicio's and Biblioteca's — and that
-/// parent is the page the owner's rule names, so both answer with it instead of inventing a third
-/// destination. A document cannot be opened from Ajustes at all; answering `Home` for it is still owed,
-/// because the alternative would be an origin the rule does not have.
+/// A category list is a view OF a navbar screen — Inicio's — and that parent is the page the owner's
+/// rule names, so it answers with it instead of inventing a third destination. A document cannot be
+/// opened from Ajustes at all; answering `Home` for it is still owed, because the alternative would be
+/// an origin the rule does not have.
 pub fn reader_origin(view: View) -> ReaderOrigin {
     if navbar_screen(view) == Screen::Library {
         ReaderOrigin::Library
@@ -466,21 +448,23 @@ mod tests {
     }
 
     #[test]
-    fn the_suggestions_screen_is_named_by_the_hash_and_comes_back_from_it() {
-        assert_eq!(hash_for_view(View::Suggestions), "#/suggestions");
-        assert_eq!(view_from_hash("#/suggestions"), View::Suggestions);
-    }
-
-    #[test]
-    fn the_suggestions_screen_leaves_the_navbar_with_three_entries_and_biblioteca_marked() {
-        assert_eq!(SCREENS.map(Screen::as_str), ["home", "library", "settings"]);
-        assert_eq!(navbar_screen(View::Suggestions), Screen::Library);
-        // A hash that merely resembles it is still not a destination: it falls back to Inicio.
-        assert_eq!(view_from_hash("#/suggestion"), View::Screen(Screen::Home));
+    fn the_retired_suggestions_address_falls_back_to_inicio() {
+        assert_eq!(view_from_hash("#/suggestions"), View::Screen(Screen::Home));
         assert_eq!(
             view_from_hash("#/suggestions/more"),
             View::Screen(Screen::Home)
         );
+        assert_eq!(view_from_hash("#/suggestion"), View::Screen(Screen::Home));
+    }
+
+    #[test]
+    fn the_navbar_has_three_entries_and_biblioteca_stays_marked_for_its_views() {
+        assert_eq!(SCREENS.map(Screen::as_str), ["home", "library", "settings"]);
+        assert_eq!(
+            navbar_screen(View::Screen(Screen::Library)),
+            Screen::Library
+        );
+        assert_eq!(navbar_screen(View::Screen(Screen::Home)), Screen::Home);
     }
 
     #[test]
@@ -501,7 +485,10 @@ mod tests {
             reader_origin(View::Category(HomeCategory::InProgress)),
             ReaderOrigin::Home
         );
-        assert_eq!(reader_origin(View::Suggestions), ReaderOrigin::Library);
+        assert_eq!(
+            reader_origin(View::Screen(Screen::Library)),
+            ReaderOrigin::Library
+        );
     }
 
     #[test]

@@ -10,7 +10,6 @@
 
 pub mod commands;
 pub mod layout;
-pub mod path_identity;
 pub mod shell;
 pub mod track;
 pub mod watch;

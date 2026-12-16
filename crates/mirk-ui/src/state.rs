@@ -12,7 +12,6 @@ use mirk_library_model::library::{
     category_entries, CountedDocument, CoverSource, FailureReason, HomeCategory, LibraryEntry,
     Progress, ScanFailure, ScanReport, HOME_CATEGORIES,
 };
-use mirk_library_model::suggestions::{self, DetectorBelief, Suggestion};
 use mirk_store::Store;
 use mirk_ui_model::screens::{
     category_title, hash_for_view, reader_origin, settings_section_title, view_from_hash,
@@ -42,21 +41,6 @@ pub struct AppState {
     pub folders: Option<Vec<WatchedFolder>>,
     /// The watched folders' read failure, in the store's words for the log.
     pub folders_error: Option<String>,
-    /// Whether the reader has suggestions on. Off, the queue is never read and the Sugerencias
-    /// route is not a destination; nothing stored is on, the same rule as the stored setting.
-    pub suggestions_enabled: bool,
-    /// The suggestion queue, or `None` while it has not answered.
-    pub suggestions: Option<Vec<Suggestion>>,
-    /// The queue could not be read.
-    pub suggestion_read_error: Option<String>,
-    /// A decision could not be recorded.
-    pub suggestion_decision_error: Option<String>,
-    /// The desktop history could not be read this run.
-    pub history_error: Option<String>,
-    /// What the machine's open-document detector has answered.
-    pub detector: DetectorBelief,
-    /// True while a suggestion decision is being recorded.
-    pub deciding: bool,
     /// The update state the shell drives from the signed updater (T12B).
     pub update: UpdateState,
     /// The reader's stored window layout, and the size that arranges the grid.
@@ -86,13 +70,6 @@ impl AppState {
             library_error: None,
             folders: None,
             folders_error: None,
-            suggestions_enabled: true,
-            suggestions: None,
-            suggestion_read_error: None,
-            suggestion_decision_error: None,
-            history_error: None,
-            detector: DetectorBelief::Unknown,
-            deciding: false,
             update: UpdateState::Idle,
             window_layout: DEFAULT_WINDOW_LAYOUT,
             window_width: None,
@@ -109,8 +86,6 @@ impl AppState {
         self.load_window_layout(store);
         self.load_library(store);
         self.load_folders(store);
-        self.load_suggestions_enabled(store);
-        self.load_suggestion_queue(store);
     }
 
     /// Records a store-open failure as screen state and stops the first-read loader.
@@ -192,100 +167,6 @@ impl AppState {
         }
     }
 
-    /// Reads the stored suggestions switch; a failed read leaves it on and reports the read.
-    ///
-    /// Nothing stored is on: an installation that never chose keeps observing what the reader
-    /// opens, which is the rule `commands::get_suggestions_enabled` owns.
-    pub(crate) fn load_suggestions_enabled(&mut self, store: &Store) {
-        match commands::get_suggestions_enabled(store) {
-            Ok(enabled) => self.suggestions_enabled = enabled,
-            Err(error) => {
-                eprintln!("the suggestions setting could not be read: {error}");
-                self.suggestions_enabled = true;
-            }
-        }
-    }
-
-    /// Stores the reader's switch and applies it to the shell at once (T23).
-    ///
-    /// Off, the queue leaves the shell's state and the Sugerencias route stops being a destination;
-    /// on, the queue is read again through [`Self::load_suggestions`], the one queue path the
-    /// periodic refresh uses, so the rows the store kept waiting reappear without a restart. The
-    /// store is written first so what the interface shows cannot disagree with what it stored.
-    pub(crate) fn choose_suggestions_enabled(&mut self, store: Option<&Store>, enabled: bool) {
-        self.suggestions_enabled = enabled;
-        match store {
-            Some(store) => {
-                if let Err(error) = commands::set_suggestions_enabled(store, enabled) {
-                    eprintln!("the suggestions setting could not be stored: {error}");
-                }
-                self.load_suggestions(store);
-            }
-            None => self.clear_suggestion_queue(),
-        }
-        // The route resolves through the same rule navigation uses, so a shell standing on
-        // Sugerencias when the switch goes off lands on Biblioteca rather than on nothing.
-        self.navigate(visible_view(self.view, self.suggestions_enabled));
-    }
-
-    /// Drops everything the shell held about the queue, leaving the store untouched.
-    fn clear_suggestion_queue(&mut self) {
-        self.suggestions = None;
-        self.suggestion_read_error = None;
-        self.suggestion_decision_error = None;
-    }
-
-    /// The startup queue fill: history first, then the queue, as `App.svelte` orders it.
-    pub(crate) fn load_suggestion_queue(&mut self, store: &Store) {
-        self.observe_recent_documents(store);
-        self.load_suggestions(store);
-    }
-
-    /// Reads the desktop's recent history once per run; its return count is diagnostic, not the queue.
-    pub(crate) fn observe_recent_documents(&mut self, store: &Store) {
-        let backends = mirk_platform::backends();
-        match commands::observe_recent_documents(store, backends.recent_documents.as_ref()) {
-            Ok(_) => self.history_error = None,
-            Err(error) => {
-                eprintln!("the recent documents could not be read: {error}");
-                self.history_error = Some(error.to_string());
-            }
-        }
-    }
-
-    /// Re-reads the suggestion queue and asks the detector when its answer is not yet definitive.
-    ///
-    /// Off means off (T23): while suggestions are disabled nothing is read and the state stays
-    /// empty, so neither the startup fill nor the periodic refresh can put rows back on screen.
-    pub(crate) fn load_suggestions(&mut self, store: &Store) {
-        if !self.suggestions_enabled {
-            self.clear_suggestion_queue();
-            return;
-        }
-        self.load_suggestion_capability();
-        self.suggestion_read_error = None;
-        self.suggestion_decision_error = None;
-        match commands::list_suggestions(store) {
-            Ok(list) => {
-                self.suggestions = Some(list.into_iter().map(suggestion_from_view).collect());
-            }
-            Err(error) => {
-                eprintln!("the suggestions could not be read: {error}");
-                self.suggestion_read_error = Some(error.to_string());
-            }
-        }
-    }
-
-    /// Asks the detector until it answers definitively; a failed ask never becomes a claim.
-    fn load_suggestion_capability(&mut self) {
-        if suggestions::detector_settled(self.detector) {
-            return;
-        }
-        let backends = mirk_platform::backends();
-        let view = commands::suggestion_detector(backends.open_documents.as_ref());
-        self.detector = suggestions::detector_belief(Some(&view.availability));
-    }
-
     /// Reads the stored language and writes the chosen one, keeping the switch on a write failure.
     pub(crate) fn choose_locale(&mut self, store: &Store, next: mirk_i18n::Locale) {
         self.locale = next;
@@ -316,12 +197,8 @@ impl AppState {
     }
 
     /// Routes to a view by writing its hash and resolving it back, the way the web shell navigated.
-    ///
-    /// With suggestions disabled, Sugerencias is not a destination: the request resolves to
-    /// Biblioteca through [`visible_view`], and the hash names where the shell really is.
     pub(crate) fn navigate(&mut self, view: View) {
-        let resolved = visible_view(view, self.suggestions_enabled);
-        self.hash = hash_for_view(resolved);
+        self.hash = hash_for_view(view);
         self.view = view_from_hash(&self.hash);
     }
 
@@ -375,58 +252,10 @@ impl AppState {
         category_entries(&self.entries, category, now)
     }
 
-    /// The periodic re-read: the listing silently and the queue, never the history again.
+    /// The periodic re-read: the listing silently, so a document the watch counted appears on its
+    /// card.
     pub(crate) fn refresh_periodic(&mut self, store: &Store) {
         self.refresh_library(store);
-        self.load_suggestions(store);
-    }
-
-    /// Records one suggestion decision through the store and applies its answer.
-    ///
-    /// The order after a recorded decision is `App.svelte`'s: the row leaves the list at once — the
-    /// backend refuses a second decision, so leaving it visible would offer a promise the application
-    /// cannot keep — accepting also re-reads the library without raising the loading state, and the
-    /// queue is asked again either way. A failed decision keeps the row and states its reason.
-    pub(crate) fn run_decision(
-        &mut self,
-        store: Option<&Store>,
-        id: i64,
-        accept: bool,
-        outside: String,
-    ) {
-        self.suggestion_decision_error = None;
-        self.deciding = true;
-        let settled = match store {
-            None => Err(outside),
-            Some(store) => {
-                let result = if accept {
-                    let identity = mirk_platform::backends().file_identity;
-                    commands::accept_suggestion(store, identity.as_ref(), id)
-                } else {
-                    commands::discard_suggestion(store, id)
-                };
-                result.map_err(|error| error.to_string())
-            }
-        };
-        self.deciding = false;
-        match suggestions::suggestion_outcome(settled, id) {
-            suggestions::SuggestionOutcome::Failed { message, .. } => {
-                self.suggestion_decision_error = Some(message);
-            }
-            suggestions::SuggestionOutcome::Decided { id } => {
-                if let Some(list) = self.suggestions.as_mut() {
-                    *list = suggestions::without_suggestion(list, id);
-                }
-                if accept {
-                    if let Some(store) = store {
-                        self.refresh_library(store);
-                    }
-                }
-                if let Some(store) = store {
-                    self.load_suggestions(store);
-                }
-            }
-        }
     }
 }
 
@@ -445,19 +274,6 @@ pub(crate) fn view_title(view: View, t: &Translate) -> String {
         View::Screen(Screen::Settings) => t.get("settings.heading"),
         View::Category(category) => category_title(category, t),
         View::Settings(section) => settings_section_title(section, t),
-        View::Suggestions => t.get("suggestion.heading"),
-    }
-}
-
-/// The view the shell may actually show for a requested one (T23).
-///
-/// One rule, used by navigation and by the switch itself: while suggestions are disabled the
-/// Sugerencias route is unreachable, so entering it anyway lands on Biblioteca — the screen the
-/// queue is reached from — instead of on a queue nobody asked to see.
-pub(crate) fn visible_view(view: View, suggestions_enabled: bool) -> View {
-    match view {
-        View::Suggestions if !suggestions_enabled => View::Screen(Screen::Library),
-        other => other,
     }
 }
 
@@ -574,17 +390,6 @@ fn folder_from_view(view: commands::WatchedFolderView) -> WatchedFolder {
     }
 }
 
-/// One suggestion from the command's view shape to the model shape.
-fn suggestion_from_view(view: commands::SuggestionView) -> Suggestion {
-    Suggestion {
-        id: view.id,
-        path: view.path,
-        seen_count: view.seen_count,
-        first_seen_at: view.first_seen_at,
-        history_at: view.history_at,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,7 +406,6 @@ mod tests {
             View::Category(HomeCategory::Stale),
             View::Settings(SettingsSection::Library),
             View::Settings(SettingsSection::App),
-            View::Suggestions,
         ]
     }
 
@@ -625,7 +429,6 @@ mod tests {
                 assert!(!title.trim().is_empty(), "{view:?} in {locale:?}");
                 assert!(!title.starts_with("home."), "{title}");
                 assert!(!title.starts_with("settings."), "{title}");
-                assert!(!title.starts_with("suggestion."), "{title}");
             }
         }
     }
@@ -793,109 +596,6 @@ mod tests {
         assert_eq!(titles[1], ["Done"]);
         assert_eq!(titles[2], ["Forgotten"]);
         assert_eq!(state.category_items(HomeCategory::Finished, now).len(), 1);
-    }
-
-    #[test]
-    fn a_discarded_suggestion_leaves_the_queue_and_an_unrecorded_one_states_its_reason() {
-        let store = Store::open_in_memory().expect("in-memory store");
-        let id = store
-            .record_suggestion("/docs/missing.pdf")
-            .expect("record a suggestion");
-        let mut state = AppState::new();
-        state.load_suggestions(&store);
-        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
-
-        // A decision the store cannot record keeps the row and states the reason the screen shows.
-        state.suggestion_decision_error = Some("a previous cycle's sentence".to_string());
-        state.run_decision(Some(&store), id, true, "outside".to_string());
-        let message = state
-            .suggestion_decision_error
-            .clone()
-            .expect("a failure sentence");
-        assert!(message.contains("no longer exists"), "{message}");
-        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
-        assert!(!state.deciding);
-
-        // A recorded discard leaves the queue and clears the sentence.
-        state.run_decision(Some(&store), id, false, "outside".to_string());
-        assert!(state.suggestion_decision_error.is_none());
-        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(0));
-
-        // No store is the outside-the-shell failure, never a recorded decision.
-        state.run_decision(
-            None,
-            99,
-            true,
-            "Not running in the desktop shell.".to_string(),
-        );
-        assert_eq!(
-            state.suggestion_decision_error.as_deref(),
-            Some("Not running in the desktop shell.")
-        );
-    }
-
-    #[test]
-    fn switching_suggestions_off_clears_the_queue_hides_the_route_and_reloads_on() {
-        // T23: the switch is the reader's. Off, the queue leaves the shell's state and the route
-        // falls back to Biblioteca; on, the queue is read again through the one queue path.
-        let store = Store::open_in_memory().expect("in-memory store");
-        let waiting = store
-            .record_suggestion("/docs/waiting.pdf")
-            .expect("record a suggestion");
-        let mut state = AppState::new();
-        state.load_suggestions_enabled(&store);
-        state.load_suggestions(&store);
-        assert!(state.suggestions_enabled, "nothing stored reads as on");
-        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
-        state.navigate(View::Suggestions);
-        assert_eq!(
-            state.view,
-            View::Suggestions,
-            "the route is reachable while on"
-        );
-
-        state.choose_suggestions_enabled(Some(&store), false);
-        assert!(!state.suggestions_enabled);
-        assert!(!commands::get_suggestions_enabled(&store).expect("read"));
-        assert!(
-            state.suggestions.is_none(),
-            "the queue is cleared from state"
-        );
-        assert_eq!(state.view, View::Screen(Screen::Library));
-        assert_eq!(state.hash, hash_for_view(View::Screen(Screen::Library)));
-        state.navigate(View::Suggestions);
-        assert_eq!(
-            state.view,
-            View::Screen(Screen::Library),
-            "entering the route anyway falls back to Biblioteca"
-        );
-        // The row stays in the store: nothing is deleted, only out of sight.
-        let rows = store.suggestions().expect("rows");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, waiting);
-
-        state.choose_suggestions_enabled(Some(&store), true);
-        assert!(state.suggestions_enabled);
-        assert_eq!(state.suggestions.as_ref().map(Vec::len), Some(1));
-        state.navigate(View::Suggestions);
-        assert_eq!(state.view, View::Suggestions);
-    }
-
-    #[test]
-    fn a_store_with_suggestions_off_loads_the_queue_empty_and_states_no_error() {
-        let store = Store::open_in_memory().expect("in-memory store");
-        store
-            .record_suggestion("/docs/waiting.pdf")
-            .expect("record a suggestion");
-        commands::set_suggestions_enabled(&store, false).expect("store off");
-
-        let mut state = AppState::new();
-        state.load_suggestions_enabled(&store);
-        assert!(!state.suggestions_enabled);
-        state.load_suggestions(&store);
-        assert!(state.suggestions.is_none());
-        assert!(state.suggestion_read_error.is_none());
-        assert!(state.suggestion_decision_error.is_none());
     }
 
     #[test]

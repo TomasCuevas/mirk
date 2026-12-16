@@ -10,8 +10,7 @@
 //!
 //! A document and cover name is asked for at most once per run: the request is remembered before it is
 //! drained, so a cover that cannot be produced (an unreadable PDF, a missing image) keeps its
-//! placeholder instead of spawning a render on every repaint — the same once-per-document rule the
-//! suggestion previews follow (L60). Choosing another page or another image changes the file name, which
+//! placeholder instead of spawning a render on every repaint. Choosing another page or another image changes the file name, which
 //! is a new request; switching back to a file that exists on disk answers from the disk.
 
 use std::cell::RefCell;

@@ -15,18 +15,17 @@
 //! [`ProgressProvider`] to teach `mirk` about their favourite PDF viewer, so the contracts here are
 //! documented and stable-by-intent.
 //!
-//! # The three platform axes
+//! # The platform axes
 //!
 //! | Axis | Trait | Question it answers |
 //! | --- | --- | --- |
-//! | A. Recent documents | [`RecentDocumentsSource`] | Which PDFs did the user open recently? |
-//! | B. Live detection | [`OpenDocumentDetector`] | What is open *right now*? |
-//! | C. Launch | [`Launcher`] | How do I open a document at a given page? |
-//! | D. Watched folders | [`FolderWatcher`] | Which PDFs changed, and when are they settled? |
+//! | A. Live detection | [`OpenDocumentDetector`] | What is open *right now*? |
+//! | B. Launch | [`Launcher`] | How do I open a document at a given page? |
+//! | C. Watched folders | [`FolderWatcher`] | Which PDFs changed, and when are they settled? |
 //!
 //! Reading progress itself comes from [`ProgressProvider`], and file identity from
 //! [`FileIdentity`] — identity is an axis of its own because `(device, inode)` does not exist on
-//! Windows. `FolderWatcher` is the sixth trait: watching a folder is an OS-specific capability
+//! Windows. `FolderWatcher` is the fifth trait: watching a folder is an OS-specific capability
 //! like the others, so it lives behind a trait rather than scattering `#[cfg]` through the
 //! product.
 
@@ -43,6 +42,6 @@ pub use error::MirkError;
 pub use progress::{Confidence, ProgressCapability, ProgressSource, StoredProgress};
 pub use traits::{
     Availability, FileIdentity, FolderWatcher, LaunchOutcome, Launcher, OpenDocumentDetector,
-    ProgressProvider, RecentDocumentsSource, WatchEvent, WatchEventKind, WatchTarget,
+    ProgressProvider, WatchEvent, WatchEventKind, WatchTarget,
 };
 pub use uri::file_uri_from_path;

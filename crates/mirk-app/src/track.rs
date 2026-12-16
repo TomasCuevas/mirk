@@ -105,9 +105,8 @@ pub fn track_open_documents(
 
     for document in &open {
         // The watched folder is the source of truth. A document the store does not know is ignored
-        // rather than added: discovering PDFs outside the watched folders belongs to the suggestion
-        // queue in a later unit, and a library that grows from whatever happens to be open would be
-        // exactly the lie this product refuses.
+        // rather than added: a library that grows from whatever happens to be open would be exactly
+        // the lie this product refuses.
         let Some(entry) = entry_for_path(&entries, &document.path) else {
             continue;
         };
@@ -785,9 +784,8 @@ mod tests {
             .upsert_document(&document("/lib/Cosmos.pdf", 1, 1))
             .expect("insert");
 
-        // A PDF open somewhere outside the watched folder: discovering it belongs to the
-        // suggestion queue in a later unit, not to the library. The detector is not the source of
-        // truth and must not add documents.
+        // A PDF open somewhere outside the watched folder is not the library's: the detector is not
+        // the source of truth and must not add documents.
         let provider = FakeProvider::new("evince-gvfs", &["evince"])
             .answering("/elsewhere/Unknown.pdf", Answer::At(12));
         let asked = provider.recorder();

@@ -2,8 +2,8 @@
 //!
 //! One 56 px rail at every width: the 26 px brand mark at the top, Inicio and Biblioteca beneath it,
 //! and Ajustes pinned to the bottom. The destination marked current comes from `navbar_screen(view)` —
-//! never from a per-screen guess, so a category list keeps Inicio marked and the suggestions queue
-//! keeps Biblioteca marked. There is no bottom bar and no width-dependent arrangement anymore.
+//! never from a per-screen guess, so a category list keeps Inicio marked. There is no bottom bar and
+//! no width-dependent arrangement anymore.
 
 use gpui::{div, prelude::*, px, svg, App, SharedString, Window};
 use mirk_i18n::Translate;

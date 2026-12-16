@@ -17,8 +17,5 @@ pub type StrAction = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// A control that carries one typed value.
 pub type ValueAction<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// A control that carries two typed values.
-pub type PairAction<A, B> = Rc<dyn Fn(A, B, &mut Window, &mut App)>;
-
 /// A text-input edit handler that needs only the application.
 pub type AppValueAction<T> = Rc<dyn Fn(T, &mut App)>;

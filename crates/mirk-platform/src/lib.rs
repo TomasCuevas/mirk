@@ -39,7 +39,6 @@ mod unsupported;
 
 use mirk_core::{
     FileIdentity, FolderWatcher, Launcher, MirkError, OpenDocumentDetector, ProgressProvider,
-    RecentDocumentsSource,
 };
 
 /// The set of backends selected for this build.
@@ -47,11 +46,9 @@ use mirk_core::{
 /// Held as trait objects so the caller never names a concrete platform type, and so a platform can
 /// swap an implementation without touching anything upstream.
 pub struct Backends {
-    /// Axis A: the desktop's list of recently opened documents.
-    pub recent_documents: Box<dyn RecentDocumentsSource>,
-    /// Axis B: what is open right now.
+    /// Axis A: what is open right now.
     pub open_documents: Box<dyn OpenDocumentDetector>,
-    /// Axis C: opening a document, optionally at a page.
+    /// Axis B: opening a document, optionally at a page.
     pub launcher: Box<dyn Launcher>,
     /// Portable file identity, used to recognise documents across moves and renames.
     pub file_identity: Box<dyn FileIdentity>,
@@ -109,7 +106,6 @@ mod tests {
         let backends = backends();
         let expected = Platform::current();
 
-        assert_eq!(backends.recent_documents.platform(), expected);
         assert_eq!(backends.open_documents.platform(), expected);
         assert_eq!(backends.launcher.platform(), expected);
         assert_eq!(backends.folder_watcher.platform(), expected);
@@ -121,7 +117,6 @@ mod tests {
         // silently misattribute data.
         let backends = backends();
         let ids = [
-            backends.recent_documents.id(),
             backends.open_documents.id(),
             backends.launcher.id(),
             backends.file_identity.id(),

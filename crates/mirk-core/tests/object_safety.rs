@@ -12,8 +12,7 @@ use std::sync::atomic::AtomicBool;
 use mirk_core::{
     Availability, Confidence, Document, FileId, FileIdentity, FolderWatcher, LaunchOutcome,
     Launcher, MirkError, OpenDocument, OpenDocumentDetector, Platform, ProgressCapability,
-    ProgressProvider, ProgressSource, RecentDocument, RecentDocumentsSource, StoredProgress,
-    WatchEvent, WatchTarget,
+    ProgressProvider, ProgressSource, StoredProgress, WatchEvent, WatchTarget,
 };
 
 /// A provider that implements every method with the cheapest honest answer.
@@ -53,22 +52,6 @@ impl ProgressProvider for MinimalProvider {
             capability: "resume",
             platform: self.platform(),
         })
-    }
-}
-
-struct MinimalRecent;
-
-impl RecentDocumentsSource for MinimalRecent {
-    fn id(&self) -> &'static str {
-        "minimal-recent"
-    }
-
-    fn platform(&self) -> Platform {
-        Platform::current()
-    }
-
-    fn recent(&self, _limit: usize) -> Result<Vec<RecentDocument>, MirkError> {
-        Ok(Vec::new())
     }
 }
 
@@ -147,7 +130,6 @@ impl FolderWatcher for MinimalWatcher {
 fn every_platform_trait_is_object_safe() {
     // If any of these traits lost object safety, this test would not compile — which is the point.
     let providers: Vec<Box<dyn ProgressProvider>> = vec![Box::new(MinimalProvider)];
-    let recent: Box<dyn RecentDocumentsSource> = Box::new(MinimalRecent);
     let detector: Box<dyn OpenDocumentDetector> = Box::new(MinimalDetector);
     let launcher: Box<dyn Launcher> = Box::new(MinimalLauncher);
     let identity: Box<dyn FileIdentity> = Box::new(MinimalIdentity);
@@ -155,7 +137,6 @@ fn every_platform_trait_is_object_safe() {
 
     assert_eq!(providers.len(), 1);
     assert_eq!(providers[0].id(), "minimal");
-    assert_eq!(recent.id(), "minimal-recent");
     assert_eq!(detector.id(), "minimal-detector");
     assert_eq!(launcher.id(), "minimal-launcher");
     assert_eq!(identity.id(), "minimal-identity");
@@ -228,7 +209,6 @@ fn adapters_are_send_and_sync_so_scanning_can_leave_the_ui_thread() {
     fn assert_send_sync<T: Send + Sync + ?Sized>() {}
 
     assert_send_sync::<dyn ProgressProvider>();
-    assert_send_sync::<dyn RecentDocumentsSource>();
     assert_send_sync::<dyn OpenDocumentDetector>();
     assert_send_sync::<dyn Launcher>();
     assert_send_sync::<dyn FileIdentity>();
