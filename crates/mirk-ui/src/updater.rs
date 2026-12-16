@@ -3,7 +3,7 @@
 //! This is the GPUI shell's replacement for `tauri-plugin-updater` + `tauri-plugin-process`, and it
 //! keeps the contract those two established:
 //!
-//! * The endpoint and public key are the ones `crates/mirk-desktop/tauri.conf.json` carries
+//! * The endpoint and public key are the ones the pre-GPUI `tauri.conf.json` carried
 //!   (`plugins.updater.endpoints[0]` and `plugins.updater.pubkey`), and the manifest is the
 //!   `latest.json` that `.github/workflows/release-manifest.yml` publishes through
 //!   `scripts/updater-manifest.sh`.
@@ -41,11 +41,11 @@ use base64::Engine;
 use mirk_ui_model::update::{percent_of, UpdateOffer, UpdateState};
 use minisign_verify::{PublicKey, Signature};
 
-/// The update manifest endpoint, copied from `crates/mirk-desktop/tauri.conf.json`.
+/// The update manifest endpoint, carried over from the pre-GPUI `tauri.conf.json`.
 pub const ENDPOINT: &str =
     "https://github.com/TomasCuevas/mirk/releases/latest/download/latest.json";
 
-/// The minisign public key, copied from `crates/mirk-desktop/tauri.conf.json`
+/// The minisign public key, carried over from the pre-GPUI `tauri.conf.json`
 /// (`plugins.updater.pubkey`): base64 of the two-line minisign `.pub` file.
 pub const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyMEFBRjZERjgxQ0M1MEYKUldRUHhSejRiYThLc243cUU5WnRNbGdjODFlcmM0VUlXeGRZYTVJOStzaTJ0UkIybkdyWTJrbE8K";
 

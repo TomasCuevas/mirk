@@ -2,7 +2,8 @@
 //!
 //! Every word a person reads lives here, keyed, so no literal is scattered through a view and a second
 //! language is a table rather than a rewrite. English is the default; Spanish is the first real
-//! alternative. The catalogues are generated from `web/src/lib/i18n.ts` (`catalog.rs`) and pinned
+//! alternative. The catalogues are generated from the Svelte-era `web/src/lib/i18n.ts` (`catalog.rs`; the
+//! TypeScript source was removed with the web stack) and pinned
 //! key-for-key by the tests in this crate.
 //!
 //! Interpolation is deliberately tiny — `{name}` placeholders only. A full i18n runtime (plurals,

@@ -32,9 +32,10 @@ pub const DEFAULT_LAYOUT: WindowLayout = WindowLayout::Auto;
 ///
 /// It is the reader's own answer to "three per row if there is none", and it is read at runtime now: it
 /// is what [`preset`] falls back to, and so what a window that leaves full screen takes when the reader
-/// never chose a preset. It also keeps the declared launch size in `tauri.conf.json` tied to a real
-/// layout — the window is created at the size "restore" comes back to, and `setup` then fills the work
-/// area — and a test asserts the two numbers are one, so they cannot drift apart into a launch frame the
+/// never chose a preset. It also keeps the declared launch size in the shell's window options tied to
+/// a real layout — the window is created at the size "restore" comes back to, and the shell then fills
+/// the work area — and a test asserts the two numbers are one, so they cannot drift apart into a launch
+/// frame the
 /// reader can never recover.
 pub const RESTORE_LAYOUT: WindowLayout = WindowLayout::Columns3;
 

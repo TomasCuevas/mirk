@@ -6,7 +6,7 @@
 //! `pick_*` calls must never run on the UI thread: the shell spawns them on the background executor
 //! and applies the answer on the window, the same shape every other slow read in this shell has.
 //!
-//! The contract is the one the Tauri wrappers froze (`crates/mirk-desktop/src/main.rs`): cancelling is a
+//! The contract is the one the Tauri wrappers froze before this migration: cancelling is a
 //! normal answer (`Ok(None)`), a choice is its UTF-8 path, and only a choice that cannot be spelled as
 //! UTF-8 is a failure — never a silent `None`, which the screens would read as a cancel.
 

@@ -318,8 +318,8 @@ fn vendor_pdfium_directory() -> PathBuf {
 ///
 /// This is process state on purpose, and it lives here rather than in
 /// [`resolve_pdfium_library_with_packaged`] so that the resolver stays pure. The only way to learn
-/// where a package put its resources is to ask the packaging layer, which happens once in
-/// `mirk-desktop`'s setup through Tauri's `PathResolver::resource_dir()`; every scan, watch event and
+/// where a package put its resources is to ask the packaging layer, which happens once in the
+/// shell's packaging setup (`crates/mirk-ui/src/packaging.rs`); every scan, watch event and
 /// cover render then resolves against the same answer instead of reaching for a window handle it
 /// does not have.
 ///
@@ -331,8 +331,8 @@ static PACKAGED_PDFIUM_DIRECTORY: std::sync::OnceLock<Option<PathBuf>> = std::sy
 
 /// Records where the installed application keeps its bundled pdfium, for every later binding.
 ///
-/// Called once from the desktop crate's setup, with the directory the bundle's resources were copied
-/// to (see `bundle.resources` in `tauri.conf.json`). Passing `None` — or never calling this — leaves
+/// Called once from the shell's packaging setup, with the directory the bundle's resources were
+/// copied to (see `scripts/package-linux.sh`). Passing `None` — or never calling this — leaves
 /// resolution on the development chain, so a test or a non-desktop consumer is unaffected.
 ///
 /// A second call is ignored rather than fatal: the value describes one installed layout for the life

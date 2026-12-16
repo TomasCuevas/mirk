@@ -362,7 +362,7 @@ pub fn space_6() -> Pixels {
 /// Loads the interface's two faces into the text system.
 ///
 /// The fonts are the same Inter and Instrument Serif the webview shipped (OFL, see the licence texts in
-/// `web/public/fonts/`), converted from the woff2 subsets to static TTFs so the text system can read
+/// `scripts/licenses/`), converted from the woff2 subsets to static TTFs so the text system can read
 /// them. Loading is fatal: a window whose type system has no Inter would measure every string in the
 /// fallback face and disagree with every board in `design/`.
 pub fn load_fonts(cx: &App) {

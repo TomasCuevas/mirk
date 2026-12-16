@@ -232,7 +232,7 @@ pub fn grid_card_minimum(layout: WindowLayout) -> f64 {
 /// The narrowest window that can hold the full-screen arrangement, in CSS pixels (S20).
 ///
 /// The width is not a new number: it is the widest preset's own window — four documents per row at the
-/// shipped card size, 838 px, which `crates/mirk-desktop/src/layout.rs` pins and sizes the window to. Up
+/// shipped card size, 838 px, which `mirk_app::layout` pins and sizes the window to. Up
 /// to that width the reader is in a mode the presets call narrow, and the mode keeps its bottom bar;
 /// from it up there is room for a navigation column beside the screen, which is what full screen has.
 pub const SIDEBAR_MIN_WIDTH: f64 = 838.0;

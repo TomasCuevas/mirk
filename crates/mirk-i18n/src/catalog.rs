@@ -1,4 +1,5 @@
-//! Generated from `web/src/lib/i18n.ts` — do not edit by hand.
+//! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
+//! history) — do not edit by hand.
 //! 254 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
