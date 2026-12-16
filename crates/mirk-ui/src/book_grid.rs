@@ -151,7 +151,7 @@ pub fn render_strip(
 
     let previous = {
         let handle = scroll_handle.clone();
-        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        move |_event: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
             let offset = handle.offset();
             if offset.x >= px(-1.0) {
                 return;
@@ -160,13 +160,17 @@ pub fn render_strip(
             let next = (offset.x + px(step)).clamp(-max.x, px(0.0));
             if next != offset.x {
                 handle.set_offset(point(next, offset.y));
-                cx.notify(window.current_view());
+                // A click handler runs outside paint, so `window.current_view()` would panic here
+                // (gpui 0.3 asserts it is only read during layout/prepaint/paint). Asking the
+                // application to redraw is the plain-handler way to repaint after `set_offset`,
+                // which only writes the offset and notifies nobody.
+                cx.refresh_windows();
             }
         }
     };
     let next = {
         let handle = scroll_handle.clone();
-        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        move |_event: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
             let offset = handle.offset();
             let max = handle.max_offset();
             if max.x <= px(0.0) {
@@ -175,7 +179,7 @@ pub fn render_strip(
             let next = (offset.x - px(step)).clamp(-max.x, px(0.0));
             if next != offset.x {
                 handle.set_offset(point(next, offset.y));
-                cx.notify(window.current_view());
+                cx.refresh_windows();
             }
         }
     };
