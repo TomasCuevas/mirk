@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{div, prelude::*, px, svg, AnyElement, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, SharedString};
 use mirk_i18n::{Locale, Translate};
 use mirk_library_model::library::LibraryEntry;
 use mirk_ui_model::screens::{FolderRemoval, WatchedFolder};
@@ -125,11 +125,12 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                 Some(22.0),
             ))
             .child(
-                div()
-                    .mt(px(28.0))
-                    .w_full()
-                    .max_w(px(340.0))
-                    .child(svg().data(HERO_LARGE).w(px(340.0)).h(px(208.25))),
+                div().mt(px(28.0)).w_full().max_w(px(340.0)).child(
+                    theme::illustration(HERO_LARGE)
+                        .w(px(340.0))
+                        .h(px(208.25))
+                        .object_fit(gpui::ObjectFit::Contain),
+                ),
             )
             .child(
                 div()
@@ -207,11 +208,11 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                         ),
                 )
                 .child(
-                    svg()
-                        .data(HERO_COMPACT)
+                    theme::illustration(HERO_COMPACT)
                         .flex_none()
                         .w(px(104.0))
-                        .h(px(84.0)),
+                        .h(px(84.0))
+                        .object_fit(gpui::ObjectFit::Contain),
                 ),
         )
         .child(div().mt(px(24.0)).w_full().child(library_section))
@@ -273,11 +274,11 @@ fn colophon(t: &Translate) -> impl IntoElement {
         .border_t_1()
         .border_color(theme::line())
         .child(
-            svg()
-                .data(ICON_COLOPHON)
+            theme::illustration(ICON_COLOPHON)
                 .flex_none()
                 .w(px(20.0))
-                .h(px(26.0)),
+                .h(px(26.0))
+                .object_fit(gpui::ObjectFit::Contain),
         )
         .child(
             div()
@@ -350,12 +351,12 @@ pub fn removal_modal(
                         }
                     })
                     .child(
-                        svg()
-                            .data(ICON_FOLDER_REMOVE)
+                        theme::illustration(ICON_FOLDER_REMOVE)
                             .flex_none()
                             .w(px(52.0))
                             .h(px(46.0))
-                            .mb(px(14.0)),
+                            .mb(px(14.0))
+                            .object_fit(gpui::ObjectFit::Contain),
                     )
                     .child(
                         div()

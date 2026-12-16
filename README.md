@@ -91,6 +91,26 @@ over `lopdf`). The application looks for it at `$MIRK_PDFIUM_LIB`, then in a pac
 in `vendor/pdfium/lib`, then in the system library path — a development build without it starts, but
 cannot count pages or render a document.
 
+### Isolated development library
+
+A debug build resolves its store to the `mirk-dev` profile, separate from the installed application's
+`mirk` store. For a fully explicit local session, keep PDFs and the store under the gitignored `.dev/`
+directory (`.dev/library` holds copies of the repository's PDF fixtures) and run:
+
+```bash
+MIRK_DATA_DIR="$PWD/.dev/data" cargo run -p mirk-ui
+# choose .dev/library in the first-run onboarding; never the installed library.
+```
+
+The headless capture writes its PNGs to `/tmp/mirk-shots` (or `$MIRK_CAPTURE_DIR`) and seeds only
+`.dev/library`:
+
+```bash
+MIRK_CAPTURE_DIR=/tmp/mirk-shots \
+MIRK_CAPTURE_DATA_DIR="$PWD/.dev/capture-data" \
+cargo test -p mirk-ui captures_every_screen_headlessly -- --nocapture --test-threads=1
+```
+
 ### The `x11` feature
 
 `mirk-ui` carries two Linux display backends. **Wayland is on by default**; **X11 is an opt-in cargo

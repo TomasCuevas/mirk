@@ -14,6 +14,16 @@ use gpui::{
     Pixels, Rgba,
 };
 
+/// A multicolour illustration embedded in the binary, decoded from SVG by GPUI's image loader.
+///
+/// `svg().data(...)` paints an alpha mask tinted by `text_color` (right for monochrome UI icons); the
+/// V2 engravings and book covers carry their own palette, so they travel as `img()` SVG images.
+pub fn illustration(bytes: &'static [u8]) -> gpui::Img {
+    gpui::img(gpui::ImageSource::Image(std::sync::Arc::new(
+        gpui::Image::from_bytes(gpui::ImageFormat::Svg, bytes.to_vec()),
+    )))
+}
+
 /// The canvas: the wallpaper's near-black indigo.
 pub const CANVAS: u32 = 0x0a0714;
 

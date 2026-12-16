@@ -54,7 +54,12 @@ pub fn empty_library(t: &Translate, on_navigate: &NavigateAction) -> AnyElement 
         .py(px(24.0))
         .px(px(28.0))
         .text_center()
-        .child(svg().data(ICON_EMPTY_LIBRARY).w(px(168.0)).h(px(132.0)))
+        .child(
+            theme::illustration(ICON_EMPTY_LIBRARY)
+                .w(px(168.0))
+                .h(px(132.0))
+                .object_fit(gpui::ObjectFit::Contain),
+        )
         .child(
             div()
                 .mt(px(8.0))

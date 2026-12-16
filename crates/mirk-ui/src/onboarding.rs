@@ -364,7 +364,12 @@ fn art_stage(data: &'static [u8], compact: bool) -> impl IntoElement {
         .justify_center()
         .w_full()
         .h(px(stage_height))
-        .child(svg().data(data).w(px(width)).h(px(height)))
+        .child(
+            theme::illustration(data)
+                .w(px(width))
+                .h(px(height))
+                .object_fit(gpui::ObjectFit::Contain),
+        )
 }
 
 fn cover(data: &'static [u8], width: f32, height: f32) -> impl IntoElement {
@@ -373,7 +378,12 @@ fn cover(data: &'static [u8], width: f32, height: f32) -> impl IntoElement {
         .rounded(px(2.0))
         .overflow_hidden()
         .shadow(theme::onboarding_cover_shadow())
-        .child(svg().data(data).w(px(width)).h(px(height)))
+        .child(
+            theme::illustration(data)
+                .w(px(width))
+                .h(px(height))
+                .object_fit(gpui::ObjectFit::Contain),
+        )
 }
 
 fn covers_stage(compact: bool, t: Translate) -> impl IntoElement {

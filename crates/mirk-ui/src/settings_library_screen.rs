@@ -87,8 +87,13 @@ pub fn folder_document_count(entries: &[LibraryEntry], folder_path: &str) -> usi
 
 /// The section header count: `2 carpetas · 26 PDF`.
 pub fn folders_count_line(folders: usize, documents: usize, t: &Translate) -> String {
+    let key = if folders == 1 {
+        "settings.folders.countOne"
+    } else {
+        "settings.folders.count"
+    };
     t.with(
-        "settings.folders.count",
+        key,
         &[
             ("folders", &folders.to_string()),
             ("documents", &documents.to_string()),
@@ -465,11 +470,11 @@ fn normal_row(
         .border_b_1()
         .border_color(theme::line())
         .child(
-            svg()
-                .data(icon)
+            theme::illustration(icon)
                 .flex_none()
                 .w(px(icon_size))
-                .h(px(icon_size)),
+                .h(px(icon_size))
+                .object_fit(gpui::ObjectFit::Contain),
         )
         .child(
             div()
@@ -749,11 +754,11 @@ fn feedback_row(
         .border_b_1()
         .border_color(accent)
         .child(
-            svg()
-                .data(folder_icon)
+            theme::illustration(folder_icon)
                 .flex_none()
                 .w(px(icon_size))
-                .h(px(icon_size)),
+                .h(px(icon_size))
+                .object_fit(gpui::ObjectFit::Contain),
         )
         .child(
             div()
@@ -834,11 +839,11 @@ fn scanning_row(
         .border_b_1()
         .border_color(theme::line())
         .child(
-            svg()
-                .data(ICON_FOLDER_PLAIN)
+            theme::illustration(ICON_FOLDER_PLAIN)
                 .flex_none()
                 .w(px(icon_size))
-                .h(px(icon_size)),
+                .h(px(icon_size))
+                .object_fit(gpui::ObjectFit::Contain),
         )
         .child(
             div()
@@ -1085,6 +1090,8 @@ mod v2_helpers {
     fn the_section_count_reads_folders_and_pdfs() {
         assert_eq!(folders_count_line(2, 26, &spanish()), "2 carpetas · 26 PDF");
         assert_eq!(folders_count_line(2, 26, &english()), "2 folders · 26 PDF");
+        assert_eq!(folders_count_line(1, 3, &english()), "1 folder · 3 PDF");
+        assert_eq!(folders_count_line(1, 3, &spanish()), "1 carpeta · 3 PDF");
         assert_eq!(folders_count_line(0, 0, &english()), "0 folders · 0 PDF");
     }
 

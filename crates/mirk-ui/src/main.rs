@@ -2627,9 +2627,15 @@ impl Render for Shell {
         }
         let t = self.t();
         let maximized = self.state.full_screen() == Some(true);
-        let settings_crumb = (self.state.view == View::Screen(Screen::Settings)
-            && self.reader.is_none())
-        .then(|| t.get("settings.crumb"));
+        let screen_crumb = if self.reader.is_some() || self.onboarding.is_some() {
+            None
+        } else {
+            match self.state.view {
+                View::Screen(Screen::Settings) => Some(t.get("settings.crumb")),
+                View::Screen(Screen::Home) => Some(t.get("home.crumb")),
+                _ => None,
+            }
+        };
         let weak = cx.entity().downgrade();
         let bar_actions = window_bar::BarActions {
             close: window_action(&weak, |shell, window, cx| shell.hide_window(window, cx)),
@@ -2728,7 +2734,7 @@ impl Render for Shell {
                                 maximized,
                                 &bar_actions,
                                 None,
-                                settings_crumb.as_deref(),
+                                screen_crumb.as_deref(),
                             ))
                             .child(screen_area),
                     ),

@@ -317,11 +317,11 @@ fn work_cover(path: Option<&Path>) -> AnyElement {
             .bg(theme::surface_1())
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
-        None => svg()
-            .data(COVER_PLACEHOLDER)
+        None => theme::illustration(COVER_PLACEHOLDER)
             .flex_none()
             .w(px(24.0))
             .h(px(36.0))
+            .object_fit(gpui::ObjectFit::Contain)
             .into_any_element(),
     }
 }

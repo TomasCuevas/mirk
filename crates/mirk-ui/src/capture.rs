@@ -29,11 +29,13 @@ use mirk_library_model::library::{
     SortKey, HOME_CATEGORIES,
 };
 use mirk_store::Store;
+use mirk_ui_model::onboarding::OnboardingState;
 use mirk_ui_model::screens::{Screen, View};
 use mirk_ui_model::window::{library_page_size, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
 use crate::document_editor::Editor;
 use crate::library_screen::SelectKind;
+use crate::onboarding::Onboarding;
 use crate::reader::ReaderKey;
 use crate::text_input::{self, FieldKey};
 use crate::{editor_links, state, theme, Shell};
@@ -466,12 +468,54 @@ impl Capture {
         self.settle();
         self.shot("14-lector-ajustar-pagina.png")?;
 
-        // A wide window with full screen as the stored layout: the sidebar navigation and the
-        // auto-filling grid must replace the narrow arrangement (T20, S2).
-        self.shoot_wide(838.0, 844.0, "15-biblioteca-838.png")?;
-        self.shoot_wide(1920.0, 1080.0, "16-biblioteca-pantalla-completa.png")?;
+        // A wide window with the maximized layout: the auto-filling grid shows as many columns as
+        // fit while the permanent V2 rail stays in place.
+        self.shoot_wide(1440.0, 900.0, "15-biblioteca-maximizada.png")?;
         self.shoot_settings_wide(1440.0, 900.0, "10-ajustes-maximizado.png")?;
-        self.shoot_reader_wide(reader_entry, "17-lector-pantalla-completa.png")?;
+        self.shoot_reader_wide(reader_entry.clone(), "17-lector-pantalla-completa.png")?;
+
+        // V2 onboarding states, captured on the same window with the app's own renderer and the
+        // approved repository-local development library path (never a personal folder).
+        let dev_library = std::fs::canonicalize(LIBRARY_FOLDER)
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| LIBRARY_FOLDER.to_string());
+        let gallery = [
+            ("00a-onboarding-welcome.png", OnboardingState::new()),
+            ("00b-onboarding-folder.png", {
+                let mut step = OnboardingState::new();
+                step.choose_folder(&dev_library);
+                step
+            }),
+            ("00c-onboarding-scanning.png", {
+                let mut step = OnboardingState::new();
+                step.choose_folder(&dev_library);
+                step.start_scan();
+                step
+            }),
+            ("00d-onboarding-ready.png", {
+                let mut step = OnboardingState::new();
+                step.choose_folder(&dev_library);
+                step.start_scan();
+                step.scan_finished(18);
+                step
+            }),
+            ("00e-onboarding-no-pdf.png", {
+                let mut step = OnboardingState::new();
+                step.choose_folder(&dev_library);
+                step.start_scan();
+                step.scan_finished(0);
+                step
+            }),
+        ];
+        for (name, state) in gallery {
+            self.drive(move |shell, _, _| {
+                shell.onboarding = Some(Onboarding { state });
+            });
+            self.settle();
+            self.shot(name)?;
+        }
+        self.drive(|shell, _, _| shell.onboarding = None);
+        self.shoot_onboarding_compact(dev_library.clone())?;
 
         // The 33-page work scrolled to its end at 85 %, where page 32's last pixels still touch
         // the viewport: the chip, the gutter and the rail must all state page 33 of 33 (T22).
@@ -536,6 +580,39 @@ impl Capture {
             shell.state.window_layout = WindowLayout::Auto;
             shell.state.window_width = Some(width as f64);
             shell.select_screen(Screen::Settings);
+        });
+        self.settle_window(handle, &shell);
+        self.shot_window(handle, name)
+    }
+
+    /// Opens the smallest window (430 × 844) and shoots the compact onboarding welcome/ready states.
+    fn shoot_onboarding_compact(&mut self, library: String) -> Result<(), String> {
+        let name = "00f-onboarding-compact-welcome.png";
+        let window = self
+            .cx
+            .open_window(size(px(430.0), px(844.0)), |window, cx| {
+                cx.new(|cx| Shell::new(window, cx, false))
+            })
+            .map_err(|error| format!("{name}: the compact window could not be opened: {error}"))?;
+        let handle: AnyWindowHandle = window.into();
+        let shell = window.entity(&self.cx).map_err(|error| {
+            format!("{name}: the compact shell root could not be read: {error}")
+        })?;
+        self.drive_window(handle, &shell, |shell, _, _| {
+            shell.state.window_width = Some(430.0);
+            shell.onboarding = Some(Onboarding {
+                state: OnboardingState::new(),
+            });
+        });
+        self.settle_window(handle, &shell);
+        self.shot_window(handle, name)?;
+        let mut ready = OnboardingState::new();
+        ready.choose_folder(&library);
+        ready.start_scan();
+        ready.scan_finished(18);
+        let name = "00g-onboarding-compact-ready.png";
+        self.drive_window(handle, &shell, move |shell, _, _| {
+            shell.onboarding = Some(Onboarding { state: ready });
         });
         self.settle_window(handle, &shell);
         self.shot_window(handle, name)
