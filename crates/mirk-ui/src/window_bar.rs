@@ -136,6 +136,7 @@ pub fn render(
     maximized: bool,
     actions: &BarActions,
     reader: Option<ReaderChrome<'_>>,
+    crumb: Option<&str>,
 ) -> AnyElement {
     let reading = reader.is_some();
     let on_double_click = actions.toggle_maximize.clone();
@@ -165,6 +166,19 @@ pub fn render(
 
     if let Some(reader) = reader {
         bar = bar.justify_start().child(reader_work(reader, t));
+    } else if let Some(crumb) = crumb {
+        // A screen that names itself in the top row keeps the quiet uppercase crumb on the left; the
+        // three window controls stay on the right.
+        bar = bar
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme::text_xs())
+                    .font_weight(theme::weight_medium())
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(crumb.to_uppercase())),
+            )
+            .child(div().flex_1());
     } else {
         // V2 normal screens draw no duplicate wordmark or glass: the rail carries the brand and this
         // hairline row only carries the three window controls.

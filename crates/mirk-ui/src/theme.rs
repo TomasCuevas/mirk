@@ -144,16 +144,6 @@ pub fn menu_row_hover() -> Rgba {
     rgba(0xffffff1f)
 }
 
-/// The scan status dot's halo: the info hue at 18 % (`SettingsLibraryScreen.svelte` `.dot`).
-pub fn info_halo() -> Rgba {
-    rgba(0xa9b8f02e)
-}
-
-/// The remove control's hover edge in Ajustes → Biblioteca: the danger hue at 45 %.
-pub fn danger_edge_hover() -> Rgba {
-    rgba(0xe58a9573)
-}
-
 /// The primary action's own hover: the editor's `#fbf7ff` in `BookGrid.svelte`.
 pub fn primary_hover() -> Rgba {
     rgb(0xfbf7ff)
@@ -219,8 +209,8 @@ pub fn danger() -> Rgba {
 pub fn success() -> Rgba {
     rgb(0x8fd6b4)
 }
-pub fn info() -> Rgba {
-    rgb(0xa9b8f0)
+pub fn warning() -> Rgba {
+    rgb(0xe0b78d)
 }
 
 /// The interface face and the screen's own voice.

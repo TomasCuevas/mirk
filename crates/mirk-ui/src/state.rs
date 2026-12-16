@@ -6,22 +6,26 @@
 //! routing, hashes, the navbar's destination, the categories' titles, the window's layout rules and the
 //! update states — come from `mirk_ui_model`/`mirk_library_model` rather than being re-derived here.
 
+use std::collections::HashMap;
+
 use mirk_app::commands;
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    category_entries, CountedDocument, CoverSource, FailureReason, HomeCategory, LibraryEntry,
-    Progress, ScanFailure, ScanReport, HOME_CATEGORIES,
+    category_entries, CoverSource, FailureReason, HomeCategory, LibraryEntry, Progress,
+    HOME_CATEGORIES,
 };
 use mirk_store::Store;
 use mirk_ui_model::onboarding::{self, OnboardingGate};
 use mirk_ui_model::screens::{
-    category_title, hash_for_view, reader_origin, settings_section_title, view_from_hash,
-    FolderRemoval, ReaderOrigin, Screen, View, WatchedFolder,
+    category_title, hash_for_view, reader_origin, view_from_hash, FolderRemoval, ReaderOrigin,
+    Screen, View, WatchedFolder,
 };
 use mirk_ui_model::update::UpdateState;
 use mirk_ui_model::window::{
     self as window_model, WindowLayout, DEFAULT_WINDOW_LAYOUT, RESTORE_WINDOW_LAYOUT,
 };
+
+use crate::settings_library_screen::{probe_folder_health, FolderHealth};
 
 /// What the shell knows about the application at one moment.
 pub struct AppState {
@@ -42,6 +46,8 @@ pub struct AppState {
     pub folders: Option<Vec<WatchedFolder>>,
     /// The watched folders' read failure, in the store's words for the log.
     pub folders_error: Option<String>,
+    /// The filesystem health of each watched folder, probed when the folders load.
+    pub folder_health: HashMap<i64, FolderHealth>,
     /// The update state the shell drives from the signed updater (T12B).
     pub update: UpdateState,
     /// The reader's stored window layout, and the size that arranges the grid.
@@ -73,6 +79,7 @@ impl AppState {
             library_error: None,
             folders: None,
             folders_error: None,
+            folder_health: HashMap::new(),
             update: UpdateState::Idle,
             window_layout: DEFAULT_WINDOW_LAYOUT,
             window_width: None,
@@ -159,11 +166,32 @@ impl AppState {
     }
 
     /// Reads the watched folders; `None` stays the "still reading" state until the store answers.
+    ///
+    /// Older watches may have been recorded as top-level only; V2 always includes subfolders (S3), so
+    /// the store is normalised in place through its own `record_folder` upsert, keeping the folder
+    /// row and every document it owns. Each watch's filesystem health is probed here for the inline
+    /// missing/permission rows.
     pub(crate) fn load_folders(&mut self, store: &Store) {
         self.folders_error = None;
         match commands::watched_folders(store) {
             Ok(folders) => {
-                self.folders = Some(folders.into_iter().map(folder_from_view).collect());
+                let mut normalized = Vec::with_capacity(folders.len());
+                let mut health = HashMap::new();
+                for mut view in folders {
+                    if !view.recursive {
+                        match store.record_folder(&view.path, true) {
+                            Ok(_) => view.recursive = true,
+                            Err(error) => {
+                                eprintln!("the watched folder could not be normalised: {error}")
+                            }
+                        }
+                    }
+                    let folder = folder_from_view(view);
+                    health.insert(folder.id, probe_folder_health(&folder.path));
+                    normalized.push(folder);
+                }
+                self.folder_health = health;
+                self.folders = Some(normalized);
             }
             Err(error) => {
                 eprintln!("the watched folders could not be read: {error}");
@@ -325,7 +353,6 @@ pub(crate) fn view_title(view: View, t: &Translate) -> String {
         View::Screen(Screen::Library) => t.get("library.heading"),
         View::Screen(Screen::Settings) => t.get("settings.heading"),
         View::Category(category) => category_title(category, t),
-        View::Settings(section) => settings_section_title(section, t),
     }
 }
 
@@ -404,34 +431,6 @@ pub(crate) fn folder_removal_from_view(view: commands::FolderRemovalView) -> Fol
     }
 }
 
-/// One scan report from the command's view shape to the model shape the screen renders.
-pub(crate) fn scan_report_from_view(view: commands::ScanReportView) -> ScanReport {
-    ScanReport {
-        root: view.root,
-        discovered: view.discovered,
-        counted: view
-            .counted
-            .into_iter()
-            .map(|document| CountedDocument {
-                path: document.path,
-                pages: document.pages,
-                title: document.title,
-                author: document.author,
-            })
-            .collect(),
-        skipped: view.skipped,
-        failures: view
-            .failures
-            .into_iter()
-            .map(|failure| ScanFailure {
-                path: failure.path,
-                reason: failure.reason,
-                reason_code: Some(failure.reason_code),
-            })
-            .collect(),
-    }
-}
-
 /// One watched folder from the command's view shape to the screens' own shape.
 fn folder_from_view(view: commands::WatchedFolderView) -> WatchedFolder {
     WatchedFolder {
@@ -446,7 +445,7 @@ fn folder_from_view(view: commands::WatchedFolderView) -> WatchedFolder {
 mod tests {
     use super::*;
     use mirk_i18n::Locale;
-    use mirk_ui_model::screens::{navbar_screen, HomeCategory, SettingsSection};
+    use mirk_ui_model::screens::{navbar_screen, HomeCategory};
 
     fn every_view() -> Vec<View> {
         vec![
@@ -456,8 +455,6 @@ mod tests {
             View::Category(HomeCategory::InProgress),
             View::Category(HomeCategory::Finished),
             View::Category(HomeCategory::Stale),
-            View::Settings(SettingsSection::Library),
-            View::Settings(SettingsSection::App),
         ]
     }
 
@@ -519,6 +516,31 @@ mod tests {
         assert!(state.entries.is_empty());
         assert_eq!(state.folders, Some(Vec::new()));
         assert!(state.folders_error.is_none());
+    }
+
+    #[test]
+    fn loading_watched_folders_normalises_legacy_non_recursive_watches_to_recursive() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        store
+            .record_folder("/library/legacy", false)
+            .expect("record a legacy non-recursive folder");
+        let mut state = AppState::new();
+        state.load_folders(&store);
+
+        let folders = state.folders.clone().expect("folders were read");
+        assert_eq!(folders.len(), 1);
+        assert!(
+            folders[0].recursive,
+            "the loaded watch always includes subfolders"
+        );
+        assert!(
+            store.folders().expect("read the stores folders")[0].recursive,
+            "the store is normalised through its own folder API"
+        );
+        assert_eq!(
+            state.folder_health.get(&folders[0].id),
+            Some(&FolderHealth::Missing)
+        );
     }
 
     #[test]

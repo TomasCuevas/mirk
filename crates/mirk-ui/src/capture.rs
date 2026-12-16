@@ -29,7 +29,7 @@ use mirk_library_model::library::{
     SortKey, HOME_CATEGORIES,
 };
 use mirk_store::Store;
-use mirk_ui_model::screens::{Screen, SettingsSection, View};
+use mirk_ui_model::screens::{Screen, View};
 use mirk_ui_model::window::{library_page_size, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
 use crate::document_editor::Editor;
@@ -415,21 +415,10 @@ impl Capture {
         self.shot("05-editor-documento.png")?;
         self.drive(|shell, _, _| shell.editor = None);
 
+        // The one merged Ajustes screen (S9): windowed stack first, then the maximized plate below.
         self.drive(|shell, _, _| shell.select_screen(Screen::Settings));
         self.settle();
         self.shot("07-ajustes.png")?;
-
-        self.drive(|shell, _, _| shell.state.navigate(View::Settings(SettingsSection::App)));
-        self.settle();
-        self.shot("08-ajustes-aplicacion.png")?;
-
-        self.drive(|shell, _, _| {
-            shell
-                .state
-                .navigate(View::Settings(SettingsSection::Library))
-        });
-        self.settle();
-        self.shot("10-ajustes-biblioteca.png")?;
 
         // The sort selector's open popover over Biblioteca: what pressing the order control leaves.
         self.drive(|shell, window, cx| {
@@ -481,6 +470,7 @@ impl Capture {
         // auto-filling grid must replace the narrow arrangement (T20, S2).
         self.shoot_wide(838.0, 844.0, "15-biblioteca-838.png")?;
         self.shoot_wide(1920.0, 1080.0, "16-biblioteca-pantalla-completa.png")?;
+        self.shoot_settings_wide(1440.0, 900.0, "10-ajustes-maximizado.png")?;
         self.shoot_reader_wide(reader_entry, "17-lector-pantalla-completa.png")?;
 
         // The 33-page work scrolled to its end at 85 %, where page 32's last pixels still touch
@@ -523,6 +513,29 @@ impl Capture {
             shell.state.window_layout = WindowLayout::Auto;
             shell.state.window_width = Some(width as f64);
             shell.select_screen(Screen::Library);
+        });
+        self.settle_window(handle, &shell);
+        self.shot_window(handle, name)
+    }
+
+    /// Opens a 1440 × 900 window, shows the maximized Ajustes plate and shoots it (board 09).
+    fn shoot_settings_wide(&mut self, width: f32, height: f32, name: &str) -> Result<(), String> {
+        let window = self
+            .cx
+            .open_window(size(px(width), px(height)), |window, cx| {
+                cx.new(|cx| Shell::new(window, cx, false))
+            })
+            .map_err(|error| {
+                format!("{name}: the wide settings window could not be opened: {error}")
+            })?;
+        let handle: AnyWindowHandle = window.into();
+        let shell = window
+            .entity(&self.cx)
+            .map_err(|error| format!("{name}: the shell root could not be read: {error}"))?;
+        self.drive_window(handle, &shell, |shell, _, _| {
+            shell.state.window_layout = WindowLayout::Auto;
+            shell.state.window_width = Some(width as f64);
+            shell.select_screen(Screen::Settings);
         });
         self.settle_window(handle, &shell);
         self.shot_window(handle, name)

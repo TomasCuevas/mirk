@@ -1,28 +1,22 @@
-//! Ajustes → Aplicación (`SettingsAppScreen.svelte`).
+//! Ajustes → Aplicación in the merged V2 Ajustes screen (S9, S11; boards 08–09 and states 06–07).
 //!
-//! One card, three rows: the setting on the left, what it is worth on the right, in the order a reader
-//! reads them. Idioma is a segmented control because it is a choice between two things; Versión is a
-//! value; Actualizaciones is a state AND the one action that matches it. Nothing else is on the card.
-//!
-//! The update check's state is the shell's, not this screen's: the shell owns the check, and the mark
-//! on the Ajustes index reads the same value. The control is the one action the state machine names:
-//! a check from rest, an install when a version waits, and a visibly inert label while either is
-//! already running (T12B).
+//! Two hairline rows, no nested cards: Idioma is a segmented English/Español control that persists
+//! through the shell and re-words the tray; Versión states `Mirk <version> · al día.` (or the update
+//! state machine's own line) beside the one update action that matches the state. An install in
+//! progress draws its thin inline bar, a failed one is painted in the danger tone, and a waiting
+//! update keeps a discreet dot.
 
-use gpui::{div, prelude::*, px, AnyElement, SharedString};
+use gpui::{div, prelude::*, px, relative, AnyElement, SharedString};
 use mirk_i18n::{Locale, Translate, LOCALES};
-use mirk_ui_model::screens::{settings_section_title, SettingsSection};
-use mirk_ui_model::update::{update_action, update_line, UpdateActionKind, UpdateState};
+use mirk_ui_model::update::{
+    is_update_waiting, update_action, update_line, UpdateActionKind, UpdateState,
+};
 
-use crate::actions::ValueAction;
-use crate::library_screen::WindowAction;
-use crate::settings_screen::{back_button, heading};
+use crate::actions::{ValueAction, WindowAction};
 use crate::theme;
 
-/// What the Aplicación screen's controls do in the shell.
+/// What the Aplicación section's controls do in the shell.
 pub struct SettingsAppActions {
-    /// Returns to the Ajustes index.
-    pub back: WindowAction,
     /// Chooses the interface language, storing it through the shell.
     pub set_locale: ValueAction<Locale>,
     /// Starts the signed update check the state machine offers from rest.
@@ -43,30 +37,44 @@ pub fn update_control_label(state: &UpdateState, t: &Translate) -> String {
     }
 }
 
-/// Whether the update line is the one good answer ("Mirk is up to date"), which the board paints green.
+/// Whether the update line is the one good answer ("Mirk is up to date").
 pub fn update_line_is_current(state: &UpdateState) -> bool {
     matches!(state, UpdateState::Current)
 }
 
-/// Renders Ajustes → Aplicación: the way back, the heading and the three-row card.
-pub fn render(
+/// The Versión row's detail: `Mirk 0.2.1 · al día.` when current, or the state machine's own line.
+pub fn version_status_line(version: Option<&str>, update: &UpdateState, t: &Translate) -> String {
+    match update {
+        UpdateState::Current => match version.filter(|value| !value.trim().is_empty()) {
+            Some(version) => t.with("settings.app.versionCurrent", &[("version", version)]),
+            None => t.get("settings.update.current"),
+        },
+        other => update_line(other, t),
+    }
+}
+
+/// The download bar's share while an install is running: `Some(percent)` while installing.
+pub fn update_bar(state: &UpdateState) -> Option<Option<u32>> {
+    match state {
+        UpdateState::Installing { percent, .. } => Some(*percent),
+        _ => None,
+    }
+}
+
+/// Whether the update detail is a failure, painted in the danger tone.
+fn update_is_failed(state: &UpdateState) -> bool {
+    matches!(state, UpdateState::Failed { .. })
+}
+
+/// Renders the Aplicación section's two rows.
+pub fn render_rows(
     locale: Locale,
     version: Option<&str>,
     update: &UpdateState,
-    t: Translate,
+    t: &Translate,
     actions: &SettingsAppActions,
 ) -> AnyElement {
-    let back = actions.back.clone();
-    let mut rows = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(px(46.0 * 16.0))
-        .border_1()
-        .border_color(theme::line())
-        .rounded(theme::r_lg())
-        .bg(theme::surface())
-        .overflow_hidden();
+    let mut rows = div().flex().flex_col().w_full();
 
     // ---- Idioma: two options are not a dropdown; both are on screen and the chosen half is filled ----
     let mut segment = div()
@@ -76,9 +84,9 @@ pub fn render(
         .gap(px(2.0))
         .p(px(2.0))
         .border_1()
-        .border_color(theme::line())
-        .rounded(theme::r_full())
-        .bg(theme::surface_1())
+        .border_color(theme::line_strong())
+        .rounded(theme::r_sm())
+        .bg(theme::surface())
         .aria_label(SharedString::from(t.get("settings.language.heading")));
     for option in LOCALES {
         let active = locale == option;
@@ -93,21 +101,21 @@ pub fn render(
                 .flex()
                 .items_center()
                 .justify_center()
-                .min_h(px(26.0))
-                .px(px(11.0))
-                .rounded(theme::r_full())
-                .text_size(theme::text_xs())
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(theme::r_xs())
+                .text_size(theme::text_sm())
                 .text_color(if active {
-                    theme::fg_on_loud()
+                    theme::fg()
                 } else {
                     theme::fg_muted()
                 })
                 .font_weight(if active {
-                    theme::weight_semibold()
+                    theme::weight_medium()
                 } else {
                     theme::weight_regular()
                 })
-                .when(active, |button| button.bg(theme::fg()))
+                .when(active, |button| button.bg(theme::brand_mid_soft()))
                 .when(!active, |button| {
                     button
                         .cursor_pointer()
@@ -119,37 +127,117 @@ pub fn render(
                 .child(SharedString::from(label)),
         );
     }
-    rows = rows.child(row(
-        t.get("settings.language.heading"),
-        segment.into_any_element(),
-        true,
-    ));
+    rows = rows.child(
+        pref_row(true)
+            .child(
+                div().flex().flex_col().flex_1().min_w(px(0.0)).child(
+                    div()
+                        .text_size(theme::text_sm())
+                        .line_height(px(19.0))
+                        .font_weight(theme::weight_medium())
+                        .text_color(theme::fg())
+                        .child(SharedString::from(t.get("settings.language.heading"))),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(segment),
+            ),
+    );
 
-    // ---- Versión: a value, drawn only once the shell knows which build is running ----
-    if let Some(version) = version.filter(|value| !value.trim().is_empty()) {
-        rows = rows.child(row(
-            t.get("settings.app.versionLabel"),
-            value_line(version.to_string(), false).into_any_element(),
-            false,
-        ));
+    // ---- Versión: the build plus the update state, with the one matching action on the right ----
+    let status = version_status_line(version, update, t);
+    let status_color = if update_is_failed(update) {
+        theme::danger()
+    } else if update_line_is_current(update) {
+        theme::success()
+    } else {
+        theme::fg_muted()
+    };
+    let mut meta = div().flex().flex_col().flex_1().min_w(px(0.0));
+    let mut label_row = div().flex().flex_row().items_center().gap(px(6.0)).child(
+        div()
+            .text_size(theme::text_sm())
+            .line_height(px(19.0))
+            .font_weight(theme::weight_medium())
+            .text_color(theme::fg())
+            .child(SharedString::from(t.get("settings.app.versionLabel"))),
+    );
+    if is_update_waiting(update) {
+        label_row = label_row.child(
+            div()
+                .id("settings-update-dot")
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(12.0))
+                .h(px(12.0))
+                .rounded_full()
+                .bg(theme::brand_mid_soft())
+                .aria_label(SharedString::from(t.get("settings.update.dot")))
+                .child(
+                    div()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(theme::brand()),
+                ),
+        );
+    }
+    meta = meta.child(label_row).child(
+        div()
+            .mt(px(2.0))
+            .text_size(theme::text_sm())
+            .line_height(px(19.0))
+            .text_color(status_color)
+            .whitespace_normal()
+            .child(SharedString::from(status)),
+    );
+    if let Some(percent) = update_bar(update) {
+        let bar = div()
+            .w_full()
+            .max_w(px(240.0))
+            .h(px(2.0))
+            .mt(px(8.0))
+            .rounded(px(2.0))
+            .bg(theme::surface_3())
+            .overflow_hidden();
+        let fill = match percent {
+            Some(percent) => div()
+                .h_full()
+                .w(relative((percent.min(100) as f32) / 100.0))
+                .rounded(px(2.0))
+                .bg(theme::brand_mid()),
+            None => div()
+                .h_full()
+                .w(relative(0.34))
+                .rounded(px(2.0))
+                .bg(theme::brand_mid()),
+        };
+        meta = meta.child(bar.child(fill));
     }
 
-    // ---- Actualizaciones: the state on the left of the action that matches it ----
-    let line = update_line(update, &t);
-    let action = update_action(update, &t);
-    let control_label = update_control_label(update, &t);
+    let action = update_action(update, t);
+    let control_label = update_control_label(update, t);
     let mut control = div()
         .id("settings-update-action")
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
-        .min_h(px(28.0))
-        .px(px(11.0))
+        .px(px(12.0))
+        .py(px(8.0))
         .border_1()
-        .border_color(theme::line())
+        .border_color(theme::line_strong())
         .rounded(theme::r_sm())
-        .bg(theme::surface_1())
-        .text_size(theme::text_xs());
+        .bg(theme::surface())
+        .text_size(theme::text_sm())
+        .text_color(theme::fg());
     control = match action {
         Some(action) => {
             let handler = match action.kind {
@@ -157,13 +245,8 @@ pub fn render(
                 UpdateActionKind::Install => actions.install_update.clone(),
             };
             control
-                .text_color(theme::fg())
                 .cursor_pointer()
-                .hover(|style| {
-                    style
-                        .bg(theme::surface_2())
-                        .border_color(theme::line_strong())
-                })
+                .hover(|style| style.bg(theme::surface_2()))
                 .on_click(move |_event, window, cx| handler(window, cx))
         }
         None => control.text_color(theme::fg_subtle()).cursor_default(),
@@ -171,72 +254,34 @@ pub fn render(
     control = control
         .aria_label(SharedString::from(control_label.clone()))
         .child(SharedString::from(control_label));
-    let update_row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .child(value_line(line, update_line_is_current(update)))
-        .child(control);
-    rows = rows.child(row(
-        t.get("settings.update.heading"),
-        update_row.into_any_element(),
-        false,
-    ));
 
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .child(
+    rows = rows.child(
+        pref_row(false).child(meta).child(
             div()
-                .mb(px(8.0))
-                .self_start()
-                .child(back_button(&t, move |window, cx| back(window, cx))),
-        )
-        .child(
-            div()
-                .mb(px(14.0))
-                .child(heading(settings_section_title(SettingsSection::App, &t))),
-        )
-        .child(rows)
-        .into_any_element()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .child(control),
+        ),
+    );
+
+    rows.into_any_element()
 }
 
-/// One row of the card: the setting on the left, what it is worth on the right, with the divider
-/// between rows and never above the first one.
-fn row(what: String, value: AnyElement, first: bool) -> impl IntoElement {
+/// One hairline preference row: 20 px vertical padding, divider under every row but the last.
+fn pref_row(divider: bool) -> gpui::Div {
     let mut row = div()
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap(px(10.0))
-        .px(px(13.0))
-        .py(px(11.0));
-    if !first {
-        row = row.border_t_1().border_color(theme::line());
+        .gap(px(16.0))
+        .w_full()
+        .py(px(20.0));
+    if divider {
+        row = row.border_b_1().border_color(theme::line());
     }
-    row.child(
-        div()
-            .text_size(theme::text_sm())
-            .text_color(theme::fg())
-            .child(SharedString::from(what)),
-    )
-    .child(value)
-}
-
-/// A value is read, not chosen, so it is the muted voice of the pair; "up to date" is the one good
-/// answer and gets the success colour.
-fn value_line(text: String, ok: bool) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
-        .text_color(if ok {
-            theme::success()
-        } else {
-            theme::fg_muted()
-        })
-        .child(SharedString::from(text))
+    row
 }
 
 #[cfg(test)]
@@ -301,6 +346,56 @@ mod tests {
                 "{state:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_version_row_says_the_version_and_up_to_date_or_the_state_line() {
+        let es = Locale::Es.translate();
+        let en = Locale::En.translate();
+        assert_eq!(
+            version_status_line(Some("0.2.1"), &UpdateState::Current, &es),
+            "Mirk 0.2.1 · al día."
+        );
+        assert_eq!(
+            version_status_line(Some("0.2.1"), &UpdateState::Current, &en),
+            "Mirk 0.2.1 · up to date."
+        );
+        assert_eq!(
+            version_status_line(None, &UpdateState::Current, &en),
+            en.get("settings.update.current")
+        );
+        let checking = UpdateState::Checking;
+        assert_eq!(
+            version_status_line(Some("0.2.1"), &checking, &en),
+            update_line(&checking, &en)
+        );
+        let available = UpdateState::Available { offer: offer() };
+        assert_eq!(
+            version_status_line(Some("0.2.1"), &available, &es),
+            update_line(&available, &es)
+        );
+    }
+
+    #[test]
+    fn the_inline_update_bar_exists_only_while_installing() {
+        assert_eq!(update_bar(&UpdateState::Idle), None);
+        assert_eq!(update_bar(&UpdateState::Checking), None);
+        assert_eq!(update_bar(&UpdateState::Current), None);
+        assert_eq!(update_bar(&UpdateState::Available { offer: offer() }), None);
+        assert_eq!(
+            update_bar(&UpdateState::Installing {
+                offer: offer(),
+                percent: Some(38),
+            }),
+            Some(Some(38))
+        );
+        assert_eq!(
+            update_bar(&UpdateState::Installing {
+                offer: offer(),
+                percent: None,
+            }),
+            Some(None)
+        );
     }
 
     #[test]

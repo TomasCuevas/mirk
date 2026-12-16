@@ -1,901 +1,1023 @@
-//! Ajustes → Biblioteca (`SettingsLibraryScreen.svelte`).
+//! Ajustes → Biblioteca in the merged V2 Ajustes screen (S9, S11; boards 08–09 and states 03–05/08).
 //!
-//! The way back, the title, a card of watched folders, a card to scan and one line of reach.
-//! Every card answers one question — what Mirk reads — and every action, its
-//! confirmation and its failure sentence came here with them: a removal asks first and states how
-//! many documents leave, and a folder a watched one already covers is refused before anything is
-//! scanned.
-//!
-//! Every rule the screen states — the folders card's precedence, the covering-folder refusal, the scan
-//! status and enablement, the removal's rows and the scan report's sentences — comes from
-//! `mirk_ui_model::screens` or `mirk_library_model`; this module keeps the controls the reader is
-//! holding and draws them. The "choose folder" control opens the native folder chooser (R11), whose
-//! answer only fills the field: the scan stays the button that acts on it.
+//! The section lists the watched folders as hairline rows with the illustrated folder, its display
+//! name, the full path, the document count and the always-on "incluye subcarpetas" fact. Adding a
+//! folder opens the native picker and scans in the background through [`crate::folder_scan`], drawing
+//! an inline scanning row with no live counts. Missing and unreadable folders stay inline with their
+//! recovery actions, and removal confirms through the scoped glass dialog before calling the store.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FocusHandle, SharedString, Window};
+use std::collections::HashMap;
+use std::io::ErrorKind;
+
+use gpui::{div, prelude::*, px, relative, svg, AnyElement, App, FocusHandle, SharedString};
 use mirk_i18n::Translate;
-use mirk_library_model::library::{
-    describe_scan_summary, scan_error_line, scan_failure_line, FailureReason, ScanReport,
-};
+use mirk_library_model::library::LibraryEntry;
 use mirk_ui_model::screens::{
-    covering_folder, describe_covered_folder, describe_removal, describe_watched_folders,
-    settings_section_title, FolderRemoval, SettingsSection, WatchedFolder,
+    covering_folder, describe_covered_folder, describe_watched_folders, path_segments,
+    FolderRemoval, WatchedFolder,
 };
-use mirk_ui_model::window::WindowLayout;
 
-use crate::actions::{StrAction, ValueAction};
-use crate::library_screen::{self, WindowAction};
-use crate::modal::{Modal, ModalSize};
-use crate::settings_screen::{back_button, heading};
-use crate::text_input::{
-    self, FieldInput, FieldKeyAction, FieldLink, FieldPointerAction, FieldState,
-};
+use crate::actions::{StrAction, ValueAction, WindowAction};
 use crate::theme;
 
-/// The two-column breakpoint the Svelte screen's `@media (min-width: 52rem)` names: 832 CSS pixels.
-const WIDE_BREAKPOINT: f64 = 52.0 * 16.0;
+const ICON_FOLDER_READING: &[u8] = include_bytes!("../assets/illustrations/folder-reading.svg");
+const ICON_FOLDER_PLAIN: &[u8] = include_bytes!("../assets/illustrations/folder-plain.svg");
+const ICON_PLUS: &[u8] = include_bytes!("../assets/icons/plus.svg");
+const ICON_WARNING: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 4.5Q12 1.8 13.5 4.5L22 19Q23 21 20.5 21H3.5Q1 21 2 19Z"/><path d="M12 9v5" stroke-width="2"/><circle cx="12" cy="17.3" r="1.15" fill="currentColor" stroke="none"/></svg>"#;
+const ICON_ERROR: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.6"/><path d="M12 7.2v6.1" stroke-width="2"/><circle cx="12" cy="16.8" r="1.25" fill="currentColor" stroke="none"/></svg>"#;
+const ICON_CHECK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.6"/><path d="m7.5 12 3 3.25 6.4-6.65" stroke-width="2"/></svg>"#;
 
-/// What the folders card shows below its heading, in the Svelte screen's own precedence.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum FoldersBody {
-    /// The folders could not be read; it keeps `settings.folders.error`.
-    Error(String),
-    /// Still reading or genuinely empty — the model's own sentence.
-    Message(String),
-    /// There are folders to render.
-    List,
-}
-
-/// Decides which of the three bodies the folders card draws.
-///
-/// A read failure is not an empty list, so the error wins; the model's own sentence (`still reading`
-/// or `nothing recorded`) comes next and only then the list.
-pub fn folders_body(
-    folders: Option<&[WatchedFolder]>,
-    folders_error: Option<&str>,
-    t: &Translate,
-) -> FoldersBody {
-    if let Some(message) = folders_error {
-        return FoldersBody::Error(t.with("settings.folders.error", &[("message", message)]));
-    }
-    match describe_watched_folders(folders, t) {
-        Some(line) => FoldersBody::Message(line),
-        None => FoldersBody::List,
-    }
-}
-
-/// A folder refused before scanning because a watched folder already covers it (R22).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Refusal {
-    /// The watched folder that already covers the choice.
-    pub covered: WatchedFolder,
-    /// The path the reader chose.
-    pub candidate: String,
-}
-
-/// The refusal a chosen folder earns, or `None` when nothing watched covers it.
-pub fn refusal_for(folders: &[WatchedFolder], candidate: &str) -> Option<Refusal> {
-    covering_folder(folders, candidate).map(|covered| Refusal {
-        covered: covered.clone(),
-        candidate: candidate.to_string(),
-    })
-}
-
-/// The sentence the refusal modal states.
-pub fn refusal_sentence(refusal: &Refusal, t: &Translate) -> String {
-    describe_covered_folder(&refusal.covered, &refusal.candidate, t)
-}
-
-/// The scan status line: what it says beside the dot and the folder that names the subject.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct ScanStatus {
-    /// The sentence beside the dot: scanning, or no folder chosen yet.
-    pub line: Option<String>,
-    /// The folder being acted on, when there is one to show.
-    pub subject: Option<String>,
-}
-
-/// The scan status line for what the screen is holding.
-pub fn scan_status(scanning: bool, folder: &str, t: &Translate) -> ScanStatus {
-    let subject = if folder.trim().is_empty() {
-        None
-    } else {
-        Some(folder.to_string())
-    };
-    let line = if scanning {
-        Some(t.get("scan.running"))
-    } else if folder.is_empty() {
-        Some(t.get("scan.noFolder"))
-    } else {
-        None
-    };
-    ScanStatus { line, subject }
-}
-
-/// Whether the scan can be submitted: not already running and a path to act on.
-pub fn can_scan(scanning: bool, folder: &str) -> bool {
-    !scanning && !folder.trim().is_empty()
-}
-
-/// What the folder field holds after the native chooser (`pick_folder`) answered (R11).
-///
-/// Cancelling is a normal answer and changes nothing; a real choice replaces the field with the path
-/// the chooser returned. A dialog that cannot open at all is a failure with no screen to report it to,
-/// so it leaves the field alone too — the caller writes the reason to stderr, where this application
-/// reports what it cannot do.
-pub fn folder_after_choice(current: &str, picked: Result<Option<String>, String>) -> String {
-    match picked {
-        Ok(Some(path)) => path,
-        Ok(None) | Err(_) => current.to_string(),
-    }
-}
-
-/// The removal confirmation's own rows, from the store's plan.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct RemovalDialog {
-    /// The size sentence `describe_removal` states.
-    pub sentence: String,
-    /// Whether the "another watched folder still covers" line is stated.
-    pub kept: bool,
-    /// Whether the "the reading position is kept by the viewer" line is stated.
-    pub recover: bool,
-}
-
-/// The removal confirmation's rows for one plan.
-///
-/// Only a partial removal states the kept line: with nothing leaving, `describe_removal` has already
-/// said the documents are covered by another watch and repeating it says nothing.
-pub fn removal_dialog(removal: &FolderRemoval, t: &Translate) -> RemovalDialog {
-    let documents = !removal.documents.is_empty();
-    RemovalDialog {
-        sentence: describe_removal(removal, t),
-        kept: !removal.kept.is_empty() && documents,
-        recover: documents,
-    }
-}
-
-/// Which confirmation the screen draws over it, if any.
-///
-/// Only one can be open at a time, and the removal wins the tie with the refusal: it is the one that
-/// was asked for by a click and the one waiting on an answer.
+/// The filesystem health of a watched folder at load time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Overlay {
-    Removal,
-    Refusal,
-    None,
+pub enum FolderHealth {
+    Ready,
+    Missing,
+    Permission,
 }
 
-/// The confirmation in force for what the screen is holding.
-pub fn overlay(removal: bool, refusal: bool) -> Overlay {
-    if removal {
-        Overlay::Removal
-    } else if refusal {
-        Overlay::Refusal
-    } else {
-        Overlay::None
+/// Maps a directory probe's error kind to the inline state the row draws.
+pub fn health_from_io(kind: Option<ErrorKind>) -> FolderHealth {
+    match kind {
+        None => FolderHealth::Ready,
+        Some(ErrorKind::NotFound | ErrorKind::NotADirectory) => FolderHealth::Missing,
+        Some(_) => FolderHealth::Permission,
     }
 }
 
-/// The scope line under one watched folder: how far it reaches and whether its watch is on.
-pub fn scope_line(folder: &WatchedFolder, t: &Translate) -> String {
-    let reach = if folder.recursive {
-        t.get("settings.folders.recursive")
+/// Probes one watched folder for its inline state without changing anything.
+pub fn probe_folder_health(path: &str) -> FolderHealth {
+    match std::fs::read_dir(path) {
+        Ok(directory) => {
+            drop(directory);
+            FolderHealth::Ready
+        }
+        Err(error) => health_from_io(Some(error.kind())),
+    }
+}
+
+/// The last path component, the display name every folder row carries.
+pub fn folder_display_name(path: &str) -> String {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let last = trimmed.rsplit(['/', '\\']).find(|part| !part.is_empty());
+    match last {
+        Some(part) => part.to_string(),
+        None if path.is_empty() => String::new(),
+        None => "/".to_string(),
+    }
+}
+
+/// How many library documents live under one watched folder, by whole path components.
+pub fn folder_document_count(entries: &[LibraryEntry], folder_path: &str) -> usize {
+    let folder = path_segments(folder_path);
+    entries
+        .iter()
+        .filter(|entry| {
+            if folder.is_empty() {
+                return !entry.path.trim().is_empty();
+            }
+            let document = path_segments(&entry.path);
+            document.len() >= folder.len()
+                && folder
+                    .iter()
+                    .zip(&document)
+                    .all(|(watched, part)| watched == part)
+        })
+        .count()
+}
+
+/// The section header count: `2 carpetas · 26 PDF`.
+pub fn folders_count_line(folders: usize, documents: usize, t: &Translate) -> String {
+    t.with(
+        "settings.folders.count",
+        &[
+            ("folders", &folders.to_string()),
+            ("documents", &documents.to_string()),
+        ],
+    )
+}
+
+/// A failed scan attempt for a folder that was not recorded.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ScanErrorRow {
+    pub path: String,
+    pub reason_code: String,
+}
+
+/// The inline sentence a failed scan attempt states.
+pub fn scan_error_message(row: &ScanErrorRow, t: &Translate) -> String {
+    if matches!(
+        row.reason_code.as_str(),
+        "folder-permission" | "folder-unreadable"
+    ) {
+        permission_message(t)
     } else {
-        t.get("settings.folders.notRecursive")
-    };
-    let enabled = if folder.enabled {
-        t.get("settings.folders.enabled")
+        t.error_sentence(Some(&row.reason_code))
+    }
+}
+
+/// Whether a failed scan earned the permission sentence and its error mark.
+pub fn scan_error_is_permission(row: &ScanErrorRow) -> bool {
+    matches!(
+        row.reason_code.as_str(),
+        "folder-permission" | "folder-unreadable"
+    )
+}
+
+/// The inline notice left under Biblioteca after an action.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum LibraryNotice {
+    Refused(String),
+    Added { name: String, count: usize },
+    NoPdfs { name: String },
+}
+
+/// The notice a scan completion earns: an added folder or the zero-PDF refusal.
+pub fn scan_finished_notice(path: &str, discovered: usize) -> LibraryNotice {
+    let name = folder_display_name(path);
+    if discovered > 0 {
+        LibraryNotice::Added {
+            name,
+            count: discovered,
+        }
     } else {
-        t.get("settings.folders.disabled")
-    };
-    format!("{reach} · {enabled}")
+        LibraryNotice::NoPdfs { name }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NoticeTone {
+    Ok,
+    Danger,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NoticeText {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub tone: NoticeTone,
+}
+
+/// The words and tone one inline notice states.
+pub fn notice_text(notice: &LibraryNotice, t: &Translate) -> NoticeText {
+    match notice {
+        LibraryNotice::Refused(message) => NoticeText {
+            title: None,
+            body: Some(message.clone()),
+            tone: NoticeTone::Danger,
+        },
+        LibraryNotice::Added { name, count } => NoticeText {
+            title: Some(t.with("settings.library.addedTitle", &[("name", name)])),
+            body: Some(t.with(
+                "settings.library.addedBody",
+                &[("count", &count.to_string())],
+            )),
+            tone: NoticeTone::Ok,
+        },
+        LibraryNotice::NoPdfs { name } => NoticeText {
+            title: Some(t.with("settings.library.noPdfs", &[("name", name)])),
+            body: Some(t.get("settings.library.noPdfsBody")),
+            tone: NoticeTone::Danger,
+        },
+    }
+}
+
+/// The wording of the scoped removal confirmation.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RemovalDialogParts {
+    pub title: String,
+    pub body: String,
+    pub hint: String,
+}
+
+pub fn removal_dialog_parts(removal: &FolderRemoval, t: &Translate) -> RemovalDialogParts {
+    let name = folder_display_name(&removal.folder.path);
+    RemovalDialogParts {
+        title: t.with("settings.folders.removeTitle", &[("name", &name)]),
+        body: t.with(
+            "settings.folders.removeBody",
+            &[
+                ("count", &removal.documents.len().to_string()),
+                ("path", &removal.folder.path),
+            ],
+        ),
+        hint: t.get("settings.folders.removeHint"),
+    }
+}
+
+/// The inline refusal a chosen folder earns when a watched folder already covers it.
+pub fn refusal_message(
+    folders: &[WatchedFolder],
+    candidate: &str,
+    t: &Translate,
+) -> Option<String> {
+    covering_folder(folders, candidate)
+        .map(|covered| describe_covered_folder(covered, candidate, t))
+}
+
+/// The missing-folder sentence, with the count of documents Mirk can no longer read.
+pub fn missing_folder_message(count: usize, t: &Translate) -> String {
+    t.with("settings.folders.missing", &[("count", &count.to_string())])
+}
+
+/// The permission-failure sentence of state 04.
+pub fn permission_message(t: &Translate) -> String {
+    t.get("settings.folders.permission")
 }
 
 /// The screen's own controls and outcome, held as local view state.
 pub struct SettingsLibraryState {
-    /// The folder path typed in the manual route.
-    pub folder: String,
-    /// The folder field's caret and selection (T15).
-    pub folder_edit: FieldState,
-    /// The folder field's text-input adapter (T15).
-    pub folder_input: Entity<FieldInput>,
-    /// Whether the manual route's field is disclosed.
-    pub manual_open: bool,
-    /// True while a scan is running.
-    pub scanning: bool,
-    /// The last scan's report, when it produced one.
-    pub scan_report: Option<ScanReport>,
-    /// The last scan's own failure, in the log's words and the catalogue's code.
-    pub scan_error: Option<FailureReason>,
+    /// The folder being scanned in the background, when one is running.
+    pub scanning: Option<String>,
+    /// The last inline notice: refusal, scan finished or zero PDFs.
+    pub notice: Option<LibraryNotice>,
+    /// A failed scan attempt for a folder that was not recorded.
+    pub scan_error: Option<ScanErrorRow>,
     /// The removal confirmation waiting on an answer.
     pub removal: Option<FolderRemoval>,
-    /// The refusal modal naming the folder that already covers the choice.
-    pub refusal: Option<Refusal>,
-    /// The manual folder field's focus handle.
-    pub folder_focus: FocusHandle,
-    /// The focus handle of whichever confirmation is open, so Escape reaches it.
+    /// The focus handle of the removal dialog, so Escape and safe Enter cancel it.
     pub modal_focus: FocusHandle,
 }
 
 impl SettingsLibraryState {
-    /// The screen as it opens: no path typed, the manual route closed, nothing read or asked yet.
-    pub fn new(cx: &mut App, link: FieldLink) -> Self {
-        let folder_focus = cx.focus_handle();
-        let folder_input = cx.new(|_| FieldInput::new(link, folder_focus.clone()));
+    /// The screen as it opens: nothing scanned, no notice, no confirmation.
+    pub fn new(cx: &mut App) -> Self {
         Self {
-            folder: String::new(),
-            folder_edit: FieldState::new(),
-            folder_input,
-            manual_open: false,
-            scanning: false,
-            scan_report: None,
+            scanning: None,
+            notice: None,
             scan_error: None,
             removal: None,
-            refusal: None,
-            folder_focus,
             modal_focus: cx.focus_handle(),
         }
     }
 }
 
-/// What the Biblioteca sub-screen's controls do in the shell.
+/// What the Biblioteca section's controls do in the shell.
 pub struct SettingsLibraryActions {
-    /// Returns to the Ajustes index.
-    pub back: WindowAction,
     /// Opens a watched folder itself in the file manager.
     pub open_folder: StrAction,
+    /// Opens the native folder picker and adds/scans the chosen folder.
+    pub choose_folder: WindowAction,
+    /// Stops the running background scan and rolls back a newly recorded folder.
+    pub stop_scan: WindowAction,
+    /// Retries the last failed scan attempt.
+    pub retry_scan: WindowAction,
+    /// Re-probes the watched folders after a permission failure.
+    pub recheck_folders: WindowAction,
     /// Asks the store what removing one watch would take and opens the confirmation.
     pub ask_removal: ValueAction<i64>,
     /// Carries out the removal the confirmation states.
     pub confirm_removal: WindowAction,
     /// Closes the confirmation, changing nothing.
     pub cancel_removal: WindowAction,
-    /// Closes the refusal modal, changing nothing.
-    pub close_refusal: WindowAction,
-    pub scan: WindowAction,
-    /// Opens the native folder chooser and fills the field with the folder chosen (R11).
-    pub choose_folder: WindowAction,
-    /// Opens or closes the manual route's field.
-    pub toggle_manual: WindowAction,
-    /// Focuses the manual folder field.
-    pub folder_focus: WindowAction,
-    /// One keystroke in the manual folder field.
-    pub folder_key: FieldKeyAction,
-    /// One pointer gesture in the manual folder field.
-    pub folder_pointer: FieldPointerAction,
 }
 
-/// Renders Ajustes → Biblioteca over the shell's folders and this screen's own controls.
-#[allow(clippy::too_many_arguments)]
-pub fn render(
-    state: &SettingsLibraryState,
-    folders: Option<&[WatchedFolder]>,
-    folders_error: Option<&str>,
-    layout: WindowLayout,
-    window_width: Option<f64>,
-    t: Translate,
-    actions: &SettingsLibraryActions,
-    window: &Window,
+/// The shell state and actions the Biblioteca section draws from for a frame.
+pub struct LibraryRowsView<'a> {
+    pub state: &'a SettingsLibraryState,
+    pub folders: Option<&'a [WatchedFolder]>,
+    pub folders_error: Option<&'a str>,
+    pub folder_health: &'a HashMap<i64, FolderHealth>,
+    pub entries: &'a [LibraryEntry],
+    pub maximized: bool,
+    pub t: Translate,
+    pub actions: &'a SettingsLibraryActions,
+}
+
+/// The loud "Agregar carpeta" action shared by the windowed list and the maximized mast.
+pub fn add_folder_button(
+    t: &Translate,
+    action: WindowAction,
+    margin_top: Option<f32>,
 ) -> AnyElement {
-    let available = library_screen::content_width(layout, window_width);
-    let wide = window_width.is_some_and(|width| width >= WIDE_BREAKPOINT);
-    let panels_max = if wide { 46.0 * 16.0 } else { 34.0 * 16.0 };
-    let usable = available.min(panels_max);
-    let gap = if wide { 14.0 } else { 10.0 };
-    let (folders_width, scan_width) = if wide {
-        let each = (usable - gap).max(0.0);
-        (each * 1.15 / 2.15, each / 2.15)
-    } else {
-        (usable, usable)
-    };
-
-    let folders_panel = folders_panel(folders, folders_error, folders_width, &t, actions);
-    let scan_panel = scan_panel(state, scan_width, &t, actions, window);
-
-    let back = actions.back.clone();
-    let mut panels = div()
+    let label = t.get("settings.library.addFolder");
+    let mut button = div()
+        .id("settings-add-folder")
         .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_start()
-        .gap(px(gap))
-        .max_w(px(panels_max));
-    panels = panels.child(folders_panel).child(scan_panel);
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .flex_none()
+        .px(px(14.0))
+        .py(px(9.0))
+        .rounded(theme::r_sm())
+        .bg(theme::fg())
+        .text_color(theme::fg_on_loud())
+        .text_size(theme::text_sm())
+        .font_weight(theme::weight_semibold())
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::primary_hover()))
+        .aria_label(SharedString::from(label.clone()))
+        .on_click(move |_event, window, cx| action(window, cx))
+        .child(
+            svg()
+                .data(ICON_PLUS)
+                .flex_none()
+                .size(px(16.0))
+                .text_color(theme::fg_on_loud()),
+        )
+        .child(SharedString::from(label));
+    if let Some(top) = margin_top {
+        button = button.mt(px(top));
+    }
+    button.into_any_element()
+}
+
+/// Renders the Biblioteca section's rows: folders, inline scanning/error/notice and, windowed, the
+/// scope note with the add-folder action.
+pub fn render_rows(view: LibraryRowsView<'_>) -> AnyElement {
+    let LibraryRowsView {
+        state,
+        folders,
+        folders_error,
+        folder_health,
+        entries,
+        maximized,
+        t,
+        actions,
+    } = view;
+
+    let icon_size = if maximized { 54.0 } else { 46.0 };
+    let gap = if maximized { 16.0 } else { 12.0 };
+    let pad = if maximized { 22.0 } else { 20.0 };
+
+    let mut body = div().flex().flex_col().w_full();
+
+    if let Some(error) = folders_error {
+        body = body.child(
+            div()
+                .pt(px(12.0))
+                .pb(px(4.0))
+                .text_size(theme::text_sm())
+                .line_height(px(19.5))
+                .text_color(theme::danger())
+                .child(SharedString::from(
+                    t.with("settings.folders.error", &[("message", error)]),
+                )),
+        );
+    } else {
+        match folders {
+            Some(list) if !list.is_empty() => {
+                let mut rows = div().flex().flex_col().w_full();
+                for (index, folder) in list.iter().enumerate() {
+                    let health = folder_health
+                        .get(&folder.id)
+                        .copied()
+                        .unwrap_or(FolderHealth::Ready);
+                    rows = rows.child(match health {
+                        FolderHealth::Ready => {
+                            normal_row(folder, entries, index, icon_size, gap, pad, &t, actions)
+                        }
+                        FolderHealth::Missing => {
+                            missing_row(folder, entries, icon_size, gap, &t, actions)
+                        }
+                        FolderHealth::Permission => {
+                            permission_row(folder, entries, icon_size, gap, &t, actions)
+                        }
+                    });
+                }
+                body = body.child(rows);
+            }
+            _ => {
+                let message = describe_watched_folders(folders, &t)
+                    .unwrap_or_else(|| t.get("settings.folders.empty"));
+                body = body.child(
+                    div()
+                        .pt(px(12.0))
+                        .pb(px(4.0))
+                        .text_size(theme::text_sm())
+                        .line_height(px(19.5))
+                        .text_color(theme::fg_muted())
+                        .child(SharedString::from(message)),
+                );
+            }
+        }
+    }
+
+    if let Some(path) = state.scanning.as_deref() {
+        body = body.child(scanning_row(path, icon_size, gap, &t, actions));
+    }
+    if let Some(error) = state.scan_error.as_ref() {
+        body = body.child(scan_error_row(error, icon_size, gap, &t, actions));
+    }
+    if let Some(notice) = state.notice.as_ref() {
+        body = body.child(notice_row(notice, &t));
+    }
+    if !maximized {
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(16.0))
+                .pt(px(16.0))
+                .w_full()
+                .child(
+                    div()
+                        .text_size(theme::text_sm())
+                        .line_height(px(19.5))
+                        .text_color(theme::fg_muted())
+                        .child(SharedString::from(t.get("settings.library.pdfStay"))),
+                )
+                .child(add_folder_button(&t, actions.choose_folder.clone(), None)),
+        );
+    }
+
+    body.into_any_element()
+}
+
+/// One watched folder row with its illustrated icon, name, path, facts and quiet remove action.
+#[allow(clippy::too_many_arguments)]
+fn normal_row(
+    folder: &WatchedFolder,
+    entries: &[LibraryEntry],
+    index: usize,
+    icon_size: f32,
+    gap: f32,
+    pad: f32,
+    t: &Translate,
+    actions: &SettingsLibraryActions,
+) -> AnyElement {
+    let name = folder_display_name(&folder.path);
+    let count = folder_document_count(entries, &folder.path);
+    let icon = if index == 0 {
+        ICON_FOLDER_READING
+    } else {
+        ICON_FOLDER_PLAIN
+    };
+    let open_path = folder.path.clone();
+    let open = actions.open_folder.clone();
+    let open_label = t.with("settings.folders.open", &[("path", &folder.path)]);
+    let ask = actions.ask_removal.clone();
+    let id = folder.id;
+    let remove_label = t.with("settings.folders.removeAria", &[("name", &name)]);
 
     div()
+        .id(SharedString::from(format!("settings-folder-{id}")))
         .flex()
-        .flex_col()
-        .gap(px(12.0))
+        .flex_row()
+        .items_center()
+        .gap(px(gap))
         .w_full()
-        .child(back_button(&t, move |window, cx| back(window, cx)))
-        .child(heading(settings_section_title(
-            SettingsSection::Library,
-            &t,
-        )))
-        .child(panels)
+        .pt(px(if index == 0 { 16.0 } else { pad }))
+        .pb(px(pad))
+        .border_b_1()
+        .border_color(theme::line())
+        .child(
+            svg()
+                .data(icon)
+                .flex_none()
+                .w(px(icon_size))
+                .h(px(icon_size)),
+        )
         .child(
             div()
-                .text_size(theme::text_xs())
-                .line_height(px(19.5))
-                .text_color(theme::fg_subtle())
-                .max_w(px(panels_max))
-                .child(SharedString::from(t.get("settings.library.reach"))),
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_size(theme::text_base())
+                        .font_weight(theme::weight_semibold())
+                        .line_height(px(19.0))
+                        .text_color(theme::fg())
+                        .child(SharedString::from(name.clone())),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("settings-folder-path-{id}")))
+                        .text_size(theme::text_sm())
+                        .line_height(px(19.0))
+                        .text_color(theme::fg_muted())
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme::fg()))
+                        .aria_label(SharedString::from(open_label))
+                        .on_click(move |_event, window, cx| open(open_path.as_str(), window, cx))
+                        .child(SharedString::from(folder.path.clone())),
+                )
+                .child(facts_row(count, t)),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("settings-folder-remove-{id}")))
+                .flex()
+                .flex_none()
+                .items_center()
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(theme::r_sm())
+                .text_size(theme::text_sm())
+                .text_color(theme::fg_muted())
+                .cursor_pointer()
+                .hover(|style| style.text_color(theme::danger()).bg(theme::surface_1()))
+                .aria_label(SharedString::from(remove_label))
+                .on_click(move |_event, window, cx| ask(id, window, cx))
+                .child(SharedString::from(t.get("settings.folders.remove"))),
         )
         .into_any_element()
 }
 
-/// The block's name as an eyebrow: small caps tells the reader this line names the block below it.
-fn panel_heading(text: String) -> impl IntoElement {
+/// The facts under a folder's path: `18 PDF · incluye subcarpetas`, always recursive (S3).
+fn facts_row(count: usize, t: &Translate) -> impl IntoElement {
     div()
-        .text_size(theme::text_xs())
-        .font_weight(theme::weight_semibold())
-        .text_color(theme::fg_muted())
-        .child(SharedString::from(text.to_uppercase()))
-}
-
-/// The name and the count on the other side of the same line, shared by both cards.
-fn panel_head(title: String, badge: Option<usize>) -> impl IntoElement {
-    let mut head = div()
         .flex()
         .flex_row()
-        .items_baseline()
-        .justify_between()
-        .gap(px(8.0))
-        .pt(px(11.0))
-        .pb(px(9.0))
-        .px(px(13.0))
-        .child(panel_heading(title));
-    if let Some(count) = badge {
-        head = head.child(
+        .items_center()
+        .gap(px(6.0))
+        .text_size(theme::text_sm())
+        .line_height(px(19.0))
+        .text_color(theme::fg_muted())
+        .child(
             div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_w(px(17.6))
-                .h(px(17.6))
-                .px(px(5.6))
+                .text_color(theme::fg())
+                .font_weight(theme::weight_medium())
+                .child(SharedString::from(t.with(
+                    "onboarding.summary.pdfCount",
+                    &[("count", &count.to_string())],
+                ))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(3.0))
+                .h(px(3.0))
                 .rounded_full()
-                .bg(theme::surface_2())
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_subtle())
-                .child(SharedString::from(count.to_string())),
-        );
-    }
-    head
+                .bg(theme::fg_subtle()),
+        )
+        .child(SharedString::from(t.get("settings.folders.recursive")))
 }
 
-/// The panel card: one hairline, one radius, one surface.
-fn panel(width: f32) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .w(px(width))
-        .border_1()
-        .border_color(theme::line())
-        .rounded(theme::r_lg())
-        .bg(theme::surface())
-        .overflow_hidden()
-}
-
-/// The watched folders card: the list, the model's message, or the read's failure.
-fn folders_panel(
-    folders: Option<&[WatchedFolder]>,
-    folders_error: Option<&str>,
-    width: f32,
+/// A watched folder whose path is gone (state 03).
+fn missing_row(
+    folder: &WatchedFolder,
+    entries: &[LibraryEntry],
+    icon_size: f32,
+    gap: f32,
     t: &Translate,
     actions: &SettingsLibraryActions,
 ) -> AnyElement {
-    let badge = folders
-        .filter(|list| !list.is_empty())
-        .map(<[WatchedFolder]>::len);
-    let mut card = panel(width).child(panel_head(t.get("settings.folders.heading"), badge));
+    let count = folder_document_count(entries, &folder.path);
+    let name = folder_display_name(&folder.path);
+    let choose = actions.choose_folder.clone();
+    let ask = actions.ask_removal.clone();
+    let id = folder.id;
+    feedback_row(
+        ICON_FOLDER_PLAIN,
+        icon_size,
+        gap,
+        theme::warning(),
+        ICON_WARNING,
+        theme::warning(),
+        &name,
+        &folder.path,
+        &missing_folder_message(count, t),
+        vec![
+            ButtonSpec::ghost(
+                format!("settings-folder-choose-{id}"),
+                t.get("settings.folders.chooseAnother"),
+                choose,
+            ),
+            ButtonSpec::quiet(
+                format!("settings-folder-forget-{id}"),
+                t.get("settings.folders.forget"),
+                ask_removal_action(ask, id),
+            ),
+        ],
+    )
+}
 
-    match folders_body(folders, folders_error, t) {
-        FoldersBody::Error(line) | FoldersBody::Message(line) => {
-            let is_error = folders_error.is_some();
-            card = card.child(
-                div()
-                    .px(px(13.0))
-                    .pb(px(13.0))
-                    .text_size(theme::text_sm())
-                    .text_color(if is_error {
-                        theme::danger()
-                    } else {
-                        theme::fg_muted()
-                    })
-                    .child(SharedString::from(line)),
-            );
-        }
-        FoldersBody::List => {
-            for watched in folders.unwrap_or(&[]) {
-                let path = watched.path.clone();
-                let open = actions.open_folder.clone();
-                let ask = actions.ask_removal.clone();
-                let id = watched.id;
-                let open_label = t.with("settings.folders.open", &[("path", &watched.path)]);
-                let remove_label =
-                    t.with("settings.folders.removeFolder", &[("path", &watched.path)]);
-                card = card.child(
+/// Adapts the value-carrying removal request to one folder's quiet action.
+fn ask_removal_action(ask: ValueAction<i64>, id: i64) -> WindowAction {
+    std::rc::Rc::new(move |window, cx| ask(id, window, cx))
+}
+
+/// A watched folder whose path exists but cannot be read (state 04).
+fn permission_row(
+    folder: &WatchedFolder,
+    _entries: &[LibraryEntry],
+    icon_size: f32,
+    gap: f32,
+    t: &Translate,
+    actions: &SettingsLibraryActions,
+) -> AnyElement {
+    let name = folder_display_name(&folder.path);
+    let id = folder.id;
+    let ask = actions.ask_removal.clone();
+    feedback_row(
+        ICON_FOLDER_PLAIN,
+        icon_size,
+        gap,
+        theme::danger(),
+        ICON_ERROR,
+        theme::danger(),
+        &name,
+        &folder.path,
+        &permission_message(t),
+        vec![
+            ButtonSpec::ghost(
+                format!("settings-folder-retry-{id}"),
+                t.get("settings.folders.retry"),
+                actions.recheck_folders.clone(),
+            ),
+            ButtonSpec::quiet(
+                format!("settings-folder-choose-{id}"),
+                t.get("settings.folders.chooseAnother"),
+                actions.choose_folder.clone(),
+            ),
+            ButtonSpec::quiet(
+                format!("settings-folder-forget-{id}"),
+                t.get("settings.folders.forget"),
+                ask_removal_action(ask, id),
+            ),
+        ],
+    )
+}
+
+/// A failed scan for a folder that was not recorded (state 04 and its other causes).
+fn scan_error_row(
+    error: &ScanErrorRow,
+    icon_size: f32,
+    gap: f32,
+    t: &Translate,
+    actions: &SettingsLibraryActions,
+) -> AnyElement {
+    let name = folder_display_name(&error.path);
+    let permission = scan_error_is_permission(error);
+    let accent = if permission {
+        theme::danger()
+    } else {
+        theme::warning()
+    };
+    let (icon, icon_tone) = if permission {
+        (ICON_ERROR, theme::danger())
+    } else {
+        (ICON_WARNING, theme::warning())
+    };
+    feedback_row(
+        ICON_FOLDER_PLAIN,
+        icon_size,
+        gap,
+        accent,
+        icon,
+        icon_tone,
+        &name,
+        &error.path,
+        &scan_error_message(error, t),
+        vec![
+            ButtonSpec::ghost(
+                "settings-scan-retry".to_string(),
+                t.get("settings.folders.retry"),
+                actions.retry_scan.clone(),
+            ),
+            ButtonSpec::quiet(
+                "settings-scan-choose-other".to_string(),
+                t.get("settings.folders.chooseAnother"),
+                actions.choose_folder.clone(),
+            ),
+        ],
+    )
+}
+
+enum ButtonSpec {
+    Ghost {
+        id: String,
+        label: String,
+        action: WindowAction,
+    },
+    Quiet {
+        id: String,
+        label: String,
+        action: WindowAction,
+    },
+}
+
+impl ButtonSpec {
+    fn ghost(id: String, label: String, action: WindowAction) -> Self {
+        Self::Ghost { id, label, action }
+    }
+
+    fn quiet(id: String, label: String, action: WindowAction) -> Self {
+        Self::Quiet { id, label, action }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn feedback_row(
+    folder_icon: &'static [u8],
+    icon_size: f32,
+    gap: f32,
+    accent: gpui::Rgba,
+    message_icon: &'static [u8],
+    message_tone: gpui::Rgba,
+    name: &str,
+    path: &str,
+    message: &str,
+    buttons: Vec<ButtonSpec>,
+) -> AnyElement {
+    let mut actions_row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .mt(px(8.0));
+    for button in buttons {
+        actions_row = actions_row.child(match button {
+            ButtonSpec::Ghost { id, label, action } => ghost_button(id, label, action),
+            ButtonSpec::Quiet { id, label, action } => quiet_button(id, label, action),
+        });
+    }
+
+    div()
+        .id(SharedString::from(format!(
+            "settings-folder-feedback-{path}"
+        )))
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(gap))
+        .w_full()
+        .py(px(12.0))
+        .pl(px(12.0))
+        .border_l_2()
+        .border_b_1()
+        .border_color(accent)
+        .child(
+            svg()
+                .data(folder_icon)
+                .flex_none()
+                .w(px(icon_size))
+                .h(px(icon_size)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_size(theme::text_base())
+                        .font_weight(theme::weight_semibold())
+                        .line_height(px(19.0))
+                        .text_color(theme::fg())
+                        .child(SharedString::from(name.to_string())),
+                )
+                .child(
+                    div()
+                        .text_size(theme::text_sm())
+                        .line_height(px(19.0))
+                        .text_color(theme::fg_muted())
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .child(SharedString::from(path.to_string())),
+                )
+                .child(
                     div()
                         .flex()
                         .flex_row()
-                        .items_end()
-                        .gap(px(10.0))
-                        .px(px(13.0))
-                        .py(px(10.0))
-                        .border_t_1()
-                        .border_color(theme::line())
+                        .items_start()
+                        .gap(px(8.0))
+                        .mt(px(5.0))
                         .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("settings-folder-{id}")))
-                                        .min_w(px(0.0))
-                                        .text_size(theme::text_sm())
-                                        .text_color(theme::fg())
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .overflow_hidden()
-                                        .cursor_pointer()
-                                        .hover(|style| style.text_color(theme::brand()))
-                                        .aria_label(SharedString::from(open_label))
-                                        .on_click(move |_event, window, cx| {
-                                            open(path.as_str(), window, cx)
-                                        })
-                                        .child(SharedString::from(watched.path.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(theme::text_xs())
-                                        .text_color(theme::fg_subtle())
-                                        .child(SharedString::from(scope_line(watched, t))),
-                                ),
+                            svg()
+                                .data(message_icon)
+                                .flex_none()
+                                .size(px(16.0))
+                                .mt(px(1.0))
+                                .text_color(message_tone),
                         )
                         .child(
                             div()
-                                .id(SharedString::from(format!("settings-folder-remove-{id}")))
-                                .flex_none()
-                                .px(px(9.0))
-                                .py(px(2.0))
-                                .border_1()
-                                .border_color(theme::line())
-                                .rounded(theme::r_full())
-                                .text_size(theme::text_xs())
-                                .line_height(px(16.5))
-                                .text_color(theme::fg_muted())
-                                .cursor_pointer()
-                                .hover(|style| {
-                                    style
-                                        .text_color(theme::danger())
-                                        .border_color(theme::danger_edge_hover())
-                                })
-                                .aria_label(SharedString::from(remove_label))
-                                .on_click(move |_event, window, cx| ask(id, window, cx))
-                                .child(SharedString::from(t.get("settings.folders.remove"))),
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(theme::text_sm())
+                                .line_height(px(19.0))
+                                .text_color(theme::fg())
+                                .whitespace_normal()
+                                .child(SharedString::from(message.to_string())),
                         ),
-                );
-            }
-        }
-    }
-
-    card.into_any_element()
+                )
+                .child(actions_row),
+        )
+        .into_any_element()
 }
 
-/// The scan card: the readout the actions act on, the scan itself, the manual route, and what the
-/// last scan said.
-fn scan_panel(
-    state: &SettingsLibraryState,
-    width: f32,
+/// The inline scanning row (state 05): name, path, "Buscando PDF…", Detener and a thin brand bar.
+fn scanning_row(
+    path: &str,
+    icon_size: f32,
+    gap: f32,
     t: &Translate,
     actions: &SettingsLibraryActions,
-    window: &Window,
 ) -> AnyElement {
-    let status = scan_status(state.scanning, &state.folder, t);
-    let mut readout = div()
+    let name = folder_display_name(path);
+    let stop = actions.stop_scan.clone();
+    let stop_label = t.get("settings.library.stopScan");
+    let bar_label = t.with("settings.library.scanningAria", &[("name", &name)]);
+    div()
+        .id("settings-folder-scanning")
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(7.0))
+        .gap(px(gap))
         .w_full()
-        .min_w(px(0.0))
-        .px(px(8.8))
-        .py(px(7.2))
-        .border_1()
+        .py(px(14.0))
+        .border_b_1()
         .border_color(theme::line())
-        .rounded(theme::r_sm())
-        .bg(theme::surface_1())
         .child(
-            div()
+            svg()
+                .data(ICON_FOLDER_PLAIN)
                 .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(12.0))
-                .h(px(12.0))
-                .rounded_full()
-                .bg(theme::info_halo())
-                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(theme::info())),
-        );
-    if let Some(line) = status.line {
-        readout = readout.child(
-            div()
-                .flex_none()
-                .text_size(theme::text_sm())
-                .text_color(if state.scanning {
-                    theme::fg()
-                } else {
-                    theme::fg_subtle()
-                })
-                .child(SharedString::from(line)),
-        );
-    }
-    if let Some(subject) = status.subject {
-        readout = readout.child(
-            div()
-                .min_w(px(0.0))
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_muted())
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .overflow_hidden()
-                .child(SharedString::from(subject)),
-        );
-    }
-
-    let scan_label = t.get("scan.action");
-    let enabled = can_scan(state.scanning, &state.folder);
-    let run_scan = actions.scan.clone();
-    let mut button = div()
-        .id("settings-scan-action")
-        .flex()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .min_h(px(32.0))
-        .px(px(12.8))
-        .py(px(7.2))
-        .border_1()
-        .rounded(theme::r_md())
-        .text_size(theme::text_sm())
-        .aria_label(SharedString::from(scan_label.clone()));
-    // A disabled primary action gives up the loud fill entirely: it sits on a quiet surface with a
-    // muted label, so it reads as unavailable instead of as a grey slab of the primary colour.
-    button = if enabled {
-        button
-            .border_color(theme::fg())
-            .bg(theme::fg())
-            .text_color(theme::fg_on_loud())
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::primary_hover()))
-            .on_click(move |_event, window, cx| run_scan(window, cx))
-    } else {
-        button
-            .border_color(theme::line())
-            .bg(theme::surface_1())
-            .text_color(theme::fg_subtle())
-            .cursor_default()
-    };
-    button = button.child(SharedString::from(scan_label));
-
-    let toggle = actions.toggle_manual.clone();
-    let manual_label = t.get("scan.manual");
-    let mut manual = div().flex().flex_col().gap(px(6.4)).child(
-        div()
-            .id("settings-scan-manual")
-            .self_start()
-            .text_size(theme::text_xs())
-            .text_color(theme::fg_muted())
-            .underline()
-            .cursor_pointer()
-            .hover(|style| style.text_color(theme::fg()))
-            .aria_expanded(state.manual_open)
-            .on_click(move |_event, window, cx| toggle(window, cx))
-            .child(SharedString::from(manual_label)),
-    );
-    if state.manual_open {
-        let placeholder = t.get("scan.placeholder");
-        let label = t.get("scan.folderLabel");
-        manual = manual.child(div().w_full().child(text_input::render_field(
-            SharedString::from("settings-scan-folder"),
-            &state.folder,
-            &state.folder_edit,
-            &state.folder_input,
-            Some(&placeholder),
-            SharedString::from(label),
-            &state.folder_focus,
-            state.folder_focus.is_focused(window),
-            text_input::FieldLook::Standard,
-            actions.folder_focus.clone(),
-            actions.folder_key.clone(),
-            actions.folder_pointer.clone(),
-        )));
-    }
-
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(9.6))
-        .pt(px(2.0))
-        .pb(px(13.0))
-        .px(px(13.0))
-        .child(readout)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(choose_folder_button(t, actions.choose_folder.clone()))
-                .child(button),
+                .w(px(icon_size))
+                .h(px(icon_size)),
         )
-        .child(manual);
-
-    if let Some(failure) = state.scan_error.as_ref() {
-        body = body.child(
+        .child(
             div()
-                .text_size(theme::text_xs())
-                .whitespace_normal()
-                .text_color(theme::danger())
-                .child(SharedString::from(scan_error_line(failure, t))),
-        );
-    }
-    if let Some(report) = state.scan_report.as_ref() {
-        let mut result = div().flex().flex_col().gap(px(5.6)).child(
-            div()
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_subtle())
-                .child(SharedString::from(describe_scan_summary(report, t))),
-        );
-        if !report.failures.is_empty() {
-            let mut failures = div()
                 .flex()
                 .flex_col()
-                .gap(px(5.6))
-                .text_size(theme::text_xs())
-                .text_color(theme::danger());
-            for failure in &report.failures {
-                failures = failures.child(
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(1.0))
+                .child(
                     div()
-                        .whitespace_normal()
-                        .child(SharedString::from(scan_failure_line(failure, t))),
-                );
-            }
-            result = result.child(failures);
-        }
-        body = body.child(result);
-    }
+                        .text_size(theme::text_base())
+                        .font_weight(theme::weight_semibold())
+                        .line_height(px(19.0))
+                        .text_color(theme::fg())
+                        .child(SharedString::from(name)),
+                )
+                .child(
+                    div()
+                        .text_size(theme::text_sm())
+                        .line_height(px(19.0))
+                        .text_color(theme::fg_muted())
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .child(SharedString::from(path.to_string())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .mt(px(6.0))
+                        .child(
+                            div()
+                                .text_size(theme::text_sm())
+                                .text_color(theme::fg_muted())
+                                .child(SharedString::from(t.get("settings.library.scanning"))),
+                        )
+                        .child(
+                            div()
+                                .id("settings-scan-stop")
+                                .flex()
+                                .items_center()
+                                .px(px(6.0))
+                                .py(px(3.0))
+                                .rounded(theme::r_sm())
+                                .text_size(theme::text_sm())
+                                .text_color(theme::fg_muted())
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+                                .aria_label(SharedString::from(stop_label.clone()))
+                                .on_click(move |_event, window, cx| stop(window, cx))
+                                .child(SharedString::from(stop_label.clone())),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("settings-scan-bar")
+                        .w_full()
+                        .h(px(2.0))
+                        .mt(px(6.0))
+                        .rounded(px(2.0))
+                        .bg(theme::surface_3())
+                        .overflow_hidden()
+                        .aria_label(SharedString::from(bar_label))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(0.34))
+                                .rounded(px(2.0))
+                                .bg(theme::brand_mid()),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
 
-    panel(width)
-        .child(panel_head(t.get("settings.folders.scanHeading"), None))
+/// The hairline inline notice (state 08): strong title, supporting body and success/danger mark.
+fn notice_row(notice: &LibraryNotice, t: &Translate) -> AnyElement {
+    let text = notice_text(notice, t);
+    let (tone, icon) = match text.tone {
+        NoticeTone::Ok => (theme::success(), ICON_CHECK),
+        NoticeTone::Danger => (theme::danger(), ICON_ERROR),
+    };
+    let mut body = div().flex().flex_col().flex_1().min_w(px(0.0));
+    if let Some(title) = text.title {
+        body = body.child(
+            div()
+                .text_size(theme::text_sm())
+                .font_weight(theme::weight_medium())
+                .line_height(px(19.5))
+                .text_color(theme::fg())
+                .whitespace_normal()
+                .child(SharedString::from(title)),
+        );
+    }
+    if let Some(message) = text.body {
+        body = body.child(
+            div()
+                .text_size(theme::text_sm())
+                .line_height(px(19.5))
+                .text_color(theme::fg_muted())
+                .whitespace_normal()
+                .child(SharedString::from(message)),
+        );
+    }
+    div()
+        .id("settings-library-notice")
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.0))
+        .w_full()
+        .mt(px(12.0))
+        .py(px(10.0))
+        .pl(px(12.1))
+        .border_l_2()
+        .border_color(tone)
+        .child(
+            svg()
+                .data(icon)
+                .flex_none()
+                .size(px(17.0))
+                .mt(px(1.0))
+                .text_color(tone),
+        )
         .child(body)
         .into_any_element()
 }
 
-/// The "choose folder" control: the secondary action that opens the system folder browser (R11).
-///
-/// It sits beside the scan button and changes nothing by itself — the folder it returns fills the
-/// field, and the scan is still the action that reads it.
-fn choose_folder_button(t: &Translate, on_click: WindowAction) -> impl IntoElement {
-    let label = t.get("scan.choose");
+fn ghost_button(id: String, label: String, action: WindowAction) -> AnyElement {
     div()
-        .id("settings-scan-choose")
+        .id(SharedString::from(id))
         .flex()
         .items_center()
         .justify_center()
-        .min_h(px(32.0))
-        .px(px(12.8))
-        .py(px(7.2))
+        .px(px(10.0))
+        .py(px(6.0))
         .border_1()
-        .border_color(theme::line())
-        .rounded(theme::r_md())
-        .bg(theme::surface_1())
+        .border_color(theme::line_strong())
+        .rounded(theme::r_sm())
+        .bg(theme::surface())
         .text_size(theme::text_sm())
+        .font_weight(theme::weight_medium())
         .text_color(theme::fg())
         .cursor_pointer()
-        .hover(|style| {
-            style
-                .bg(theme::surface_2())
-                .border_color(theme::line_strong())
-        })
+        .hover(|style| style.bg(theme::surface_2()))
         .aria_label(SharedString::from(label.clone()))
-        .on_click(move |_event, window, cx| on_click(window, cx))
+        .on_click(move |_event, window, cx| action(window, cx))
         .child(SharedString::from(label))
+        .into_any_element()
 }
 
-/// What one modal button looks like.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ButtonKind {
-    /// The loud primary action: the canvas' own fg fill.
-    Primary,
-    /// A raised surface with a hairline.
-    Secondary,
-    /// Destruction's own colour.
-    Danger,
-}
-
-/// One modal button with its catalogue label.
-fn action_button(
-    id: &'static str,
-    label: String,
-    kind: ButtonKind,
-    on_click: WindowAction,
-) -> impl IntoElement {
-    let mut button = div()
-        .id(id)
+fn quiet_button(id: String, label: String, action: WindowAction) -> AnyElement {
+    div()
+        .id(SharedString::from(id))
         .flex()
         .items_center()
         .justify_center()
-        .px(px(12.8))
-        .py(px(7.2))
-        .border_1()
-        .rounded(theme::r_md())
+        .px(px(9.0))
+        .py(px(6.0))
+        .rounded(theme::r_sm())
         .text_size(theme::text_sm())
-        .cursor_pointer()
-        .aria_label(SharedString::from(label.clone()))
-        .on_click(move |_event, window, cx| on_click(window, cx))
-        .child(SharedString::from(label));
-    match kind {
-        ButtonKind::Primary => {
-            button = button
-                .border_color(theme::fg())
-                .bg(theme::fg())
-                .text_color(theme::fg_on_loud())
-                .hover(|style| style.bg(theme::primary_hover()));
-        }
-        ButtonKind::Secondary => {
-            button = button
-                .border_color(theme::line())
-                .bg(theme::surface_1())
-                .text_color(theme::fg())
-                .hover(|style| {
-                    style
-                        .bg(theme::surface_2())
-                        .border_color(theme::line_strong())
-                });
-        }
-        ButtonKind::Danger => {
-            button = button
-                .border_color(theme::danger())
-                .bg(theme::danger())
-                .text_color(theme::fg_on_loud());
-        }
-    }
-    button
-}
-
-/// The modals this screen can open over the window: the removal wins the tie with the refusal, because
-/// it is the one that was asked for by a click and the one waiting on an answer.
-pub fn modals(
-    state: &SettingsLibraryState,
-    t: Translate,
-    actions: &SettingsLibraryActions,
-) -> Vec<AnyElement> {
-    let mut rendered = Vec::new();
-
-    match overlay(state.removal.is_some(), state.refusal.is_some()) {
-        Overlay::None => {}
-        Overlay::Removal => {
-            let Some(removal) = state.removal.as_ref() else {
-                return rendered;
-            };
-            let dialog = removal_dialog(removal, &t);
-            let modal = Modal::new(
-                "settings-removal",
-                t.get("settings.folders.removalTitle"),
-                ModalSize::Narrow,
-                state.modal_focus.clone(),
-            );
-            let mut body = div()
-                .flex()
-                .flex_col()
-                .gap(px(9.6))
-                .child(
-                    div()
-                        .whitespace_normal()
-                        .text_size(theme::text_xs())
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from(removal.folder.path.clone())),
-                )
-                .child(
-                    div()
-                        .whitespace_normal()
-                        .text_size(theme::text_sm())
-                        .line_height(px(19.5))
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from(dialog.sentence)),
-                );
-            if dialog.kept {
-                body = body.child(detail(t.get("settings.folders.removalKept")));
-            }
-            if dialog.recover {
-                body = body.child(detail(t.get("settings.folders.removalRecover")));
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .child(action_button(
-                        "settings-removal-cancel",
-                        t.get("settings.folders.removalCancel"),
-                        ButtonKind::Secondary,
-                        actions.cancel_removal.clone(),
-                    ))
-                    .child(action_button(
-                        "settings-removal-confirm",
-                        t.get("settings.folders.removalConfirm"),
-                        ButtonKind::Danger,
-                        actions.confirm_removal.clone(),
-                    )),
-            );
-            let close = actions.cancel_removal.clone();
-            rendered.push(
-                modal
-                    .render(move |window, cx| close(window, cx), body)
-                    .into_any_element(),
-            );
-        }
-        Overlay::Refusal => {
-            let Some(refusal) = state.refusal.as_ref() else {
-                return rendered;
-            };
-            let modal = Modal::new(
-                "settings-refusal",
-                t.get("scan.refusedTitle"),
-                ModalSize::Narrow,
-                state.modal_focus.clone(),
-            );
-            let body = div()
-                .flex()
-                .flex_col()
-                .gap(px(9.6))
-                .child(
-                    div()
-                        .whitespace_normal()
-                        .text_size(theme::text_sm())
-                        .line_height(px(19.5))
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from(refusal_sentence(refusal, &t))),
-                )
-                .child(div().flex().flex_row().justify_end().child(action_button(
-                    "settings-refusal-close",
-                    t.get("scan.refusedClose"),
-                    ButtonKind::Primary,
-                    actions.close_refusal.clone(),
-                )));
-            let close = actions.close_refusal.clone();
-            rendered.push(
-                modal
-                    .render(move |window, cx| close(window, cx), body)
-                    .into_any_element(),
-            );
-        }
-    }
-
-    rendered
-}
-
-/// One small secondary line of a modal body.
-fn detail(text: String) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
         .text_color(theme::fg_muted())
-        .child(SharedString::from(text))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+        .aria_label(SharedString::from(label.clone()))
+        .on_click(move |_event, window, cx| action(window, cx))
+        .child(SharedString::from(label))
+        .into_any_element()
 }
 
 #[cfg(test)]
-mod tests {
+mod v2_helpers {
     use super::*;
     use mirk_i18n::Locale;
-    use mirk_library_model::library::{CountedDocument, ScanFailure};
-    use mirk_ui_model::screens::describe_covered_folder;
+    use mirk_library_model::library::LibraryEntry;
 
     fn english() -> Translate {
         Locale::En.translate()
@@ -905,7 +1027,7 @@ mod tests {
         Locale::Es.translate()
     }
 
-    fn watched(id: i64, path: &str) -> WatchedFolder {
+    fn folder(id: i64, path: &str) -> WatchedFolder {
         WatchedFolder {
             id,
             path: path.to_string(),
@@ -914,223 +1036,238 @@ mod tests {
         }
     }
 
-    fn removal(documents: usize, kept: usize) -> FolderRemoval {
-        FolderRemoval {
-            folder: watched(1, "/lib/pdfs"),
-            documents: (0..documents)
-                .map(|index| format!("/lib/pdfs/{index}.pdf"))
-                .collect(),
-            kept: (0..kept)
-                .map(|index| format!("/lib/inner/{index}.pdf"))
-                .collect(),
+    fn entry(id: i64, path: &str) -> LibraryEntry {
+        LibraryEntry {
+            id,
+            path: path.to_string(),
+            title: format!("Book {id}"),
+            user_title: None,
+            authors: Vec::new(),
+            reader_authors: Vec::new(),
+            pages: None,
+            progress: None,
+            cover_page: None,
+            cover_image: None,
+            cover_source: None,
         }
     }
 
     #[test]
-    fn the_folders_card_states_an_error_first_then_its_message_then_the_list() {
-        let t = english();
-        let list = vec![watched(1, "/lib/pdfs")];
+    fn the_row_name_is_the_last_path_component() {
         assert_eq!(
-            folders_body(None, Some("disk"), &t),
-            FoldersBody::Error("Could not read the watched folders: disk".to_string())
-        );
-        // The error wins over a list that is still in hand.
-        assert_eq!(
-            folders_body(Some(&list), Some("disk"), &t),
-            FoldersBody::Error("Could not read the watched folders: disk".to_string())
+            folder_display_name("/home/ana/Documentos/Lecturas"),
+            "Lecturas"
         );
         assert_eq!(
-            folders_body(None, None, &t),
-            FoldersBody::Message("Reading the folders the store has recorded…".to_string())
+            folder_display_name("/home/ana/Documentos/Lecturas/"),
+            "Lecturas"
         );
-        assert_eq!(
-            folders_body(Some(&[]), None, &t),
-            FoldersBody::Message(
-                "No folder has been recorded yet. A scan records one.".to_string()
-            )
-        );
-        assert_eq!(folders_body(Some(&list), None, &t), FoldersBody::List);
+        assert_eq!(folder_display_name("Lecturas"), "Lecturas");
+        assert_eq!(folder_display_name("/"), "/");
+        assert_eq!(folder_display_name(""), "");
     }
 
     #[test]
-    fn refuses_only_a_folder_a_watched_one_already_covers_and_names_the_tightest() {
-        let folders = vec![watched(1, "/lib"), watched(2, "/lib/pdfs")];
-
-        let same = refusal_for(&folders, "/lib/pdfs").expect("covered by itself");
-        assert_eq!(same.covered.id, 2);
-        assert_eq!(same.candidate, "/lib/pdfs");
-        assert_eq!(
-            refusal_sentence(&same, &english()),
-            describe_covered_folder(&folders[1], "/lib/pdfs", &english())
-        );
-        assert_eq!(
-            refusal_sentence(&same, &english()),
-            "That folder is already watched, so it was not added."
-        );
-
-        let inner =
-            refusal_for(&folders, "/lib/pdfs/novelas").expect("covered by the tighter watch");
-        assert_eq!(inner.covered.id, 2);
-        assert!(refusal_sentence(&inner, &spanish()).contains("está dentro de /lib/pdfs"));
-
-        // A sibling sharing the string prefix is not inside the watch, and nothing covers an unrelated
-        // path. (`/lib` would cover `/lib/pdfs-old` honestly, so this uses the single watch.)
-        assert_eq!(
-            refusal_for(&[watched(1, "/lib/pdfs")], "/lib/pdfs-old"),
-            None
-        );
-        assert_eq!(refusal_for(&folders, "/music"), None);
-        assert_eq!(refusal_for(&[], "/lib/pdfs"), None);
+    fn counts_only_documents_under_the_folder_by_whole_components() {
+        let entries = vec![
+            entry(1, "/lib/pdfs/a.pdf"),
+            entry(2, "/lib/pdfs/nested/b.pdf"),
+            entry(3, "/lib/pdfs-old/c.pdf"),
+            entry(4, "/lib/other/d.pdf"),
+        ];
+        assert_eq!(folder_document_count(&entries, "/lib/pdfs"), 2);
+        assert_eq!(folder_document_count(&entries, "/lib/pdfs/"), 2);
+        assert_eq!(folder_document_count(&entries, "/"), 4);
+        assert_eq!(folder_document_count(&entries, "/missing"), 0);
     }
 
     #[test]
-    fn the_scan_status_names_the_subject_and_says_what_is_happening() {
-        let t = english();
-        let running = scan_status(true, "/lib/pdfs", &t);
-        assert_eq!(running.line.as_deref(), Some("Scanning…"));
-        assert_eq!(running.subject.as_deref(), Some("/lib/pdfs"));
-
-        // A blank subject is not named beside "Scanning…".
-        let running_blank = scan_status(true, "   ", &t);
-        assert_eq!(running_blank.line.as_deref(), Some("Scanning…"));
-        assert_eq!(running_blank.subject, None);
-
-        let chosen = scan_status(false, "/lib/pdfs", &t);
-        assert_eq!(chosen.line, None);
-        assert_eq!(chosen.subject.as_deref(), Some("/lib/pdfs"));
-
-        let empty = scan_status(false, "", &t);
-        assert_eq!(empty.line.as_deref(), Some("No folder chosen yet."));
-        assert_eq!(empty.subject, None);
-
-        // Whitespace is not a chosen folder for the button, and the empty sentence is not shown
-        // unless the field is literally empty — the screen's own rule.
-        let blank = scan_status(false, "   ", &t);
-        assert_eq!(blank.line, None);
-        assert_eq!(blank.subject, None);
+    fn the_section_count_reads_folders_and_pdfs() {
+        assert_eq!(folders_count_line(2, 26, &spanish()), "2 carpetas · 26 PDF");
+        assert_eq!(folders_count_line(2, 26, &english()), "2 folders · 26 PDF");
+        assert_eq!(folders_count_line(0, 0, &english()), "0 folders · 0 PDF");
     }
 
     #[test]
-    fn the_scan_waits_for_a_real_path_and_no_scan_already_running() {
-        assert!(can_scan(false, "/lib/pdfs"));
-        assert!(!can_scan(false, ""));
-        assert!(!can_scan(false, "   "));
-        assert!(!can_scan(true, "/lib/pdfs"));
-    }
-
-    #[test]
-    fn a_cancelled_or_failed_folder_choice_leaves_the_field_as_it_was() {
-        assert_eq!(folder_after_choice("/typed", Ok(None)), "/typed");
+    fn a_folder_probe_maps_ready_missing_and_permission() {
+        assert_eq!(health_from_io(None), FolderHealth::Ready);
         assert_eq!(
-            folder_after_choice("/typed", Err("no portal".to_string())),
-            "/typed"
+            health_from_io(Some(ErrorKind::NotFound)),
+            FolderHealth::Missing
         );
         assert_eq!(
-            folder_after_choice("", Ok(Some("/library/pdfs".to_string()))),
-            "/library/pdfs",
-            "a chosen folder becomes the field's value"
+            health_from_io(Some(ErrorKind::NotADirectory)),
+            FolderHealth::Missing
+        );
+        assert_eq!(
+            health_from_io(Some(ErrorKind::PermissionDenied)),
+            FolderHealth::Permission
+        );
+        assert_eq!(
+            health_from_io(Some(ErrorKind::Other)),
+            FolderHealth::Permission
+        );
+
+        let missing =
+            std::env::temp_dir().join(format!("mirk-settings-missing-{}", std::process::id()));
+        assert_eq!(
+            probe_folder_health(&missing.to_string_lossy()),
+            FolderHealth::Missing
+        );
+        assert_eq!(
+            probe_folder_health(&std::env::temp_dir().to_string_lossy()),
+            FolderHealth::Ready
         );
     }
 
     #[test]
-    fn the_removal_modal_states_only_the_rows_the_plan_justifies() {
-        let t = english();
-        let leaving = removal_dialog(&removal(7, 3), &t);
-        assert_eq!(
-            leaving.sentence,
-            "7 documents of this folder leave your library."
-        );
-        assert!(leaving.kept);
-        assert!(leaving.recover);
-
-        let all_kept = removal_dialog(&removal(0, 3), &t);
-        assert_eq!(
-            all_kept.sentence,
-            "Every document of this folder stays: another watched folder still covers it."
-        );
-        // Nothing leaves, so the kept line would only repeat the sentence, and no reading position is
-        // involved.
-        assert!(!all_kept.kept);
-        assert!(!all_kept.recover);
-
-        let none = removal_dialog(&removal(0, 0), &t);
-        assert_eq!(
-            none.sentence,
-            "No document of this folder is in your library, so only the watch is removed."
-        );
-        assert!(!none.kept);
-        assert!(!none.recover);
-
-        let single = removal_dialog(&removal(1, 0), &t);
-        assert_eq!(
-            single.sentence,
-            "1 document of this folder leaves your library."
-        );
-        assert!(!single.kept);
-        assert!(single.recover);
-    }
-
-    #[test]
-    fn the_removal_confirmation_wins_the_tie_with_the_refusal() {
-        assert_eq!(overlay(false, false), Overlay::None);
-        assert_eq!(overlay(true, false), Overlay::Removal);
-        assert_eq!(overlay(false, true), Overlay::Refusal);
-        assert_eq!(overlay(true, true), Overlay::Removal);
-    }
-
-    #[test]
-    fn a_folder_row_states_its_reach_and_whether_its_watch_is_on_in_the_catalogue_words() {
-        let t = english();
-        let mut folder = watched(1, "/lib/pdfs");
-        assert_eq!(
-            scope_line(&folder, &t),
-            "includes subfolders · watcher enabled"
-        );
-
-        folder.recursive = false;
-        assert_eq!(scope_line(&folder, &t), "top level only · watcher enabled");
-
-        folder.enabled = false;
-        assert_eq!(scope_line(&folder, &t), "top level only · watcher disabled");
-
-        folder.recursive = true;
-        assert_eq!(
-            scope_line(&folder, &t),
-            "includes subfolders · watcher disabled"
-        );
-
-        // The Spanish row reads from the Spanish catalogue, not from a second sentence here.
-        assert_eq!(
-            scope_line(&watched(1, "/lib/pdfs"), &spanish()),
-            "incluye subcarpetas · vigilancia activada"
-        );
-    }
-
-    #[test]
-    fn a_scan_report_is_rendered_with_the_models_own_sentences() {
-        // The report shape the screen consumes, so a field rename in the model breaks here first.
-        let report = ScanReport {
-            root: "/lib/pdfs".to_string(),
-            discovered: vec!["/lib/pdfs/a.pdf".to_string()],
-            counted: vec![CountedDocument {
-                path: "/lib/pdfs/a.pdf".to_string(),
-                pages: 3,
-                title: None,
-                author: None,
-            }],
-            skipped: Vec::new(),
-            failures: vec![ScanFailure {
-                path: "/lib/pdfs/b.pdf".to_string(),
-                reason: "the file is corrupt".to_string(),
-                reason_code: Some("document-corrupt".to_string()),
-            }],
+    fn the_scan_error_sentences_name_permission_and_the_generic_cause() {
+        let permission = ScanErrorRow {
+            path: "/home/ana/Documentos/Revistas".to_string(),
+            reason_code: "folder-permission".to_string(),
         };
-        let t = english();
         assert_eq!(
-            describe_scan_summary(&report, &t),
-            "Counted 1 of 1 PDFs in /lib/pdfs."
+            scan_error_message(&permission, &spanish()),
+            "No tenés permiso para leer esta carpeta. No se agregó nada a tu biblioteca."
         );
-        assert!(scan_failure_line(&report.failures[0], &t).starts_with("/lib/pdfs/b.pdf: "));
-        assert!(scan_failure_line(&report.failures[0], &t).contains("damaged"));
+        assert_eq!(
+            scan_error_message(
+                &ScanErrorRow {
+                    path: "/x".to_string(),
+                    reason_code: "folder-unreadable".to_string(),
+                },
+                &english()
+            ),
+            "You don't have permission to read this folder. Nothing was added to your library."
+        );
+        let missing = ScanErrorRow {
+            path: "/x".to_string(),
+            reason_code: "folder-missing".to_string(),
+        };
+        assert_eq!(
+            scan_error_message(&missing, &english()),
+            english().get("error.folder-missing")
+        );
+    }
+
+    #[test]
+    fn a_finished_scan_yields_an_added_or_empty_notice() {
+        assert_eq!(
+            scan_finished_notice("/home/ana/Documentos/Revistas", 8),
+            LibraryNotice::Added {
+                name: "Revistas".to_string(),
+                count: 8
+            }
+        );
+        assert_eq!(
+            scan_finished_notice("/home/ana/Documentos/Revistas", 0),
+            LibraryNotice::NoPdfs {
+                name: "Revistas".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn the_added_notice_names_the_folder_and_the_new_count() {
+        let added = notice_text(
+            &LibraryNotice::Added {
+                name: "Revistas".to_string(),
+                count: 8,
+            },
+            &spanish(),
+        );
+        assert_eq!(
+            added.title.as_deref(),
+            Some("Revistas se agregó a tu biblioteca.")
+        );
+        assert_eq!(added.body.as_deref(), Some("8 PDF nuevos disponibles."));
+        assert_eq!(added.tone, NoticeTone::Ok);
+
+        let empty = notice_text(
+            &LibraryNotice::NoPdfs {
+                name: "Revistas".to_string(),
+            },
+            &spanish(),
+        );
+        assert_eq!(
+            empty.title.as_deref(),
+            Some("No encontramos PDF en Revistas.")
+        );
+        assert_eq!(
+            empty.body.as_deref(),
+            Some("No se agregó nada a tu biblioteca.")
+        );
+        assert_eq!(empty.tone, NoticeTone::Danger);
+
+        let refused = notice_text(
+            &LibraryNotice::Refused("That folder is already watched.".to_string()),
+            &english(),
+        );
+        assert_eq!(refused.title, None);
+        assert_eq!(
+            refused.body.as_deref(),
+            Some("That folder is already watched.")
+        );
+        assert_eq!(refused.tone, NoticeTone::Danger);
+    }
+
+    #[test]
+    fn the_removal_confirmation_names_folder_count_path_and_hint() {
+        let removal = FolderRemoval {
+            folder: folder(1, "/home/ana/Documentos/Lecturas"),
+            documents: (0..18)
+                .map(|index| format!("/home/ana/Documentos/Lecturas/{index}.pdf"))
+                .collect(),
+            kept: Vec::new(),
+        };
+        let es = removal_dialog_parts(&removal, &spanish());
+        assert_eq!(es.title, "¿Quitar Lecturas de Mirk?");
+        assert_eq!(
+            es.body,
+            "Los 18 PDF de /home/ana/Documentos/Lecturas salen de tu biblioteca. Los archivos siguen en su carpeta."
+        );
+        assert_eq!(es.hint, "Podés volver a agregarla cuando quieras.");
+
+        let en = removal_dialog_parts(&removal, &english());
+        assert_eq!(en.title, "Remove Lecturas from Mirk?");
+        assert_eq!(
+            en.body,
+            "The 18 PDFs in /home/ana/Documentos/Lecturas leave your library. The files stay in their folder."
+        );
+        assert_eq!(en.hint, "You can add it back whenever you want.");
+    }
+
+    #[test]
+    fn the_inline_refusal_names_the_covering_folder_without_a_modal() {
+        let folders = vec![folder(1, "/lib/pdfs")];
+        assert_eq!(
+            refusal_message(&folders, "/lib/pdfs", &english()).as_deref(),
+            Some("That folder is already watched, so it was not added.")
+        );
+        assert_eq!(
+            refusal_message(&folders, "/lib/pdfs/novelas", &english()).as_deref(),
+            Some("That folder is inside /lib/pdfs, which is already watched, so it was not added.")
+        );
+        assert_eq!(refusal_message(&folders, "/music", &english()), None);
+    }
+
+    #[test]
+    fn the_missing_and_permission_sentences_match_the_gallery() {
+        assert_eq!(
+            missing_folder_message(8, &spanish()),
+            "La carpeta ya no está en esa ruta. Mirk no puede leer sus 8 PDF."
+        );
+        assert_eq!(
+            missing_folder_message(8, &english()),
+            "The folder is no longer at that path. Mirk can't read its 8 PDFs."
+        );
+        assert_eq!(
+            permission_message(&spanish()),
+            "No tenés permiso para leer esta carpeta. No se agregó nada a tu biblioteca."
+        );
+        assert_eq!(
+            permission_message(&english()),
+            "You don't have permission to read this folder. Nothing was added to your library."
+        );
     }
 }
