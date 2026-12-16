@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Global};
+use gpui::{App, AsyncApp, Bounds, Global, Pixels};
 use mirk_app::shell::{self, ShellAction};
 
 use crate::services::Services;
@@ -34,6 +34,9 @@ pub struct Platform {
     services: Services,
     /// A screen a tray entry asked for before the window existed; consumed by the next [`Shell::new`].
     pending_screen: Option<&'static str>,
+    /// Where the last window really was on screen, so a tray Show reopens there instead of centred
+    /// (T24, S2). `None` until a window has been placed, which is the first run.
+    saved_bounds: Option<Bounds<Pixels>>,
 }
 
 impl Global for Platform {}
@@ -60,6 +63,7 @@ pub fn ensure(cx: &mut App, locale: Option<&str>, visible: bool) {
         tray,
         services,
         pending_screen: None,
+        saved_bounds: None,
     });
 
     // The application-level quit hook stops both loops even when the window was hidden and no Shell
@@ -112,6 +116,21 @@ pub fn take_pending_screen(cx: &mut App) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Records the bounds a Mirk window really has, so the next one a tray Show opens lands there.
+///
+/// Called while the window is alive (every bounds change) and once more just before it is removed.
+pub fn save_bounds(cx: &mut App, bounds: Bounds<Pixels>) {
+    if cx.has_global::<Platform>() {
+        cx.global_mut::<Platform>().saved_bounds = Some(bounds);
+    }
+}
+
+/// The bounds the last Mirk window had, or `None` before any window was placed (T24).
+pub fn saved_bounds(cx: &mut App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<Platform>()
+        .and_then(|platform| platform.saved_bounds)
 }
 
 /// Drains the tray's clicks, if the tray exists and has any waiting.

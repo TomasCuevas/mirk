@@ -185,12 +185,15 @@ impl Shell {
         state.window_maximized = Some(window.is_maximized());
         let window_visible_active = window.is_visible() && window.is_window_active();
 
-        // A native window-manager close (the compositor's own titlebar button on GNOME) is the user
-        // asking to close the application, not to hide it in the tray; hiding is the bar/tray Hide
-        // control. With `QuitMode::Explicit` a removed window no longer quits on its own, so the
-        // close request is turned into the same real quit the bar's close control performs.
-        window.on_window_should_close(cx, |_window, cx| {
-            cx.quit();
+        // A native window-manager close (Alt+F4, or the compositor's own titlebar button on GNOME)
+        // hides the application to the tray, the same thing the bar's X does; only the tray menu's
+        // Quit ends the application (T25, S2). Returning `false` stops GPUI from closing on its own,
+        // because the hide path removes the window itself.
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell
+                .update(cx, |shell, cx| shell.hide_window(window, cx))
+                .ok();
             false
         });
 
@@ -232,6 +235,8 @@ impl Shell {
         cx.observe_window_bounds(window, |this, window, cx| {
             this.state.window_width = Some(window.viewport_size().width.to_f64());
             this.state.window_maximized = Some(window.is_maximized());
+            // Where the window really is now, for the tray's Show to reopen there (T24).
+            platform::save_bounds(cx, window.bounds());
             cx.notify();
         })
         .detach();
@@ -500,13 +505,17 @@ impl Shell {
         self.choose_window_layout(next, window, cx);
     }
 
-    /// Hides the application: flushes the open reader and removes the window from the compositor (T20).
+    /// Hides the application: flushes the open reader and removes the window from the compositor.
     ///
+    /// This is what the bar's X, a native window-manager close and the tray's Hide all do (T20, T25).
     /// GPUI 0.3 has no hide API, but removing the window destroys its Wayland/X11 toplevel, so it
     /// leaves alt-tab and the dock entirely. The tray and the watcher loops live in the application
     /// global, so they keep running; the tray's Show opens a fresh window over the same store.
     fn hide_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_reader_on_teardown();
+        // The removed toplevel takes its placement with it, so the bounds are kept in the platform
+        // global the tray Show reads back (T24).
+        platform::save_bounds(cx, window.bounds());
         platform::set_menu(cx, Some(self.state.locale.as_str()), false);
         window.remove_window();
     }
@@ -2702,7 +2711,7 @@ impl Render for Shell {
         let maximized = self.state.full_screen() == Some(true);
         let weak = cx.entity().downgrade();
         let bar_actions = window_bar::BarActions {
-            hide: window_action(&weak, |shell, window, cx| shell.hide_window(window, cx)),
+            close: window_action(&weak, |shell, window, cx| shell.hide_window(window, cx)),
             toggle_maximize: window_action(&weak, |shell, window, cx| {
                 shell.toggle_full_screen(window, cx)
             }),
@@ -2878,12 +2887,45 @@ fn main_window_options(bounds: Bounds<gpui::Pixels>) -> WindowOptions {
     }
 }
 
+/// The placement a reopened window takes: the bounds it had when it hid, when those numbers can
+/// place a window at all, else the caller's centred fallback (T24, S2).
+///
+/// X11, Windows and macOS honour the position; Wayland has no client-set toplevel position, so
+/// there the compositor places the fresh window and this is only the size it asks for.
+pub(crate) fn reopen_bounds<F>(saved: Option<Bounds<gpui::Pixels>>, centred: F) -> Bounds<gpui::Pixels>
+where
+    F: FnOnce() -> Bounds<gpui::Pixels>,
+{
+    match saved.filter(bounds_place_a_window) {
+        Some(bounds) => bounds,
+        None => centred(),
+    }
+}
+
+/// Whether `bounds` names a real rectangle: finite origin and size, and a positive width and height.
+fn bounds_place_a_window(bounds: &Bounds<gpui::Pixels>) -> bool {
+    let values = [
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    ];
+    values.iter().all(|value| value.is_finite())
+        && f32::from(bounds.size.width) > 0.0
+        && f32::from(bounds.size.height) > 0.0
+}
+
 /// Opens the main window at the size of the stored layout, reading it from the store first so the
-/// first frame already has the right shape (T20, S3).
+/// first frame already has the right shape; a reopen after a hide returns to the bounds the last
+/// window had, and a first run stays centred (T20, T24, S3).
 pub(crate) fn open_main_window(cx: &mut App) {
     let layout = stored_window_layout();
     let (width, height) = initial_window_size_for(layout);
-    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    // The maximised and preset arrangements come back through `Shell::new`'s layout pass, so only the
+    // placement is chosen here.
+    let bounds = reopen_bounds(platform::saved_bounds(cx), || {
+        Bounds::centered(None, size(px(width), px(height)), cx)
+    });
     cx.open_window(main_window_options(bounds), |window, cx| {
         cx.new(|cx| Shell::new(window, cx, true))
     })
@@ -2919,8 +2961,9 @@ fn main() {
     // S5: an installed package carries pdfium inside its own layout; record that directory before
     // any reader or cover call can ask the resolver where the library lives.
     packaging::register_packaged_pdfium();
-    // T20: hiding removes the only window without ending the application, so closing the last window
-    // must not quit on its own; only the close/quit controls call `cx.quit()`.
+    // T20/T25: hiding removes the only window without ending the application, so closing the last
+    // window must not quit on its own; only the tray menu's Quit (and the updater's restart) call
+    // `cx.quit()`.
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
@@ -2953,6 +2996,59 @@ mod tests {
             options.window_decorations,
             Some(WindowDecorations::Client)
         ));
+    }
+
+    #[test]
+    fn a_reopened_window_takes_the_bounds_it_hid_with() {
+        let saved = Bounds {
+            origin: point(px(120.0), px(80.0)),
+            size: size(px(838.0), px(844.0)),
+        };
+        let chosen = reopen_bounds(Some(saved), || panic!("the centred fallback must not run"));
+        assert_eq!(chosen.origin, point(px(120.0), px(80.0)));
+        assert_eq!(chosen.size, size(px(838.0), px(844.0)));
+    }
+
+    #[test]
+    fn a_first_window_with_no_saved_bounds_falls_back_to_the_centred_placement() {
+        let centred = Bounds {
+            origin: point(px(643.0), px(100.0)),
+            size: size(px(634.0), px(844.0)),
+        };
+        assert_eq!(reopen_bounds(None, || centred), centred);
+    }
+
+    #[test]
+    fn a_saved_bounds_that_cannot_place_a_window_falls_back_to_centred() {
+        let centred = || Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(634.0), px(844.0)),
+        };
+        let unusable = [
+            Bounds {
+                origin: point(px(f32::NAN), px(10.0)),
+                size: size(px(634.0), px(844.0)),
+            },
+            Bounds {
+                origin: point(px(0.0), px(f32::INFINITY)),
+                size: size(px(634.0), px(844.0)),
+            },
+            Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(f32::NAN), px(844.0)),
+            },
+            Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(634.0), px(0.0)),
+            },
+            Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(-634.0), px(844.0)),
+            },
+        ];
+        for bounds in unusable {
+            assert_eq!(reopen_bounds(Some(bounds), centred), centred());
+        }
     }
 
     #[test]

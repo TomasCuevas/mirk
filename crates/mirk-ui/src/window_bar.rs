@@ -1,17 +1,17 @@
 //! The custom top bar (A2), and the reader's half of it (S10 of `odd/tasks/ui-0.3.0.md`).
 //!
 //! The application is undecorated on purpose, so this is the only title bar there is: pressing it moves
-//! the window, a double click toggles the two window states, and it draws the four controls the owner
-//! asked for — minimise, hide, maximise/restore and close. The bar is a drag handle, not a control; its
-//! own buttons carry the interactive semantics, and every press that is not on one of them becomes a
-//! window drag.
+//! the window, a double click toggles the two window states, and it draws the three controls — minimise,
+//! maximise/restore and close, where close hides the application to the tray (T25). The bar is a drag
+//! handle, not a control; its own buttons carry the interactive semantics, and every press that is not on
+//! one of them becomes a window drag.
 //!
 //! While a document is open the work — the way back, its cover, its title and author, and the page chip
 //! — takes the wordmark's place in the same 44 px strip, and the reader's own view controls (the zoom and
 //! the way into concentration) are drawn after the chip in the two wide modes. The bar renders what it
 //! is handed and holds none of that state.
 //!
-//! The bar stays visible in full screen so closing and hiding remain reachable there; concentration
+//! The bar stays visible in full screen so closing to the tray remains reachable there; concentration
 //! hides the whole strip at the shell, because concentration is no chrome at all.
 
 use std::path::Path;
@@ -30,33 +30,27 @@ use crate::theme;
 const ICON_MINIMIZE: &[u8] = include_bytes!("../assets/icons/minimize.svg");
 const ICON_MAXIMIZE: &[u8] = include_bytes!("../assets/icons/maximize.svg");
 const ICON_RESTORE: &[u8] = include_bytes!("../assets/icons/restore.svg");
-const ICON_HIDE: &[u8] = include_bytes!("../assets/icons/hide.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 
 /// The height of the strip: 2.75 rem at the 16 px root the interface uses.
 pub const BAR_HEIGHT: f32 = 44.0;
 
-/// One control the bar draws, in the order the owner asked for: minimise first, hide beside it, then
-/// maximise and close as the outer pair.
+/// One control the bar draws, in the order the owner asked for: minimise first, then maximise and
+/// close as the outer pair.
 struct Control {
     id: &'static str,
     label: String,
     icon: &'static [u8],
 }
 
-/// The four controls of the bar, in order.
-fn controls(t: Translate, maximized: bool) -> [Control; 4] {
+/// The three controls of the bar, in order. Close is the hide-to-the-tray (T25).
+fn controls(t: Translate, maximized: bool) -> [Control; 3] {
     [
         Control {
             id: "window-minimize",
             label: t.get("window.minimize"),
             icon: ICON_MINIMIZE,
-        },
-        Control {
-            id: "window-hide",
-            label: t.get("window.hide"),
-            icon: ICON_HIDE,
         },
         Control {
             id: "window-maximize",
@@ -116,13 +110,12 @@ pub struct ReaderChrome<'a> {
 
 /// What the bar's window-state controls ask the shell to do beyond the two GPUI can do alone.
 ///
-/// Minimise and close are window/platform calls the bar owns; hide and maximise change application
-/// state — the tray's visibility and the stored layout — so they go through the shell's own paths
-/// (T20, S2).
+/// Minimise is a window/platform call the bar owns; close and maximise change application state — the
+/// tray's visibility and the stored layout — so they go through the shell's own paths (T20, T25).
 #[derive(Clone)]
 pub struct BarActions {
-    /// Removes the window and leaves the application in the tray.
-    pub hide: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Closes to the tray: flushes the reader and removes the window, the application stays alive.
+    pub close: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Toggles between full screen and the reader's remembered preset.
     pub toggle_maximize: Rc<dyn Fn(&mut Window, &mut App)>,
 }
@@ -211,7 +204,7 @@ pub fn render(
         let pressed = control.id == "window-maximize" && maximized;
         let label = SharedString::from(control.label.clone());
         let icon_group = SharedString::from(format!("window-control-icon-{}", control.id));
-        let hide = actions.hide.clone();
+        let close = actions.close.clone();
         let toggle_maximize = actions.toggle_maximize.clone();
         buttons = buttons.child(
             div()
@@ -236,9 +229,8 @@ pub fn render(
                     cx.stop_propagation();
                     match control.id {
                         "window-minimize" => window.minimize_window(),
-                        "window-hide" => hide(window, cx),
                         "window-maximize" => toggle_maximize(window, cx),
-                        _ => cx.quit(),
+                        _ => close(window, cx),
                     }
                 })
                 // A control is a button, and pressing it must never also start a window drag. The
@@ -442,4 +434,43 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
         work = work.child(view_controls);
     }
     work.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirk_i18n::Locale;
+
+    fn ids(t: Translate, maximized: bool) -> Vec<&'static str> {
+        controls(t, maximized)
+            .iter()
+            .map(|control| control.id)
+            .collect()
+    }
+
+    #[test]
+    fn the_bar_draws_three_controls_minimise_maximise_and_close() {
+        let t = Locale::Es.translate();
+        assert_eq!(
+            ids(t, false),
+            ["window-minimize", "window-maximize", "window-close"]
+        );
+        // The dedicated hide-to-the-tray control is gone: the X is the hide (T25).
+        assert!(controls(t, false)
+            .iter()
+            .all(|control| control.id != "window-hide"));
+    }
+
+    #[test]
+    fn the_maximise_control_words_and_draws_the_restore_in_full_screen() {
+        let t = Locale::En.translate();
+        let windowed = controls(t, false);
+        assert_eq!(windowed[1].id, "window-maximize");
+        assert_eq!(windowed[1].label, t.get("window.maximize"));
+        assert_eq!(windowed[1].icon, ICON_MAXIMIZE);
+        let restored = controls(t, true);
+        assert_eq!(restored[1].label, t.get("window.restore"));
+        assert_eq!(restored[1].icon, ICON_RESTORE);
+        assert_ne!(ICON_MAXIMIZE, ICON_RESTORE);
+    }
 }
