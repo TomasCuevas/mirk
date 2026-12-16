@@ -1422,7 +1422,8 @@ pub fn set_language(store: &Store, locale: &str) -> Result<(), MirkError> {
 pub fn get_window_layout(store: &Store) -> Result<Option<String>, MirkError> {
     Ok(store
         .get_setting(crate::layout::LAYOUT_SETTING)?
-        .filter(|layout| crate::layout::WindowLayout::parse(layout).is_some()))
+        .and_then(|layout| crate::layout::WindowLayout::parse(&layout))
+        .map(|layout| layout.key().to_string()))
 }
 
 /// Stores the chosen window layout, refusing a value this build does not know.
@@ -1432,14 +1433,14 @@ pub fn get_window_layout(store: &Store) -> Result<Option<String>, MirkError> {
 /// window is sized by the command wrapper in `main.rs`, not here, so this decision stays testable
 /// without a display — and a refused value never reaches the store, so a stored choice survives it.
 pub fn set_window_layout(store: &Store, layout: &str) -> Result<(), MirkError> {
-    if crate::layout::WindowLayout::parse(layout).is_none() {
+    let Some(parsed) = crate::layout::WindowLayout::parse(layout) else {
         return Err(MirkError::InvalidInput {
             field: "layout",
             value: layout.to_string(),
             expected: crate::layout::LAYOUT_KEYS.join(", "),
         });
-    }
-    store.set_setting(crate::layout::LAYOUT_SETTING, layout)
+    };
+    store.set_setting(crate::layout::LAYOUT_SETTING, parsed.key())
 }
 
 /// The `settings` key suggestions are switched on and off under. The interface writes it and every
@@ -3093,7 +3094,9 @@ mod tests {
                 assert_eq!(field, "layout");
                 assert_eq!(value, "columns-5");
                 assert!(
-                    expected.contains("columns-2") && expected.contains("auto"),
+                    expected.contains("columns-3")
+                        && expected.contains("auto")
+                        && !expected.contains("columns-2"),
                     "the refusal names what is accepted instead: {expected}"
                 );
             }
@@ -3104,6 +3107,26 @@ mod tests {
             get_window_layout(&store).expect("read"),
             Some("columns-3".to_string()),
             "a refused choice must leave the stored one in force"
+        );
+    }
+
+    #[test]
+    fn legacy_column_layouts_migrate_to_the_three_column_window() {
+        let store = in_memory_store();
+        store
+            .set_setting(crate::layout::LAYOUT_SETTING, "columns-2")
+            .expect("store a legacy two-column layout");
+        assert_eq!(
+            get_window_layout(&store).expect("read"),
+            Some("columns-3".to_string())
+        );
+
+        set_window_layout(&store, "columns-4").expect("store a legacy four-column layout");
+        assert_eq!(
+            store
+                .get_setting(crate::layout::LAYOUT_SETTING)
+                .expect("read the raw setting"),
+            Some("columns-3".to_string())
         );
     }
 

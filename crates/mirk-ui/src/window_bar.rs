@@ -1,15 +1,13 @@
-//! The custom top bar (A2), and the reader's half of it (S10 of `odd/tasks/ui-0.3.0.md`).
+//! The custom 44 px top row (A2, S6/S8).
 //!
-//! The application is undecorated on purpose, so this is the only title bar there is: pressing it moves
-//! the window, a double click toggles the two window states, and it draws the three controls — minimise,
-//! maximise/restore and close, where close hides the application to the tray (T25). The bar is a drag
-//! handle, not a control; its own buttons carry the interactive semantics, and every press that is not on
-//! one of them becomes a window drag.
+//! The application is undecorated on purpose, so this row doubles as the title bar: pressing it moves
+//! the window, a double click toggles the two window states, and it draws exactly three controls —
+//! minimise, maximise/restore and close-to-tray. The bar is a drag handle, not a control; every press
+//! that is not on one of the buttons becomes a window drag.
 //!
-//! While a document is open the work — the way back, its cover, its title and author, and the page chip
-//! — takes the wordmark's place in the same 44 px strip, and the reader's own view controls (the zoom and
-//! the way into concentration) are drawn after the chip in the two wide modes. The bar renders what it
-//! is handed and holds none of that state.
+//! Normal screens draw it as a hairline row on the canvas with no wordmark or glass; the permanent rail
+//! already carries the brand. While a document is open the same 44 px row carries the work and the
+//! reader's view controls. The bar renders what it is handed and holds none of that state.
 //!
 //! The bar stays visible in full screen so closing to the tray remains reachable there; concentration
 //! hides the whole strip at the shell, because concentration is no chrome at all.
@@ -22,7 +20,6 @@ use gpui::{
     SharedString, Window,
 };
 use mirk_i18n::Translate;
-use mirk_ui_model::window::WindowLayout;
 
 use crate::actions::WindowAction;
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
@@ -34,7 +31,7 @@ const ICON_RESTORE: &[u8] = include_bytes!("../assets/icons/restore.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 
-/// The height of the strip: 2.75 rem at the 16 px root the interface uses.
+/// The height of the top row: 2.75 rem at the 16 px root the interface uses.
 pub const BAR_HEIGHT: f32 = 44.0;
 
 /// One control the bar draws, in the order the owner asked for: minimise first, then maximise and
@@ -89,8 +86,6 @@ pub struct ReaderChrome<'a> {
     pub page: u32,
     /// The document's length, or `None` when the listing does not know it.
     pub total: Option<u32>,
-    /// The window's mode: two per row draws the compact work block.
-    pub layout: WindowLayout,
     /// Whether the page field is open.
     pub asking: bool,
     /// What the reader typed in the page field.
@@ -150,9 +145,9 @@ pub fn render(
         .w_full()
         .pl(if reading { px(8.0) } else { theme::space_4() })
         .pr(if reading { px(6.0) } else { px(5.6) })
-        .bg(theme::glass())
+        .bg(theme::canvas())
         .border_b_1()
-        .border_color(theme::glass_border())
+        .border_color(theme::line())
         // The bar is the window's drag handle: a press that is not a double click starts the move
         // gesture, and the second press of a double click toggles the window's two states, exactly as
         // the Svelte shell's top bar did (S4 of `window-drag.md`).
@@ -174,23 +169,9 @@ pub fn render(
                 .bg(theme::line_strong()),
         );
     } else {
-        // The wordmark is the one place the product names itself. The dot is the mark: one accent,
-        // small, and it is not a button and not a status.
-        bar = bar.justify_between().child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme::space_2())
-                .child(div().size(px(6.4)).rounded_full().bg(theme::brand()))
-                .child(
-                    div()
-                        .text_size(px(15.2))
-                        .font_family(theme::FONT_SANS)
-                        .font_weight(theme::weight_semibold())
-                        .text_color(theme::fg())
-                        .child("mirk"),
-                ),
-        );
+        // V2 normal screens draw no duplicate wordmark or glass: the rail carries the brand and this
+        // hairline row only carries the three window controls.
+        bar = bar.justify_end();
     }
 
     let mut buttons =
@@ -273,8 +254,6 @@ pub fn render(
 
 /// The work the bar carries while a reader has the window, and the page chip or field.
 fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
-    let compact = reader.layout == WindowLayout::Columns2;
-
     let back = reader.on_back.clone();
     let back_button = div()
         .id("reader-back")
@@ -319,16 +298,13 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             .into_any_element(),
     };
 
-    let mut title = div()
-        .text_size(px(if compact { 12.0 } else { 13.0 }))
+    let title = div()
+        .text_size(px(13.0))
         .font_weight(theme::weight_medium())
         .text_color(theme::fg())
+        .whitespace_nowrap()
+        .text_ellipsis()
         .child(SharedString::from(reader.title.to_string()));
-    title = if compact {
-        title.line_clamp(2)
-    } else {
-        title.whitespace_nowrap().text_ellipsis()
-    };
 
     let mut meta = div()
         .flex()
@@ -339,7 +315,7 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
         .h(px(30.0))
         .gap(px(2.0))
         .child(title);
-    if !compact && !reader.byline.is_empty() {
+    if !reader.byline.is_empty() {
         meta = meta.child(
             div()
                 .whitespace_nowrap()
@@ -374,16 +350,19 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             ),
             reader.on_jump_pointer.clone(),
         );
-        let mut ask = div().flex().flex_none().items_center().gap(px(6.0));
-        if !compact {
-            ask = ask.child(
+        let ask = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .child(
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::fg_muted())
                     .child(SharedString::from(jump_label)),
-            );
-        }
-        ask.child(field).into_any_element()
+            )
+            .child(field);
+        ask.into_any_element()
     } else {
         let open = reader.on_jump_open.clone();
         let label = match reader.total {

@@ -1,0 +1,213 @@
+# Feature: apply the approved V2 interface and the first-run onboarding
+
+Branch: `feat/mirk-v2-ui`. Created: 2026-12-16.
+Engram mirror: `odd/mirk-v2/tasks`.
+The approved artboards under `design/v2-screens/` and `design/v2-onboarding/` are the visual and copy
+specification; this document binds the behaviour that surrounds them.
+
+## Specs
+
+**S1 — the final request, verbatim.**
+> "Muy bien, ahora si, mas a la obra, hay que aplicar todos los diseños V2 en la aplicacion. No solo
+> se trata de aplicar diseño, si no que tambien logica para que el onboarding funcione correctamente"
+
+**S2 — what stays, what changes, and what is removed, verbatim from the original brief.**
+> "Cosas que mantendria:
+> - Las tipografias
+> - La paleta de colores
+> Cosas que cambiaria:
+> - los iconos
+> - el diseño de cada pantalla
+> Sacaria la logica y por ende el diseño de 2,3,4 filas, dejaria unicamente 3 filas o pantalla
+> completa, osea, maximizado o no.
+> Tambien, debes agregar mockups para una seccion onboarding que aun no existe en la app pero habria
+> que poner."
+
+**S3 — adjustments to the approved direction, verbatim.**
+> "Cosas a mejorar:
+> - En el onboarding "carpeta sin pdfs" dice el boton "Incluir subcarpetas y escanear", esto es
+>   erroneo ya que siempre se escanean las subcarpetas, deberia cambiarse y solo tener el boton
+>   "Elegir otra carpeta".
+> - Los mockups de onboarding no tienen la version de pestaña mas pequeña, ya que por defecto se
+>   abre en modo ventana.
+> - En las cards del los pdfs pasa que en algunos dice el numero de pagina por el que va y en otros el
+>   porcentaje. Deberia decir el porcentaje siempre.
+> - En el lector, falta colocar junto al nombre de la obra, la portada de la misma. Esta solo estara
+>   en modo ventana completa.
+> - Los botones de accion de la pestaña no deberian ser esos, solamente deberia ser minimizar,
+>   maximizar y cerrar, que cerrar realmente cierra la aplicacion al tray."
+
+**S4 — development data never touches the installed library (original brief).**
+> "Recuerda no mezclar los datos de mi aplicacion ya instalada con la aplicacion en desarrollo, para
+> ello, tendras que crear una carpeta en otro lugar para escanear y cargar de pdfs y no mi carpeta
+> mega/libros"
+
+Debug builds keep using the `mirk-dev` data profile (or an explicit `MIRK_DATA_DIR` under `.dev/`).
+The development library lives under `.dev/library` behind a gitignored `.dev/`, populated with copies of
+the repository's own PDF fixtures, never `~/mega/libros`. No capture or smoke run may point at
+`~/mega/libros`.
+
+**S5 — the approved artboards are the interface to build.**
+The 10 boards in `design/v2-screens/` and the 10 in `design/v2-onboarding/` (compact 430 first, then
+634) are authoritative for layout, vector drawings, icons, typography, palette, labels and examples.
+The interface keeps Inter + Instrument Serif and the existing token palette from `theme.rs`. Every
+new visible string exists in both the Spanish and English catalogues.
+
+**S6 — shell, window and navigation.**
+The left rail is permanent at every width: mark plus Inicio, Biblioteca and Ajustes, with the active
+marker and a text label on hover/focus. The old bottom pill, full-screen sidebar copy and glass top
+bar are replaced by the V2 rail, a hairline sticky top row carrying contextual controls and the three
+window buttons. Only Minimizar, Maximizar/Restaurar and Cerrar en la bandeja exist; closing hides the
+window in the system tray (it does not quit), and the app can be reopened from the tray. The saved
+window has exactly two states: windowed 634 × 844 with three grid columns, or maximised (work area)
+with seven columns. Old stored `columns-2` / `columns-4` presets migrate to the three-column window;
+no Ventana settings section remains. A maximise/restore toggle switches and persists the two states.
+
+**S7 — Inicio, Biblioteca and cards (artboards 01–04).**
+Inicio has the single "Seguir leyendo" hero, then "En curso", "Terminados" and "Sin abrir hace mucho"
+sections; no carousels, arrows or duplicated sidebar. Maximised places the stale list beside the hero
+and shows seven cards per row. Biblioteca has the hairline search/filter row, counts lede, cover grid
+(3 windowed, 7 maximised) and a single hairline pager. Cards show title, author, total pages and
+progress always as a percentage from 0 % to 100 %, with a matching determinate progress bar where
+drawn; no card shows a current page instead of a percentage. Progress and page counts remain truthful
+to the store's provenance.
+
+**S8 — Lector (artboards 05–07).**
+The reader uses the V2 top row: back, work title/byline, zoom control (`Aa`), concentration control,
+page field (`current / total`), then the three window buttons. No footer bar. The page is a white sheet
+with the reader's existing PDF rendering and navigation. A vertical progress gutter sits at the right
+edge at every width, showing current page, progress segment and total pages. A miniature cover appears
+next to the title only in the maximised window; windowed has no cover. Concentration hides chrome,
+keeps the sheet, shows a small progress ring and an "Esc para salir" hint; Esc exits. Existing
+keyboard zoom, page navigation and reader actions keep working.
+
+**S9 — Ajustes (artboards 08–09 and 10).**
+Ajustes is one screen (no index or sub-screens): Biblioteca (watched folders with illustrated folder
+icons, path, document count and "incluye subcarpetas", add-folder and scan actions, scope note) and
+Aplicación (language segmented control, version/update status and action). Windowed is a compact stack;
+maximised is a bounded two-column plate with title, add-folder action, illustration and note on the left
+and the two sections on the right. Removing a folder opens the scoped confirmation dialog naming the
+folder, count and path, with Cancelar focused and safe; confirming removes it from Mirk without deleting
+files. Scanning and folder errors appear inline with their recovery actions; no separate Ventana screen
+or 2/3/4 options remain.
+
+**S10 — Onboarding (artboards 01–10, compact 430 and 634).**
+First run opens the onboarding when onboarding has not been completed or skipped. It has three steps:
+1. Bienvenida: intro, "Solo lectura" and "Solo PDF" notes, primary "Elegir una carpeta…", secondary
+   "Configurar después" that marks onboarding done and opens the empty library.
+2. La carpeta: chosen path ("Cambiar…" reopens the native picker), static "Se incluyen las
+   subcarpetas" note, and "Escanear esta carpeta" / back control.
+3. El escaneo: indeterminate progress with the path and reach; no fabricated live count or percentage.
+   Cancel makes no unwanted change and returns to choosing a folder. Scanning always includes
+   subfolders. On completion, a positive count shows Listo with the found total, reach, primary "Abrir
+   la biblioteca" and secondary "Agregar otra carpeta"; zero PDFs shows "No encontramos PDF en
+   [carpeta]" with the summary and exactly one action, "Elegir otra carpeta" (no "incluir subcarpetas
+   y escanear"). Starting onboarding is persisted as completed/skipped so it does not return each
+   launch; existing libraries with folders do not get onboarding retroactively.
+
+**S12 — remove every suggestion feature, verbatim requirement.**
+> "Algo que me di cuenta es que no hay nada de sugerencia en los mockups de v2, pero esta bien,
+> quita toda la logica relacionada a las sugerencias, nunca fue algo que me haya agradado ni
+> gustado"
+
+Suggestions are removed completely, not hidden: no Sugerencias route or screen, no suggestion queue,
+settings toggle or commands, no suggestion state/detector fields, no candidate detector or provider
+support used only for suggestions, no suggestion rows/actions in the store API, and no orphaned
+suggestion copy or tests. Existing reading progress, watched folders, PDF scanning, reader, updater and
+tray behavior remain intact. Existing databases must still open and keep all reading/folder data; any
+retired schema is not allowed to break migration/startup. The frozen historical migration DDL stays
+dormant and unchanged (no schema-version bump or destructive drop); every suggestion API, type, helper,
+route, state, command, detector/recent-suggestion producer, catalog key, test and doc reference is
+removed. Reading-time tracking (`track.rs`, `RecentDocuments::read_at`, open-document detector) and
+`open_events` stay because they serve reading progress, not suggestions. Also remove
+`mirk-app/src/path_identity.rs`, which serves only suggestion deduplication. This supersedes
+suggestion references in S9 and S11.
+
+**S11 — contextual states, copy and verification.**
+The states gallery (board 10) guides inline recoveries: empty library, missing folder, permission
+failure, scanning row, update in progress/failed, scan-finished notice, external-viewer notice and
+unavailable PDF. Copy uses the existing error phrases/catalogue where applicable. Onboarding, layout
+migration, percentage cards, window controls and settings merging get deterministic tests; the
+workspace test suite, `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D
+warnings` pass, plus headless capture evidence for the changed screens when available. Existing
+behaviour not named in S2/S3 stays unless it conflicts with the approved V2 boards.
+
+## Tasks
+
+- [ ] T1 (S4): Keep dev data and PDFs under `.dev/`, gitignored; never seed `~/mega/libros`; record the
+  isolated run/capture command. Route: inline.
+- [ ] T2 (S5, S6): Foundation: V2 assets/icons, tokens/helpers, split rail/shell and three window
+  controls. Route: inline/delegated.
+- [ ] T3 (S2, S3, S6): Window layout model only two states (634 windowed 3 columns, maximised 7
+  columns), migration of old stored presets, remove Ventana screen, maximise/restore behaviour. Route:
+  delegated/inline.
+- [ ] T4 (S7): V2 Inicio and Biblioteca layouts, cards with percentage-only progress and 3/7 grids.
+  Route: delegated.
+- [ ] T5 (S8): V2 Lector chrome, white sheet presentation, gutter, concentration, maximised cover.
+  Route: delegated.
+- [ ] T6 (S9, S11): Merged V2 Ajustes screen, scoped remove dialog and inline folder/update states.
+  Route: delegated.
+- [ ] T7 (S10): First-run onboarding logic, persistence and compact/regular screens. Route: delegated.
+- [ ] T8 (S5, S11): i18n Spanish/English parity for every new string, capture/screenshot checks and
+  final verification. Route: inline.
+- [ ] T9 (S1, S11): Review the finished candidate and report commit evidence. Route: parent.
+- [ ] T10 (S12): Remove the complete suggestions feature (route/screen, state/detector, commands,
+  store API/queue, catalog keys, tests, docs describing live UI behavior) while preserving existing
+  databases and all reading/folder behavior. Route: delegated/inline, separate work-unit commit.
+
+## Log
+
+L1 — Owner's original brief (2026-12-16):
+> "Hay que cambiar el diseño COMPLETAMENTE de la aplicacion, mantendria pocas cosas del diseño actual.
+> Cosas que mantendria:
+> - Las tipografias
+> - La paleta de colores
+> Cosas que cambiaria:
+> - los iconos
+> - el diseño de cada pantalla
+> Sacaria la logica y por ende el diseño de 2,3,4 filas, dejaria unicamente 3 filas o pantalla completa,
+> osea, maximizado o no.
+> Tambien, debes agregar mockups para una seccion onboarding que aun no existe en la app pero habria
+> que poner.
+> Primero mejora los diseños en design/ recuerda no inspirarte demasiado en el diseño actual porque
+> tiene muchisimas falencias, busca inspiraciones en otros sitios, otras aplicaciones, y recien ahi
+> mejora los mockups. Luego, una vez que te de el okey tendrias que ir implementando esos nuevos
+> diseños y logica en la app. Recuerda no mezclar los datos de mi aplicacion ya instalada con la
+> aplicacion en desarrollo, para ello, tendras que crear una carpeta en otro lugar para escanear y
+> cargar de pdfs y no mi carpeta mega/libros"
+
+L2 — Owner asked to polish the first V2 boards; Ajustes, onboarding and states were weakest. Those
+were redesigned; punctuation and state labels were aligned.
+
+L3 — Owner specified the small UI rules:
+> "- En el onboarding \"carpeta sin pdfs\" dice el boton \"Incluir subcarpetas y escanear\", esto es
+> erroneo ya que siempre se escanean las subcarpetas, deberia cambiarse y solo tener el boton
+> \"Elegir otra carpeta\".
+> - Los mockups de onboarding no tienen la version de pestaña mas pequeña, ya que por defecto se
+> abre en modo ventana.
+> - En las cards del los pdfs pasa que en algunos dice el numero de pagina por el que va y en otros el
+> porcentaje. Deberia decir el porcentaje siempre.
+> - En el lector, falta colocar junto al nombre de la obra, la portada de la misma. Esta solo estara
+> en modo ventana completa.
+> - Los botones de accion de la pestaña no deberian ser esos, solamente deberia ser minimizar,
+> maximizar y cerrar, que cerrar realmente cierra la aplicacion al tray."
+
+L4 — Owner approved the art direction ("los diseños quedaron ESPECTACULARES") and asked for a backup
+and a final SVG polish. Backup is `design/mirk-v2-antes-svg-20261216.zip`; all 137 SVG placements were
+redrawn and visually checked.
+
+L5 — Owner asked to group the old boards into one canvas board "Mirk V1 - pantallas" for navigation;
+done with 30 artboards, 27 preserved comments and one manifest. Later removed its 2-per-row and
+4-per-row variants, leaving 16 boards (3 per row, full screen, reader concentration and states).
+
+L6 — Owner authorized implementation: apply every V2 design in the application and implement the
+onboarding logic, not only its visuals. Feature branch created from `main`; behavior specs S1–S11 are
+the contract.
+
+L7 — Owner noticed V2 artboards contain no suggestions and removed the feature completely:
+> "Algo que me di cuenta es que no hay nada de sugerencia en los mockups de v2, pero esta bien,
+> quita toda la logica relacionada a las sugerencias, nunca fue algo que me haya agradado ni
+> gustado"
+
+Added S12 and T10. The implementation must delete suggestion logic end to end rather than leaving it
+route-hidden or disabled, and keep existing installed data readable.

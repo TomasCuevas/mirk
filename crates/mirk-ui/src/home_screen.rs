@@ -39,7 +39,7 @@ pub fn strip_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGe
 pub fn head_gap(layout: WindowLayout) -> f32 {
     let root = interface_font_size(layout) as f32;
     match layout {
-        WindowLayout::Columns2 | WindowLayout::Columns3 | WindowLayout::Columns4 => 0.75 * root,
+        WindowLayout::Columns3 => 0.75 * root,
         WindowLayout::Auto => 0.5 * root,
     }
 }
@@ -59,15 +59,7 @@ pub struct PanelMetrics {
 pub fn panel_metrics(layout: WindowLayout) -> PanelMetrics {
     let root = interface_font_size(layout) as f32;
     match layout {
-        WindowLayout::Columns2 => PanelMetrics {
-            padding_top: 0.625 * root,
-            padding_x: 0.6875 * root,
-            padding_bottom: 0.75 * root,
-            margin_first: 0.625 * root,
-            margin_following: 0.875 * root,
-            margin_after_note: 1.0 * root,
-        },
-        WindowLayout::Columns3 | WindowLayout::Columns4 => PanelMetrics {
+        WindowLayout::Columns3 => PanelMetrics {
             padding_top: 0.625 * root,
             padding_x: 0.75 * root,
             padding_bottom: 0.75 * root,
@@ -273,7 +265,6 @@ pub fn render(view: HomeView<'_>) -> AnyElement {
     let tile_width = strip.card_width;
     let head_gap = head_gap(layout);
     let full = layout == WindowLayout::Auto;
-    let narrow = layout == WindowLayout::Columns2;
     let head_row_gap = if full { 18.0 } else { 12.0 };
 
     for (index, (category, items)) in sections.iter().enumerate() {
@@ -344,7 +335,6 @@ pub fn render(view: HomeView<'_>) -> AnyElement {
             .items_start()
             .justify_between()
             .gap(px(head_row_gap))
-            .when(narrow, |row| row.flex_wrap())
             .child(heading)
             .child(pill);
 
@@ -421,61 +411,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn states_the_tile_width_each_board_measures() {
-        // Each board's strip is the grid's own row inside the panel: the layout's window, minus the
-        // screen's and the panel's side insets, over the layout's column count.
-        let narrow = strip_geometry(WindowLayout::Columns2, Some(430.0));
-        assert_eq!(narrow.columns, 2);
+    fn states_the_tile_width_each_v2_board_measures() {
+        let windowed = strip_geometry(WindowLayout::Columns3, Some(634.0));
+        assert_eq!(windowed.columns, 3);
         assert!(
-            (narrow.card_width - 182.2).abs() < 0.01,
+            (windowed.card_width - 166.933).abs() < 0.02,
             "{}",
-            narrow.card_width
+            windowed.card_width
         );
 
-        let medium = strip_geometry(WindowLayout::Columns3, Some(634.0));
-        assert_eq!(medium.columns, 3);
-        assert!(
-            (medium.card_width - 185.6).abs() < 0.01,
-            "{}",
-            medium.card_width
-        );
-
-        let wide = strip_geometry(WindowLayout::Columns4, Some(838.0));
-        assert_eq!(wide.columns, 4);
-        assert!(
-            (wide.card_width - 187.8).abs() < 0.01,
-            "{}",
-            wide.card_width
-        );
-
-        // Full screen has no count: the grid's auto-fill decides it (seven at 1920 px), and the strip
-        // draws that many tiles inside the panel.
-        let full = strip_geometry(WindowLayout::Auto, Some(1920.0));
+        // Full screen has no count: the grid's auto-fill decides seven at 1440 px, and the strip draws
+        // that many tiles inside the panel.
+        let full = strip_geometry(WindowLayout::Auto, Some(1440.0));
         assert_eq!(full.columns, 7);
         assert!(
-            (full.card_width - 229.314).abs() < 0.02,
+            (full.card_width - 181.2).abs() < 0.02,
             "{}",
             full.card_width
         );
     }
 
-    /// The strip's own inner width at a measured window: the window minus the screen's two side
-    /// paddings, the panel's two side paddings and its hairline border.
+    /// The strip's own inner width at a measured window: the window minus the rail, the screen's two
+    /// side paddings, the panel's two side paddings and its hairline border.
     fn strip_inner_width(layout: WindowLayout, window_width: f32) -> f32 {
         let metrics = panel_metrics(layout);
-        window_width - 2.0 * theme::space_4().as_f32() - 2.0 * metrics.padding_x - 2.0
+        window_width
+            - theme::RAIL_WIDTH
+            - 2.0 * theme::space_4().as_f32()
+            - 2.0 * metrics.padding_x
+            - 2.0
     }
 
     #[test]
     fn a_carousel_strip_shows_the_grids_own_column_count() {
-        // The owner's report (T21): at two per row the strip showed three works, at three per row
-        // four and at four per row five and a half. What fits across the strip has to be the grid's
-        // column count at the same layout, no more.
         let cases = [
-            (WindowLayout::Columns2, 430.0_f32),
-            (WindowLayout::Columns3, 634.0),
-            (WindowLayout::Columns4, 838.0),
-            (WindowLayout::Auto, 1920.0),
+            (WindowLayout::Columns3, 634.0_f32),
+            (WindowLayout::Auto, 1440.0),
             (WindowLayout::Auto, 634.0),
         ];
         for (layout, window) in cases {
@@ -496,39 +467,28 @@ mod tests {
 
     #[test]
     fn states_the_head_to_strip_air_each_board_measures() {
-        for layout in [
-            WindowLayout::Columns2,
-            WindowLayout::Columns3,
-            WindowLayout::Columns4,
-        ] {
-            assert_eq!(head_gap(layout), 12.0);
-        }
-        assert_eq!(head_gap(WindowLayout::Auto), 9.0);
+        assert_eq!(head_gap(WindowLayout::Columns3), 12.0);
+        assert_eq!(head_gap(WindowLayout::Auto), 8.0);
     }
 
     #[test]
-    fn draws_the_panel_padding_and_margins_the_three_window_variants_measure() {
-        let narrow = panel_metrics(WindowLayout::Columns2);
-        assert_eq!(narrow.padding_top, 10.0);
-        assert_eq!(narrow.padding_x, 11.0);
-        assert_eq!(narrow.padding_bottom, 12.0);
-        assert_eq!(narrow.margin_first, 10.0);
-        assert_eq!(narrow.margin_following, 14.0);
-        assert_eq!(narrow.margin_after_note, 16.0);
-
-        let wide = panel_metrics(WindowLayout::Columns3);
-        assert_eq!(wide.padding_x, 12.0);
-        assert_eq!(wide.margin_first, 10.0);
-        assert_eq!(wide.margin_following, 14.0);
+    fn draws_the_panel_padding_and_margins_each_board_measures() {
+        let windowed = panel_metrics(WindowLayout::Columns3);
+        assert_eq!(windowed.padding_top, 10.0);
+        assert_eq!(windowed.padding_x, 12.0);
+        assert_eq!(windowed.padding_bottom, 12.0);
+        assert_eq!(windowed.margin_first, 10.0);
+        assert_eq!(windowed.margin_following, 14.0);
+        assert_eq!(windowed.margin_after_note, 16.0);
 
         let full = panel_metrics(WindowLayout::Auto);
         for (actual, expected) in [
-            (full.padding_top, 6.3),
-            (full.padding_x, 13.5),
-            (full.padding_bottom, 8.1),
-            (full.margin_first, 9.0),
-            (full.margin_following, 20.7),
-            (full.margin_after_note, 18.0),
+            (full.padding_top, 5.6),
+            (full.padding_x, 12.0),
+            (full.padding_bottom, 7.2),
+            (full.margin_first, 8.0),
+            (full.margin_following, 18.4),
+            (full.margin_after_note, 16.0),
         ] {
             assert!((actual - expected).abs() < 0.01, "{actual} vs {expected}");
         }

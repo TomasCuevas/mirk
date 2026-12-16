@@ -47,8 +47,11 @@ const DEFAULT_CAPTURE_DIR: &str = "/tmp/mirk-shots";
 /// The environment variable that names a data directory to reuse instead of a fresh temp one.
 const CAPTURE_DATA_DIR_ENV: &str = "MIRK_CAPTURE_DATA_DIR";
 
-/// The reader's library, scanned when the store has no watched folder yet.
-const LIBRARY_FOLDER: &str = "/home/tomas-cuevas/Documents/Mega/Libros";
+/// The repository-local development library, scanned when the isolated store has no watched folder.
+///
+/// `.dev/` is gitignored and holds copies of the repository's own PDF fixtures, so capture never
+/// reads the installed application's library (S4 of `odd/tasks/mirk-v2.md`).
+const LIBRARY_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.dev/library");
 
 /// The window the application opens: 634 × 844 logical pixels (T1).
 const WINDOW_WIDTH: f32 = 634.0;
@@ -426,14 +429,6 @@ impl Capture {
         self.drive(|shell, _, _| shell.state.navigate(View::Settings(SettingsSection::App)));
         self.settle();
         self.shot("08-ajustes-aplicacion.png")?;
-
-        self.drive(|shell, _, _| {
-            shell
-                .state
-                .navigate(View::Settings(SettingsSection::Window))
-        });
-        self.settle();
-        self.shot("09-ajustes-ventana.png")?;
 
         self.drive(|shell, _, _| {
             shell

@@ -4,8 +4,8 @@
 //! module decides what that looks like. The values are the ones `web/src/styles/tokens.css` carried, so a
 //! screen moved from Svelte to GPUI looks the same on the same canvas.
 //!
-//! The window starts at 634 × 844 and can be widened by the reader's layout choice (Ajustes → Ventana,
-//! two/three/four per row, or full screen), so every measurement is sized for the narrowest window first.
+//! The window has two V2 states: the 634 × 844 windowed state and the maximized work area. Every
+//! measurement is sized for the narrowest window first, with the 56 px rail permanent at every width.
 
 use std::borrow::Cow;
 
@@ -16,6 +16,9 @@ use gpui::{
 
 /// The canvas: the wallpaper's near-black indigo.
 pub const CANVAS: u32 = 0x0a0714;
+
+/// The permanent left navigation rail's width in CSS pixels (S6).
+pub const RAIL_WIDTH: f32 = 56.0;
 
 /// The mark and nothing else: it is not an action colour, and it must not compete with the progress ramp.
 pub fn brand() -> Rgba {
@@ -30,21 +33,6 @@ pub fn brand_mid() -> Rgba {
 
 pub fn brand_mid_soft() -> Rgba {
     rgba(0xc47aa822)
-}
-
-/// The current destination in the navigation: a pane of the wallpaper's mid-pink, not a white lift.
-/// The gradient is the Svelte rule's two stops (`Navbar.svelte` `button.active`).
-pub fn nav_active_fill() -> Background {
-    linear_gradient(
-        180.0,
-        linear_color_stop(rgba(0xc47aa842), 0.0),
-        linear_color_stop(rgba(0xc47aa81f), 1.0),
-    )
-}
-
-/// The glyph of the current destination, brighter than the label so the state reads at a glance.
-pub fn nav_active_icon() -> Rgba {
-    rgb(0xf0bfd8)
 }
 
 /// Unfilled surfaces are translucent whites, so whatever is behind them — the aurora, a cover — shows
@@ -66,6 +54,8 @@ pub fn surface_3() -> Rgba {
 }
 
 /// Liquid glass: the tint a floating pane gets over the canvas, the light it catches on its top edge.
+/// Kept for floating dialogs and popovers even while the normal shell draws on the canvas.
+#[allow(dead_code)]
 pub fn glass() -> Rgba {
     rgba(0x120d2080)
 }
@@ -178,22 +168,6 @@ pub fn menu_bg() -> Rgba {
 /// The row the pointer or the arrow keys are on inside a list of choices.
 pub fn menu_row_hover() -> Rgba {
     rgba(0xffffff1f)
-}
-
-/// The drawn window inside a layout option (`SettingsWindowScreen.svelte` `.preview`): the canvas at
-/// 60 %, so the bars read as a pane and not as a card.
-pub fn preview_pane() -> Rgba {
-    rgba(0x0a071499)
-}
-
-/// The layout option in force in Ajustes → Ventana: the brand's own 50 % edge.
-pub fn option_active_border() -> Rgba {
-    rgba(0xe6a3c980)
-}
-
-/// The layout option in force in Ajustes → Ventana: the brand's own 10 % fill.
-pub fn option_active_bg() -> Rgba {
-    rgba(0xe6a3c91a)
 }
 
 /// The scan status dot's halo: the info hue at 18 % (`SettingsLibraryScreen.svelte` `.dot`).

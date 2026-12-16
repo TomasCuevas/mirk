@@ -1,25 +1,21 @@
-//! The window-chrome controls the custom top bar draws, and the four layouts the window can take.
+//! The window-chrome controls the V2 top row draws, and the two window states Mirk keeps.
 //!
-//! The application is undecorated on purpose — native decorations would bring a maximise button the
-//! user explicitly does not want — so the three controls the user does want live here as data: the top
-//! bar renders exactly [`WINDOW_CONTROLS`], which is what makes "there is no maximise control"
-//! testable instead of a promise.
+//! The application is undecorated on purpose, so the three controls live here as data: the top row
+//! renders exactly [`WINDOW_CONTROLS`] — minimise, maximise/restore and close-to-tray — and never a
+//! fourth control.
 //!
-//! The window's SIZE is a choice of its own and not a fourth chrome control: it lives in Ajustes →
-//! Ventana, because it is a stored preference like the language. The three presets state how many
-//! documents a row holds and the desktop process sizes the window to fit exactly that row; full screen
-//! is the one layout with no count.
+//! The window has exactly two states: the 634 × 844 windowed state with three grid columns, and the
+//! maximized state filling the work area with an auto-filling grid. Both are stored as a preference;
+//! legacy two- and four-column keys migrate to the three-column window.
 //!
-//! The Tauri command names in [`WINDOW_CONTROLS`] are data here; the calls that perform them (and the
-//! `invoke` readers for the stored preset and the window's maximize state) are platform services and
-//! live in the shell, not in this crate.
+//! The command names in [`WINDOW_CONTROLS`] are data here; the calls that perform them live in the
+//! shell, not in this crate.
 
-/// The four things the top bar can ask the shell to do.
+/// The three things the top bar can ask the shell to do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WindowAction {
     Minimize,
     Maximize,
-    Hide,
     Close,
 }
 
@@ -29,20 +25,17 @@ impl WindowAction {
         match self {
             WindowAction::Minimize => "minimize",
             WindowAction::Maximize => "maximize",
-            WindowAction::Hide => "hide",
             WindowAction::Close => "close",
         }
     }
 }
 
-/// The drawing a control uses: three strokes in one hand — the same 1.6 weight, the same rounded caps,
-/// the same 16 px box — rather than font glyphs borrowed from three typefaces.
+/// The drawing a control uses: the shared 16 px SVG box rather than font glyphs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WindowIcon {
     Minimize,
     Maximize,
     Restore,
-    Hide,
     Close,
 }
 
@@ -53,7 +46,6 @@ impl WindowIcon {
             WindowIcon::Minimize => "minimize",
             WindowIcon::Maximize => "maximize",
             WindowIcon::Restore => "restore",
-            WindowIcon::Hide => "hide",
             WindowIcon::Close => "close",
         }
     }
@@ -72,26 +64,17 @@ pub struct WindowControl {
     pub icon: WindowIcon,
 }
 
-/// Exactly minimise, hide, maximise/restore and close — in that order (S4, R6).
+/// Exactly minimise, maximise/restore and close-to-tray — in that order (S6).
 ///
-/// The maximise entry is the one whose label and drawing depend on the window's state: it names
-/// "maximise" while the window is not full screen and "restore" while it is. That state is the WINDOW's
-/// and not the store's. It chooses the same stored layout Ajustes → Ventana does, which is what keeps
-/// the button and the selected option in agreement. The two window states read left to right — minimise
-/// first, then the tray control — because the user asked for that order and, with full screen the stored
-/// default, maximise sits beside close as the outer pair.
-pub const WINDOW_CONTROLS: [WindowControl; 4] = [
+/// The maximise entry is the one whose label and drawing depend on the window's real maximized state:
+/// it names "maximise" while the window is not maximized and "restore" while it is. Closing hides the
+/// window in the system tray; the application stays alive and the tray reopens it.
+pub const WINDOW_CONTROLS: [WindowControl; 3] = [
     WindowControl {
         action: WindowAction::Minimize,
         command: "minimize_window",
         label_key: "window.minimize",
         icon: WindowIcon::Minimize,
-    },
-    WindowControl {
-        action: WindowAction::Hide,
-        command: "hide_window",
-        label_key: "window.hide",
-        icon: WindowIcon::Hide,
     },
     WindowControl {
         action: WindowAction::Maximize,
@@ -107,61 +90,44 @@ pub const WINDOW_CONTROLS: [WindowControl; 4] = [
     },
 ];
 
-/// One of the four window layouts the reader can choose.
+/// One of the two window states Mirk keeps.
 ///
-/// `Columns2`, `Columns3` and `Columns4` name the documents a row holds and the window is sized to fit
-/// exactly that row; `Auto` is full screen, where the grid fills the width with as many documents as
-/// the card's own minimum allows.
+/// `Columns3` is the 634 × 844 windowed window with three grid columns; `Auto` is the maximized work
+/// area where the grid auto-fills its columns. Legacy `columns-2` and `columns-4` values parse as
+/// `Columns3` for migration.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WindowLayout {
-    Columns2,
     Columns3,
-    Columns4,
     Auto,
 }
 
 impl WindowLayout {
-    /// Every layout, in the order Ajustes → Ventana offers them: the current window first, the widest
-    /// preset next, and full screen last because it is the one that leaves the window's own size behind.
-    pub const ALL: [WindowLayout; 4] = [
-        WindowLayout::Columns2,
-        WindowLayout::Columns3,
-        WindowLayout::Columns4,
-        WindowLayout::Auto,
-    ];
+    /// Every layout, in the order the interface offers them: the windowed state first, full screen last.
+    pub const ALL: [WindowLayout; 2] = [WindowLayout::Columns3, WindowLayout::Auto];
 
     /// The layout's own name, the literal the store and the hashes carry.
     pub const fn as_str(self) -> &'static str {
         match self {
-            WindowLayout::Columns2 => "columns-2",
             WindowLayout::Columns3 => "columns-3",
-            WindowLayout::Columns4 => "columns-4",
             WindowLayout::Auto => "auto",
         }
     }
 
-    /// Whether a stored or received value is a layout this build knows. Anything else is not one.
-    ///
-    /// It is still validated rather than trusted even though the desktop process resolves its own
-    /// fallback: `auto` or a word from another build would mean the two halves had drifted, and the
-    /// caller keeps its own fallback instead of adopting that.
+    /// Whether a stored or received value is a layout this build knows. Legacy `columns-2` and
+    /// `columns-4` presets migrate to [`WindowLayout::Columns3`]; anything else is not a layout.
     pub fn parse(value: &str) -> Option<WindowLayout> {
-        WindowLayout::ALL
-            .iter()
-            .copied()
-            .find(|layout| layout.as_str() == value)
+        match value {
+            "columns-2" | "columns-3" | "columns-4" => Some(WindowLayout::Columns3),
+            "auto" => Some(WindowLayout::Auto),
+            _ => None,
+        }
     }
 }
 
-/// The layout in force when nothing is stored: full screen (R7).
-pub const DEFAULT_WINDOW_LAYOUT: WindowLayout = WindowLayout::Auto;
+/// The layout in force when nothing is stored: the 634 × 844 three-column window (S6).
+pub const DEFAULT_WINDOW_LAYOUT: WindowLayout = WindowLayout::Columns3;
 
-/// The windowed layout the maximise control returns to (R7).
-///
-/// It is a constant of its own rather than the default: the default is full screen, so "restore" cannot
-/// fall back to it. A reader who never chose a preset restores to three per row, which is what the user
-/// asked for — the window comes back to a size that shows the grid the application opens with once,
-/// rather than to the narrowest one.
+/// The windowed layout the maximise control returns to (S6).
 pub const RESTORE_WINDOW_LAYOUT: WindowLayout = WindowLayout::Columns3;
 
 /// The event the desktop process emits when it changes the stored layout behind the interface.
@@ -179,107 +145,44 @@ pub const WINDOW_LAYOUT_CHANGED_EVENT: &str = "window-layout-changed";
 /// returns `auto-fill`: as many cards as fit at the card's minimum.
 pub fn grid_columns(layout: WindowLayout) -> &'static str {
     match layout {
-        WindowLayout::Columns2 => "2",
         WindowLayout::Columns3 => "3",
-        WindowLayout::Columns4 => "4",
         WindowLayout::Auto => "auto-fill",
     }
 }
 
 /// The documents a Biblioteca page holds, for a layout (L11 of `odd/tasks/window-layout.md`).
 ///
-/// A page that ends mid-row leaves holes that read as missing documents, so the count follows the row:
-/// two per row keeps the ten the library always had, three and four hold twelve, and full screen — the
-/// layout with the most room — holds fourteen. The numbers are the reader's, not a derivation.
+/// The windowed three-column page holds twelve; the maximized work area holds fourteen.
 pub fn library_page_size(layout: WindowLayout) -> usize {
     match layout {
-        WindowLayout::Columns2 => 10,
-        WindowLayout::Columns3 | WindowLayout::Columns4 => 12,
+        WindowLayout::Columns3 => 12,
         WindowLayout::Auto => 14,
     }
 }
 
-/// The root font size a layout draws on, in CSS pixels (L15 of `odd/tasks/responsive.md`).
-///
-/// Full screen is read from farther away, so the whole interface grows: every size in the token layer is
-/// expressed in `rem`, which means one root value scales the type, the spacing, the control heights and
-/// the sidebar together. The three windowed layouts keep the shipped 16 px — their widths were derived
-/// from it, and moving it would resize windows the reader did not resize.
-pub fn interface_font_size(layout: WindowLayout) -> f64 {
-    if layout == WindowLayout::Auto {
-        18.0
-    } else {
-        16.0
-    }
+/// The root font size a layout draws on, in CSS pixels: 16 px in both window states (S6).
+pub fn interface_font_size(_layout: WindowLayout) -> f64 {
+    16.0
 }
 
-/// The grid's minimum card width, in CSS pixels, for a layout (L10 of `odd/tasks/window-layout.md`).
+/// The grid's minimum card width, in CSS pixels, for a layout.
 ///
-/// The three windowed layouts size the window for an exact count, so their floor is the card's own
-/// declared minimum — 8.5 rem, 136 px — and never binds. Full screen has no count: `auto-fill` decides,
-/// and at the bare 8.5 rem floor a large screen fit a dozen tiny cards, which the reader rejected. Its
-/// floor is therefore the width two columns already have in the shipped window —
-/// `(430 − 32 padding − 9.6 gap) / 2 = 194.2` px, scaled by the larger full-screen root — so full screen
-/// shows cards the size the fixed layouts show, and as many of them as fit at that size.
+/// The windowed layout names its exact three columns, so the card floor is the declared 136 px. Full
+/// screen auto-fills, and 165 px is the floor that puts seven cards in the 1440 px work-area board
+/// (and three in the 634 px window) without a larger root font.
 pub fn grid_card_minimum(layout: WindowLayout) -> f64 {
-    if layout != WindowLayout::Auto {
-        return 8.5 * 16.0;
-    }
-    let base = (430.0 - 32.0 - 9.6) / 2.0;
-    base * (interface_font_size(layout) / 16.0)
-}
-
-/// The narrowest window that can hold the full-screen arrangement, in CSS pixels (S20).
-///
-/// The width is not a new number: it is the widest preset's own window — four documents per row at the
-/// shipped card size, 838 px, which `mirk_app::layout` pins and sizes the window to. Up
-/// to that width the reader is in a mode the presets call narrow, and the mode keeps its bottom bar;
-/// from it up there is room for a navigation column beside the screen, which is what full screen has.
-pub const SIDEBAR_MIN_WIDTH: f64 = 838.0;
-
-/// Where the navigation sits for a layout, measured against the window that holds it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum NavMode {
-    Bottom,
-    Side,
-}
-
-/// Whether a window measured `window_width` CSS pixels has the room the sidebar needs.
-fn wide_enough(window_width: f64) -> bool {
-    window_width >= SIDEBAR_MIN_WIDTH
-}
-
-/// The navigation's mode for `layout`, over a window measured `window_width` pixels.
-///
-/// Two facts decide it, and neither of them is a stored preference on its own. The stored layout says
-/// which arrangement the reader asked for — a windowed mode keeps the bottom bar it had, however wide
-/// the window is — and the MEASURED width says whether the window can hold the other one: the sidebar
-/// takes its own width out of the screen, so it is drawn from [`SIDEBAR_MIN_WIDTH`] up and nowhere
-/// below it. `window_width` is the shell's own measurement in CSS pixels, or `None` before it has one;
-/// an unmeasured window gets the bottom bar, because the sidebar is the one that must be justified by a
-/// number rather than assumed where no number exists.
-pub fn nav_mode(layout: WindowLayout, window_width: Option<f64>) -> NavMode {
-    if layout == WindowLayout::Auto && window_width.is_some_and(wide_enough) {
-        NavMode::Side
-    } else {
-        NavMode::Bottom
+    match layout {
+        WindowLayout::Columns3 => 8.5 * 16.0,
+        WindowLayout::Auto => 165.0,
     }
 }
 
-/// Whether the window really is in the full-screen arrangement (S20): maximized, AND wide enough for it.
+/// Whether the window really is maximized, as reported by the window manager (S6).
 ///
-/// This is what the maximize control is drawn from, and it is deliberately not `layout == Auto`: the
-/// stored layout is what the reader asked for, so drawing the control from it made the button report a
-/// preference instead of the window. Both halves of the answer are measurements; a window the manager
-/// calls maximized over a surface that cannot hold the arrangement is not full screen for the
-/// interface's purposes. `None` is "not known yet": the process has not answered, or the window has not
-/// been measured — neither pressed nor guessed — which is why this returns a tri-state.
-pub fn full_screen(window_maximized: Option<bool>, window_width: Option<f64>) -> Option<bool> {
-    let maximized = window_maximized?;
-    if !maximized {
-        return Some(false);
-    }
-    window_width.map(wide_enough)
+/// The result is tri-state: `None` means the process has not answered yet, so the control is neither
+/// pressed nor guessed.
+pub fn full_screen(window_maximized: Option<bool>) -> Option<bool> {
+    window_maximized
 }
 
 /// The catalogue key that names a layout in Ajustes → Ventana.
@@ -289,10 +192,7 @@ pub fn full_screen(window_maximized: Option<bool>, window_width: Option<f64>) ->
 pub fn layout_label_key(layout: WindowLayout) -> String {
     match layout {
         WindowLayout::Auto => "settings.window.auto".to_string(),
-        other => {
-            let count = other.as_str().trim_start_matches("columns-");
-            format!("settings.window.columns{count}")
-        }
+        WindowLayout::Columns3 => "settings.window.columns3".to_string(),
     }
 }
 
@@ -347,16 +247,12 @@ impl ReaderFit {
 
 /// What `auto` resolves to in a layout (S11).
 ///
-/// Two per row and three per row are the narrow modes: at their width a 210 × 297 sheet is taller than
-/// the reading area filled to the column, so the whole page is what the reader is given. Four per row
-/// and full screen have the width to spare, so the sheet fills the column and the reader scrolls it. The
-/// mapping is derived from the layout rather than measured from the viewport, because the reader chose a
-/// mode, not a breakpoint — and it lives beside the layouts so a new preset cannot be offered without
-/// answering it.
+/// The windowed three-column state keeps the whole page visible; the maximized work area has the width
+/// to fill the column and scroll the sheet.
 pub fn auto_fit_rule(layout: WindowLayout) -> FitRule {
     match layout {
-        WindowLayout::Columns2 | WindowLayout::Columns3 => FitRule::Page,
-        WindowLayout::Columns4 | WindowLayout::Auto => FitRule::Width,
+        WindowLayout::Columns3 => FitRule::Page,
+        WindowLayout::Auto => FitRule::Width,
     }
 }
 
@@ -427,15 +323,9 @@ pub fn reader_zoom(supplied: Option<ReaderZoom>) -> ReaderZoom {
     }
 }
 
-/// Whether a layout is one of the reader's two wide modes — four per row and full screen (S17).
-///
-/// Boards 03 and 04 are the two that give the reading column room, and they draw the same two things
-/// with it: the page gutter beside the sheet and the zoom and concentration controls up in the window's
-/// bar. Boards 01 and 02 — two and three per row — draw neither; their view controls are the footer's.
-/// It is the MODE that decides and not a breakpoint, because the mode is what sized the window: a wide
-/// browser showing three per row must not draw the wide chrome.
+/// Whether the reader draws its wide chrome: true only in the maximized state (S6, S8).
 pub fn reader_wide_mode(layout: WindowLayout) -> bool {
-    matches!(layout, WindowLayout::Columns4 | WindowLayout::Auto)
+    layout == WindowLayout::Auto
 }
 
 /// What the window bar shows while a reader has the window (S10).
@@ -460,9 +350,7 @@ pub struct ReaderBar {
     pub page: u32,
     /// The document's length, or `None` when the listing does not know it.
     pub total: Option<u32>,
-    /// The window's mode, as the shell has it: the one piece the bar's drawing changes with the width —
-    /// two per row draws the title over two lines without the author, the three roomy modes draw it with
-    /// the author under it.
+    /// The window's mode, as the shell has it.
     pub layout: WindowLayout,
     /// Whether concentration is in force, which is what tells the SHELL to stop drawing the bar: no chrome
     /// at all, beginning with the strip that carries the work and the window's controls.
@@ -484,16 +372,20 @@ mod tests {
     }
 
     #[test]
-    fn offers_minimise_hide_maximise_and_close_in_that_order() {
+    fn offers_minimise_maximise_and_close_in_that_order() {
         let actions: Vec<&str> = WINDOW_CONTROLS
             .iter()
             .map(|control| control.action.as_str())
             .collect();
-        assert_eq!(actions, ["minimize", "hide", "maximize", "close"]);
+        assert_eq!(actions, ["minimize", "maximize", "close"]);
+        assert_eq!(WINDOW_CONTROLS.len(), 3);
+        assert!(WINDOW_CONTROLS
+            .iter()
+            .all(|control| control.action.as_str() != "hide"));
     }
 
     #[test]
-    fn adds_no_control_besides_those_four() {
+    fn adds_no_control_besides_those_three() {
         let forbidden = [
             "expand",
             "fullscreen",
@@ -518,11 +410,22 @@ mod tests {
     }
 
     #[test]
-    fn names_both_states_of_the_maximise_control() {
-        for key in ["window.maximize", "window.restore"] {
-            let (en, es) = listed_in_both(key);
-            assert_ne!(en, es, "{key}");
+    fn names_both_states_of_the_maximise_control_with_the_v2_copy() {
+        for (key, en, es) in [
+            ("window.minimize", "Minimise", "Minimizar"),
+            ("window.maximize", "Maximise", "Maximizar"),
+            ("window.restore", "Restore", "Restaurar"),
+            ("window.close", "Close to tray", "Cerrar en la bandeja"),
+        ] {
+            let (actual_en, actual_es) = listed_in_both(key);
+            assert_eq!(actual_en, en, "{key}");
+            assert_eq!(actual_es, es, "{key}");
         }
+        assert!(
+            catalog::en("window.hide").is_none(),
+            "the drawn bar has no hide control, so its unused label is gone"
+        );
+        assert!(catalog::es("window.hide").is_none());
     }
 
     #[test]
@@ -546,30 +449,40 @@ mod tests {
     }
 
     #[test]
-    fn offers_exactly_the_four_layouts_two_per_row_first_and_full_screen_last() {
+    fn offers_exactly_the_two_layouts_windowed_then_full_screen() {
         let layouts: Vec<&str> = WindowLayout::ALL
             .iter()
             .map(|layout| layout.as_str())
             .collect();
-        assert_eq!(layouts, ["columns-2", "columns-3", "columns-4", "auto"]);
+        assert_eq!(layouts, ["columns-3", "auto"]);
     }
 
     #[test]
-    fn opens_on_full_screen_when_nothing_is_stored() {
-        assert_eq!(DEFAULT_WINDOW_LAYOUT, WindowLayout::Auto);
+    fn opens_windowed_at_three_columns_when_nothing_is_stored() {
+        assert_eq!(DEFAULT_WINDOW_LAYOUT, WindowLayout::Columns3);
     }
 
     #[test]
-    fn restores_to_three_per_row_which_is_not_the_default() {
+    fn restores_to_the_same_three_column_window() {
         assert_eq!(RESTORE_WINDOW_LAYOUT, WindowLayout::Columns3);
-        assert_ne!(RESTORE_WINDOW_LAYOUT, DEFAULT_WINDOW_LAYOUT);
+        assert_eq!(RESTORE_WINDOW_LAYOUT, DEFAULT_WINDOW_LAYOUT);
     }
 
     #[test]
-    fn turns_a_preset_into_the_exact_column_count_it_names() {
-        assert_eq!(grid_columns(WindowLayout::Columns2), "2");
+    fn parses_legacy_column_presets_as_three_columns_for_migration() {
+        for legacy in ["columns-2", "columns-3", "columns-4"] {
+            assert_eq!(
+                WindowLayout::parse(legacy),
+                Some(WindowLayout::Columns3),
+                "{legacy}"
+            );
+        }
+        assert_eq!(WindowLayout::parse("auto"), Some(WindowLayout::Auto));
+    }
+
+    #[test]
+    fn turns_the_windowed_layout_into_its_exact_column_count() {
         assert_eq!(grid_columns(WindowLayout::Columns3), "3");
-        assert_eq!(grid_columns(WindowLayout::Columns4), "4");
     }
 
     #[test]
@@ -600,44 +513,31 @@ mod tests {
     }
 
     #[test]
-    fn grows_the_interface_only_in_full_screen() {
-        assert_eq!(interface_font_size(WindowLayout::Auto), 18.0);
-        assert_eq!(interface_font_size(WindowLayout::Columns2), 16.0);
+    fn keeps_the_interface_root_at_sixteen_in_both_layouts() {
         assert_eq!(interface_font_size(WindowLayout::Columns3), 16.0);
-        assert_eq!(interface_font_size(WindowLayout::Columns4), 16.0);
+        assert_eq!(interface_font_size(WindowLayout::Auto), 16.0);
     }
 
     #[test]
-    fn gives_full_screen_the_fixed_cards_floor_instead_of_the_bare_minimum() {
-        let fixed = grid_card_minimum(WindowLayout::Columns2);
-        assert_eq!(grid_card_minimum(WindowLayout::Columns3), fixed);
-        assert_eq!(grid_card_minimum(WindowLayout::Columns4), fixed);
-        assert_eq!(fixed, 136.0);
-
-        let full = grid_card_minimum(WindowLayout::Auto);
-        assert!(full > fixed);
-        let expected = ((430.0 - 32.0 - 9.6) / 2.0) * (18.0 / 16.0);
-        assert!((full - expected).abs() < 1e-5, "{full} vs {expected}");
+    fn sizes_the_auto_fill_floor_for_seven_cards_at_1440_and_three_at_634() {
+        assert_eq!(grid_card_minimum(WindowLayout::Columns3), 136.0);
+        let minimum = grid_card_minimum(WindowLayout::Auto);
+        assert_eq!(minimum, 165.0);
+        let gap = 9.6;
+        let rail = 56.0;
+        let padding = 32.0;
+        let columns_at = |width: f64| {
+            let available = width - rail - padding;
+            (((available + gap) / (minimum + gap)).floor()).max(1.0) as usize
+        };
+        assert_eq!(columns_at(1440.0), 7);
+        assert_eq!(columns_at(634.0), 3);
     }
 
     #[test]
     fn sizes_the_library_page_to_the_row_it_draws() {
-        assert_eq!(library_page_size(WindowLayout::Columns2), 10);
         assert_eq!(library_page_size(WindowLayout::Columns3), 12);
-        assert_eq!(library_page_size(WindowLayout::Columns4), 12);
         assert_eq!(library_page_size(WindowLayout::Auto), 14);
-    }
-
-    #[test]
-    fn puts_the_navigation_in_a_sidebar_only_in_full_screen() {
-        for layout in [
-            WindowLayout::Columns2,
-            WindowLayout::Columns3,
-            WindowLayout::Columns4,
-        ] {
-            assert_eq!(nav_mode(layout, Some(1920.0)), NavMode::Bottom);
-        }
-        assert_eq!(nav_mode(WindowLayout::Auto, Some(1920.0)), NavMode::Side);
     }
 
     #[test]
@@ -656,61 +556,19 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_sidebar_from_the_widest_presets_width_up_and_not_below_it() {
-        assert_eq!(SIDEBAR_MIN_WIDTH, 838.0);
-        assert_eq!(
-            nav_mode(WindowLayout::Auto, Some(SIDEBAR_MIN_WIDTH)),
-            NavMode::Side
-        );
-        assert_eq!(
-            nav_mode(WindowLayout::Auto, Some(SIDEBAR_MIN_WIDTH - 1.0)),
-            NavMode::Bottom
-        );
+    fn calls_the_window_full_screen_from_its_real_maximized_state() {
+        assert_eq!(full_screen(Some(true)), Some(true));
+        assert_eq!(full_screen(Some(false)), Some(false));
+        assert_eq!(full_screen(None), None);
     }
 
     #[test]
-    fn keeps_the_bottom_bar_when_full_screen_is_stored_over_a_narrow_window() {
-        assert_eq!(nav_mode(WindowLayout::Auto, Some(430.0)), NavMode::Bottom);
-        assert_eq!(nav_mode(WindowLayout::Auto, Some(634.0)), NavMode::Bottom);
-    }
-
-    #[test]
-    fn keeps_the_bottom_bar_rather_than_guessing_a_width_it_has_not_measured() {
-        assert_eq!(nav_mode(WindowLayout::Auto, None), NavMode::Bottom);
-    }
-
-    #[test]
-    fn calls_the_window_full_screen_only_when_it_is_maximized_and_wide_enough() {
-        assert_eq!(full_screen(Some(true), Some(1920.0)), Some(true));
-        assert_eq!(full_screen(Some(true), Some(SIDEBAR_MIN_WIDTH)), Some(true));
-        assert_eq!(full_screen(Some(false), Some(1920.0)), Some(false));
-    }
-
-    #[test]
-    fn does_not_call_a_maximized_window_on_a_narrow_surface_full_screen() {
-        assert_eq!(full_screen(Some(true), Some(430.0)), Some(false));
-        assert_eq!(
-            full_screen(Some(true), Some(SIDEBAR_MIN_WIDTH - 1.0)),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn draws_neither_pressed_nor_guessed_before_the_process_answers() {
-        assert_eq!(full_screen(None, Some(1920.0)), None);
-        assert_eq!(full_screen(None, Some(430.0)), None);
-        assert_eq!(full_screen(Some(true), None), None);
-    }
-
-    #[test]
-    fn keeps_the_whole_page_in_the_narrow_presets() {
-        assert_eq!(auto_fit_rule(WindowLayout::Columns2), FitRule::Page);
+    fn keeps_the_whole_page_in_the_windowed_layout() {
         assert_eq!(auto_fit_rule(WindowLayout::Columns3), FitRule::Page);
     }
 
     #[test]
-    fn fills_the_column_in_four_per_row_and_in_full_screen() {
-        assert_eq!(auto_fit_rule(WindowLayout::Columns4), FitRule::Width);
+    fn fills_the_column_in_full_screen() {
         assert_eq!(auto_fit_rule(WindowLayout::Auto), FitRule::Width);
     }
 
@@ -723,14 +581,8 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_wide_chrome_at_four_per_row_and_in_full_screen() {
-        assert!(reader_wide_mode(WindowLayout::Columns4));
+    fn draws_the_wide_reader_chrome_only_in_full_screen() {
         assert!(reader_wide_mode(WindowLayout::Auto));
-    }
-
-    #[test]
-    fn keeps_the_narrow_chrome_at_two_and_three_per_row() {
-        assert!(!reader_wide_mode(WindowLayout::Columns2));
         assert!(!reader_wide_mode(WindowLayout::Columns3));
     }
 
