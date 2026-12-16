@@ -21,6 +21,7 @@ mod settings_app_screen;
 mod settings_library_screen;
 mod settings_screen;
 mod settings_window_screen;
+mod services;
 mod state;
 mod suggestion_cover;
 mod suggestions_screen;
@@ -120,6 +121,8 @@ pub struct Shell {
     _tray_task: Task<()>,
     /// The layout reconcile loop, kept alive with the window.
     _reconcile_task: Task<()>,
+    /// The folder watch and the ingestion loop, running until the quit hook stops them (T16).
+    services: services::Services,
 }
 
 /// What the update worker sends back to the window while it runs (T12B).
@@ -226,10 +229,19 @@ impl Shell {
             }
         };
 
+        // T16: the two services the Tauri shell started from its `setup` hook. The folder watch
+        // catches documents that arrive while the application runs, and the ingestion loop records
+        // the reading positions external viewers report; both run on their own threads until the
+        // quit hook stops them.
+        let services = services::Services::start();
+
         // T11's named gap: closing the application with a document open never passed through
         // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
         // with the process. GPUI runs the app-quit hooks before tearing the window down.
         cx.on_app_quit(move |shell, _cx| {
+            // The services stop first, so no background pass writes while the reader's own writes
+            // are being flushed, and both stores they own are closed before the process ends.
+            shell.services.stop();
             shell.flush_reader_on_teardown();
             async {}
         })
@@ -292,6 +304,7 @@ impl Shell {
             _refresh_task: refresh,
             _tray_task: tray_task,
             _reconcile_task: reconcile_task,
+            services,
         }
     }
 
