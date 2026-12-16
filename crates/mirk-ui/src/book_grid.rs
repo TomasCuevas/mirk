@@ -35,9 +35,11 @@ pub struct GridGeometry {
     pub card_width: f32,
 }
 
-/// Computes the full-list grid for a layout: the exact presets name their count, and full screen
-/// fills against the model's own card minimum (`grid_card_minimum`) over the measured column width.
-pub fn grid_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGeometry {
+/// The usable content width, the column count a row holds and the gap between cards.
+///
+/// The one place the row's measurement is decided: [`grid_geometry`] and [`strip_geometry`] both
+/// read it, so a carousel cannot disagree with Biblioteca about how many columns a layout has.
+fn row_geometry(layout: WindowLayout, window_width: Option<f64>) -> (f32, usize, f32) {
     let width = window_width.unwrap_or(634.0).max(0.0) as f32;
     let side = nav_mode(layout, Some(width as f64)) == NavMode::Side;
     let sidebar = if side { SIDEBAR_WIDTH } else { 0.0 };
@@ -54,12 +56,40 @@ pub fn grid_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGeo
             fit.max(1.0) as usize
         }
     };
-    let card_width =
-        ((available - gap * (columns.saturating_sub(1)) as f32) / columns as f32).max(0.0);
+    (available, columns, gap)
+}
+
+/// The width each of `columns` cards has when that many cards and their gaps fill `available`.
+fn row_card_width(available: f32, columns: usize, gap: f32) -> f32 {
+    ((available - gap * (columns.saturating_sub(1)) as f32) / columns as f32).max(0.0)
+}
+
+/// Computes the full-list grid for a layout: the exact presets name their count, and full screen
+/// fills against the model's own card minimum (`grid_card_minimum`) over the measured column width.
+pub fn grid_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGeometry {
+    let (available, columns, gap) = row_geometry(layout, window_width);
     GridGeometry {
         columns,
         gap,
-        card_width,
+        card_width: row_card_width(available, columns, gap),
+    }
+}
+
+/// The geometry a carousel's strip shows at one layout and measured window width (T21, S2).
+///
+/// A strip is a row of the grid's own columns inside a section panel, so it keeps the grid's column
+/// count and gap and only the tile width shrinks to the panel's inner width: `inset` is what the
+/// panel takes from the row on both sides (its side paddings and hairline border). Exactly `columns`
+/// tiles therefore fill the strip, the same count Biblioteca draws in a row at that layout — before
+/// this the strip used a fixed tile size that fit one more work (three at two per row, four at three,
+/// five and a half at four).
+pub fn strip_geometry(layout: WindowLayout, window_width: Option<f64>, inset: f32) -> GridGeometry {
+    let (available, columns, gap) = row_geometry(layout, window_width);
+    let inner = (available - inset).max(0.0);
+    GridGeometry {
+        columns,
+        gap,
+        card_width: row_card_width(inner, columns, gap),
     }
 }
 
@@ -347,5 +377,20 @@ mod tests {
     fn at_least_one_column_fits_when_the_window_is_unmeasured_or_tiny() {
         assert_eq!(grid_geometry(WindowLayout::Columns4, None).columns, 4);
         assert!(grid_geometry(WindowLayout::Auto, Some(200.0)).columns >= 1);
+    }
+
+    #[test]
+    fn a_strip_takes_the_grids_columns_and_shrinks_only_to_the_panels_width() {
+        // Columns3 at 634 px: 602 px of content, the panel takes its two 12 px paddings and its two
+        // 1 px borders (26), leaving 576 for three tiles and two 9.6 px gaps: (576 − 19.2) / 3.
+        let strip = strip_geometry(WindowLayout::Columns3, Some(634.0), 26.0);
+        assert_eq!(strip.columns, 3);
+        assert!((strip.gap - 9.6).abs() < 0.01);
+        assert!((strip.card_width - 185.6).abs() < 0.01);
+
+        let full = grid_geometry(WindowLayout::Columns3, Some(634.0));
+        assert_eq!(strip.columns, full.columns);
+        assert_eq!(strip.gap, full.gap);
+        assert!(strip.card_width < full.card_width, "the panel takes its insets out of the row");
     }
 }

@@ -13,7 +13,7 @@ use mirk_ui_model::screens::{Screen, category_title};
 use mirk_ui_model::window::{WindowLayout, interface_font_size};
 
 use crate::book_card::CardAction;
-use crate::book_grid;
+use crate::book_grid::{self, GridGeometry};
 use crate::covers::CoverCache;
 use crate::theme;
 
@@ -24,24 +24,17 @@ pub type CategoryAction = Rc<dyn Fn(HomeCategory, &mut Window, &mut App)>;
 /// What pressing the first-run note's action does.
 pub type NavigateAction = Rc<dyn Fn(Screen, &mut Window, &mut App)>;
 
-/// The tile width each Inicio board measures (S13), layout by layout.
+/// The tile geometry each Inicio board measures at one layout and measured window width (S13, T21).
 ///
-/// The windowed boards state the width outright — `7.75rem`, `8.5rem` and `8.75rem` — and full screen
-/// measures it against the board's seven-column cadence: its `65.4rem` column, minus the panel's two
-/// side paddings and six gaps, over seven.
-pub fn strip_tile_width(layout: WindowLayout) -> f32 {
-    let root = interface_font_size(layout) as f32;
-    match layout {
-        WindowLayout::Columns2 => 7.75 * 16.0,
-        WindowLayout::Columns3 => 8.5 * 16.0,
-        WindowLayout::Columns4 => 8.75 * 16.0,
-        WindowLayout::Auto => (65.4 - 2.0 * 0.75 - 6.0 * 0.6) / 7.0 * root,
-    }
-}
-
-/// The gap between a strip's tiles, in logical pixels (0.6 rem at the layout's root).
-pub fn strip_gap(layout: WindowLayout) -> f32 {
-    0.6 * interface_font_size(layout) as f32
+/// Inicio's carousel is a row of the grid's own columns inside the section panel, so it keeps the
+/// grid's column count and gap and only the tile width shrinks to the panel's inner width: a strip
+/// therefore shows the same number of works as a Biblioteca row at the same layout instead of one
+/// more. The inset is what the panel takes from the row on both sides: its two side paddings and
+/// its hairline border.
+pub fn strip_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGeometry {
+    let metrics = panel_metrics(layout);
+    let inset = 2.0 * (metrics.padding_x + 1.0);
+    book_grid::strip_geometry(layout, window_width, inset)
 }
 
 /// The air between a panel's head row and what it heads (S15), layout by layout.
@@ -146,6 +139,7 @@ pub fn render(
     in_flight: bool,
     error: Option<&FailureReason>,
     layout: WindowLayout,
+    window_width: Option<f64>,
     t: Translate,
     scrollers: &CarouselScrollers,
     covers: &CoverCache,
@@ -251,8 +245,9 @@ pub fn render(
     }
 
     let metrics = panel_metrics(layout);
-    let tile_width = strip_tile_width(layout);
-    let gap = strip_gap(layout);
+    let strip = strip_geometry(layout, window_width);
+    let tile_width = strip.card_width;
+    let gap = strip.gap;
     let head_gap = head_gap(layout);
     let full = layout == WindowLayout::Auto;
     let narrow = layout == WindowLayout::Columns2;
@@ -401,11 +396,60 @@ mod tests {
 
     #[test]
     fn states_the_tile_width_each_board_measures() {
-        assert_eq!(strip_tile_width(WindowLayout::Columns2), 124.0);
-        assert_eq!(strip_tile_width(WindowLayout::Columns3), 136.0);
-        assert_eq!(strip_tile_width(WindowLayout::Columns4), 140.0);
-        let auto = strip_tile_width(WindowLayout::Auto);
-        assert!((auto - 155.057).abs() < 0.01, "{auto}");
+        // Each board's strip is the grid's own row inside the panel: the layout's window, minus the
+        // screen's and the panel's side insets, over the layout's column count.
+        let narrow = strip_geometry(WindowLayout::Columns2, Some(430.0));
+        assert_eq!(narrow.columns, 2);
+        assert!((narrow.card_width - 182.2).abs() < 0.01, "{}", narrow.card_width);
+
+        let medium = strip_geometry(WindowLayout::Columns3, Some(634.0));
+        assert_eq!(medium.columns, 3);
+        assert!((medium.card_width - 185.6).abs() < 0.01, "{}", medium.card_width);
+
+        let wide = strip_geometry(WindowLayout::Columns4, Some(838.0));
+        assert_eq!(wide.columns, 4);
+        assert!((wide.card_width - 187.8).abs() < 0.01, "{}", wide.card_width);
+
+        // Full screen has no count: the grid's auto-fill decides it (seven at 1920 px), and the strip
+        // draws that many tiles inside the panel.
+        let full = strip_geometry(WindowLayout::Auto, Some(1920.0));
+        assert_eq!(full.columns, 7);
+        assert!((full.card_width - 229.314).abs() < 0.02, "{}", full.card_width);
+    }
+
+    /// The strip's own inner width at a measured window: the window minus the screen's two side
+    /// paddings, the panel's two side paddings and its hairline border.
+    fn strip_inner_width(layout: WindowLayout, window_width: f32) -> f32 {
+        let metrics = panel_metrics(layout);
+        window_width - 2.0 * theme::space_4().as_f32() - 2.0 * metrics.padding_x - 2.0
+    }
+
+    #[test]
+    fn a_carousel_strip_shows_the_grids_own_column_count() {
+        // The owner's report (T21): at two per row the strip showed three works, at three per row
+        // four and at four per row five and a half. What fits across the strip has to be the grid's
+        // column count at the same layout, no more.
+        let cases = [
+            (WindowLayout::Columns2, 430.0_f32),
+            (WindowLayout::Columns3, 634.0),
+            (WindowLayout::Columns4, 838.0),
+            (WindowLayout::Auto, 1920.0),
+            (WindowLayout::Auto, 634.0),
+        ];
+        for (layout, window) in cases {
+            let strip = strip_geometry(layout, Some(window as f64));
+            let inner = strip_inner_width(layout, window);
+            // The tolerance keeps a float that lands just under the exact count from flooring down.
+            let visible =
+                ((inner + strip.gap) / (strip.card_width + strip.gap) + 0.001).floor() as usize;
+            let columns = book_grid::grid_geometry(layout, Some(window as f64)).columns;
+            assert_eq!(
+                visible, columns,
+                "{layout:?} at {window} px: {visible} tiles of {} px fit the strip, the grid has {columns} columns",
+                strip.card_width
+            );
+            assert_eq!(strip.columns, columns, "{layout:?} at {window} px");
+        }
     }
 
     #[test]

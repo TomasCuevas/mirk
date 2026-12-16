@@ -964,6 +964,7 @@ impl Shell {
                         self.state.library_loading,
                         self.state.library_error.as_ref(),
                         self.state.window_layout,
+                        self.state.window_width,
                         t,
                         &self.carousel_scrollers,
                         &self.covers,
@@ -2267,6 +2268,10 @@ fn run_scan(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
             if let Some(store) = shell.store.as_ref() {
                 shell.state.load_library(store);
                 shell.state.load_folders(store);
+                // The queue is read against the library, so the scan that just filled it has put any
+                // suggestion for those documents out of date: re-read it now instead of leaving the
+                // stale rows on screen until the next periodic tick (T21).
+                shell.state.load_suggestions(store);
             }
         }
         Err(failure) => {

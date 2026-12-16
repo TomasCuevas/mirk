@@ -11,6 +11,7 @@
 //! the card action that opens a document's containing folder, and the watched-folder action that
 //! opens the folder itself (R24). Anything else is a later task.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,6 +28,7 @@ use mirk_store::{
 };
 use serde::Serialize;
 
+use crate::path_identity::document_identity;
 use crate::shell;
 
 /// A reading position serialised for the interface, provenance included.
@@ -1140,25 +1142,38 @@ pub fn observe_open_documents(
     let open = detector.open_documents()?;
     let entries = store.library()?;
     let folders = store.folders()?;
+    let known = library_identities(&entries);
 
-    let mut recorded = std::collections::HashSet::new();
+    // One entry per document, not per spelling: two processes naming one file through two paths
+    // are one suggestion.
+    let mut recorded = HashSet::new();
     for document in &open {
-        if recorded.contains(&document.path) {
+        let identity = document_identity(&document.path);
+        if recorded.contains(&identity) {
             continue;
         }
-        if entries
-            .iter()
-            .any(|entry| entry.document.document.path == document.path)
-        {
+        if known.contains(&identity) {
             continue;
         }
-        if covering_folder(&folders, &document.path).is_some() {
+        if covering_folder(&folders, &identity).is_some() {
             continue;
         }
         store.record_suggestion(&document.path)?;
-        recorded.insert(document.path.clone());
+        recorded.insert(identity);
     }
     Ok(recorded.len())
+}
+
+/// The identity of every document the library holds, so a candidate path can be tested against it.
+///
+/// One home for the membership question shared by both producers and [`list_suggestions`]. The
+/// comparison is [`document_identity`]'s, so a path the desktop spelled differently — through a
+/// symlinked ancestor, with a `.` or a `..` — is still the library's own document.
+fn library_identities(entries: &[LibraryEntry]) -> HashSet<PathBuf> {
+    entries
+        .iter()
+        .map(|entry| document_identity(&entry.document.document.path))
+        .collect()
 }
 
 /// How many suggestions one pass records.
@@ -1215,37 +1230,44 @@ fn record_recent_documents(
     let recent = source.recent(usize::MAX)?;
     let entries = store.library()?;
     let folders = store.folders()?;
+    let known = library_identities(&entries);
 
-    let mut recorded = std::collections::HashSet::new();
+    let mut recorded = HashSet::new();
     for document in &recent {
         // The window is spent by recordings, and the source is newest first, so what survives it is
         // the newest eligible entries rather than the newest entries.
         if recorded.len() >= limit {
             break;
         }
-        if recorded.contains(&document.path) {
+        let identity = document_identity(&document.path);
+        if recorded.contains(&identity) {
             continue;
         }
-        if entries
-            .iter()
-            .any(|entry| entry.document.document.path == document.path)
-        {
+        if known.contains(&identity) {
             continue;
         }
-        if covering_folder(&folders, &document.path).is_some() {
+        if covering_folder(&folders, &identity).is_some() {
             continue;
         }
         store.record_suggestion_with_history(&document.path, document.last_used_unix)?;
-        recorded.insert(document.path.clone());
+        recorded.insert(identity);
     }
     Ok(recorded.len())
 }
 
 /// The suggestions still awaiting the reader's decision, oldest first.
+///
+/// A suggestion the library already holds is not offered, even while its row still waits: a document
+/// that entered the library by a scan after the suggestion was recorded is the same document, and
+/// offering it would ask the reader to add what they already have. The comparison goes through
+/// [`document_identity`], so the spelling the history recorded and the one the scan stored are one
+/// document even when the strings differ.
 pub fn list_suggestions(store: &Store) -> Result<Vec<SuggestionView>, MirkError> {
+    let known = library_identities(&store.library()?);
     Ok(store
         .suggestions()?
         .into_iter()
+        .filter(|suggestion| !known.contains(&document_identity(&suggestion.path)))
         .map(SuggestionView::from)
         .collect())
 }
@@ -3736,5 +3758,129 @@ mod tests {
             matches!(error, MirkError::SuggestionAlreadyDecided { .. }),
             "got {error:?}"
         );
+    }
+
+    // --- T21: a suggestion is never offered for a document the library already holds ----------
+
+    #[test]
+    fn a_scan_that_adds_the_suggested_document_takes_it_off_the_queue() {
+        // The owner's report: the queue offered works already in the library, in the scanned folder.
+        // The row was recorded before the folder was watched, and the scan that put the document in
+        // the library came after it. The history still names the file; the queue must not offer it.
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let dir = TempDir::new("suggest-after-scan");
+        let folder = dir.path.join("libros");
+        std::fs::create_dir_all(&folder).expect("create the folder");
+        let pdf = folder.join("with-info-metadata.pdf");
+        std::fs::write(
+            &pdf,
+            include_bytes!("../../mirk-scan/tests/fixtures/with-info-metadata.pdf"),
+        )
+        .expect("write the fixture");
+
+        let source = FixedRecent::naming(&[(
+            pdf.to_str().expect("utf-8 path"),
+            Some(1_700_000_000),
+        )]);
+        assert_eq!(
+            observe_recent_documents(&store, &source).expect("observe"),
+            1,
+            "before the scan the history's document is a suggestion"
+        );
+        assert_eq!(list_suggestions(&store).expect("list").len(), 1);
+
+        scan_path(&store, identity.as_ref(), &folder).expect("scan the folder");
+        assert_eq!(
+            library_entries(&store).expect("list").len(),
+            1,
+            "the scan put the document in the library"
+        );
+
+        assert!(
+            list_suggestions(&store).expect("list").is_empty(),
+            "the library already holds it, so there is nothing left to suggest"
+        );
+        assert_eq!(
+            observe_recent_documents(&store, &source).expect("observe again"),
+            0,
+            "and the history may not offer it again either"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_suggestion_for_a_library_document_reached_through_a_symlink_is_not_offered() {
+        // The same file reached by a different spelling: the scan records the canonical path, the
+        // desktop's history may name it through a symlinked ancestor. They are one document.
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let dir = TempDir::new("suggest-alias");
+        let folder = dir.path.join("libros");
+        std::fs::create_dir_all(&folder).expect("create the folder");
+        let pdf = folder.join("doc.pdf");
+        std::fs::write(
+            &pdf,
+            include_bytes!("../../mirk-scan/tests/fixtures/with-info-metadata.pdf"),
+        )
+        .expect("write the fixture");
+        let alias = dir.path.join("alias");
+        std::os::unix::fs::symlink(&folder, &alias).expect("link the folder");
+        let aliased = alias.join("doc.pdf");
+
+        scan_path(&store, identity.as_ref(), &folder).expect("scan the folder");
+
+        let outside = dir.path.join("outside.pdf");
+        let source = FixedRecent::naming(&[
+            (aliased.to_str().expect("utf-8 path"), Some(1_700_000_000)),
+            (
+                outside.to_str().expect("utf-8 path"),
+                Some(1_600_000_000),
+            ),
+        ]);
+        assert_eq!(
+            observe_recent_documents(&store, &source).expect("observe"),
+            1,
+            "the aliased spelling is the library's document, not a new suggestion"
+        );
+        let listed = list_suggestions(&store).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, outside.to_str().expect("utf-8 path"));
+
+        // A row recorded before the scan under the other spelling is the library's document too,
+        // and still leaves the queue while the genuinely outside document stays.
+        store.record_suggestion(&aliased).expect("record a stale row");
+        let listed = list_suggestions(&store).expect("list");
+        assert_eq!(listed.len(), 1, "the stale row is hidden, not offered");
+        assert_eq!(listed[0].path, outside.to_str().expect("utf-8 path"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_in_a_watched_folder_reached_through_a_symlink_is_not_suggested() {
+        // A file that appeared inside a watched folder is the scan's business even when the history
+        // reaches it through another spelling: still the folder's document, never a suggestion.
+        let store = in_memory_store();
+        let dir = TempDir::new("suggest-alias-watch");
+        let folder = dir.path.join("libros");
+        std::fs::create_dir_all(&folder).expect("create the folder");
+        let watched_root = folder.canonicalize().expect("canonical root");
+        store.record_folder(&watched_root, true).expect("watch");
+        let late = folder.join("late.pdf");
+        std::fs::write(&late, b"not counted yet").expect("write the file");
+        let alias = dir.path.join("alias");
+        std::os::unix::fs::symlink(&folder, &alias).expect("link the folder");
+        let aliased = alias.join("late.pdf");
+
+        let source = FixedRecent::naming(&[(
+            aliased.to_str().expect("utf-8 path"),
+            Some(1_700_000_000),
+        )]);
+        assert_eq!(
+            observe_recent_documents(&store, &source).expect("observe"),
+            0,
+            "the watched folder covers the aliased spelling too"
+        );
+        assert!(list_suggestions(&store).expect("list").is_empty());
     }
 }

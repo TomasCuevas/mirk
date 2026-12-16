@@ -1,9 +1,13 @@
 //! One library tile (`BookCard.svelte`).
 //!
 //! The card states the document's own title, the authors as a sentence, the progress bar with its
-//! number and provenance, and the three actions: open the document (cover and title), open its
-//! containing folder, and open the document editor. Every decision about what those words say and
-//! which document is finished lives in `mirk-library-model`; this module only draws it.
+//! number, and the three actions: open the document (cover and title), open its containing folder, and
+//! open the document editor. Every decision about what those words say and which document is finished
+//! lives in `mirk-library-model`; this module only draws it.
+//!
+//! The provenance sentence (`recorded by Evince`) is deliberately drawn nowhere the card is: the owner
+//! found it cramped against the card's bottom edge and the title, and uninformative (T21). The store
+//! still records the provenance and the model still derives its wording; only the line is gone.
 
 use std::rc::Rc;
 
@@ -305,7 +309,7 @@ pub fn render(
         theme::fg()
     };
 
-    let mut progress = div()
+    let progress = div()
         .relative()
         .w_full()
         .h(px(4.8))
@@ -345,16 +349,9 @@ pub fn render(
                 .child(SharedString::from(view.marker.clone())),
         );
 
-    if let Some(provenance) = view.provenance.clone() {
-        progress = progress.child(
-            div()
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_subtle())
-                .child(SharedString::from(provenance)),
-        );
-    }
-
-    body = body.child(div().flex().flex_col().gap(px(4.0)).child(progress));
+    // No provenance sentence under the bar (T21): the bar and its percentage badge are the whole
+    // progress line, and the card's own bottom padding keeps them clear of its border.
+    body = body.child(progress);
 
     div()
         .id(SharedString::from(format!("{id_prefix}-{}-card", entry.id)))

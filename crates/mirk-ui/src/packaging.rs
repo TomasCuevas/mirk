@@ -114,4 +114,39 @@ mod tests {
         assert!(script.contains("/usr/share/applications/mirk.desktop"));
         assert!(script.contains("/usr/share/icons/hicolor/512x512/apps/mirk.png"));
     }
+
+    #[test]
+    fn the_dev_desktop_helper_writes_the_same_entry_and_icon_for_a_development_build() {
+        // A development run has no installed desktop entry, so GNOME has nowhere to resolve
+        // `Icon=mirk` from. The helper writes the same identity into the user's own XDG data
+        // directory; this pins that it is the same name, comment, category and icon identity as the
+        // packaged entry, and that the header says how to remove it again.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/install-dev-desktop.sh");
+        let script = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{} could not be read: {error}", path.display()));
+        for line in [
+            "Name=Mirk",
+            "Comment=Track how far you have read in every PDF you own.",
+            "Icon=mirk",
+            "StartupWMClass=mirk",
+            "Categories=Office;",
+        ] {
+            assert!(
+                script.lines().any(|candidate| candidate == line),
+                "the dev desktop entry must carry `{line}`"
+            );
+        }
+        assert!(script.contains("mirk.desktop"));
+        assert!(script.contains("hicolor"));
+        assert!(script.contains("apps/mirk.png"));
+        assert!(
+            script.contains("gtk-update-icon-cache"),
+            "the icon cache has to be refreshed when the tool is installed"
+        );
+        assert!(
+            script.contains("Uninstall"),
+            "the header has to say how to remove what it installed"
+        );
+    }
 }
