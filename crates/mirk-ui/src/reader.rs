@@ -108,7 +108,6 @@ const FRAME_MEASURE: f64 = 1180.0;
 const FOOTER_HEIGHT: f64 = 38.0;
 
 /// The width of the gutter column: 56 px in the four-per-row mode, 88 px in full screen.
-const GUTTER_COLUMNS4: f64 = 56.0;
 const GUTTER_AUTO: f64 = 88.0;
 
 /// The bar's height, which the reader's screen sits under (`window_bar::BAR_HEIGHT`).
@@ -142,13 +141,13 @@ pub struct ReadingArea {
     pub column_width: f64,
     /// Height of the scrolling box (the screen below the bar and above the footer).
     pub body_height: f64,
-    /// The gutter column's width: 0 when no gutter is drawn, 56 px at four per row, 88 px in full screen.
+    /// The gutter column's width: 0 when no gutter is drawn, 88 px in full screen.
     pub gutter: f64,
     /// The column's leading margin: 20 px, or 0 beside the gutter (the gutter column is glued to the paper).
     pub pad_start: f64,
     /// The reading column's left edge, from the screen's own left edge.
     pub column_left: f64,
-    /// Whether the mode is one of the two wide modes (four per row or full screen).
+    /// Whether the mode is the maximized wide mode.
     pub wide: bool,
     /// Whether the vertical gutter is drawn: wide mode, and not concentrating.
     pub show_gutter: bool,
@@ -179,15 +178,7 @@ pub fn reading_area(
 
     let wide = reader_wide_mode(layout);
     let show_gutter = wide && !concentrating;
-    let gutter = if show_gutter {
-        if layout == WindowLayout::Auto {
-            GUTTER_AUTO
-        } else {
-            GUTTER_COLUMNS4
-        }
-    } else {
-        0.0
-    };
+    let gutter = if show_gutter { GUTTER_AUTO } else { 0.0 };
     let pad_start = if gutter > 0.0 { 0.0 } else { 20.0 };
     let usable = (inner_width - gutter).max(0.0);
     let field_width = usable.min(MEASURE);
@@ -2828,9 +2819,9 @@ mod tests {
     }
 
     #[test]
-    fn the_reading_area_draws_the_gutter_only_in_the_two_wide_modes() {
-        // Two per row: no gutter, 20 px leading margin, the whole width less both margins.
-        let narrow = reading_area(634.0, 844.0, WindowLayout::Columns2, false);
+    fn the_reading_area_draws_the_gutter_only_in_the_maximized_mode() {
+        // Windowed three columns: no gutter, 20 px leading margin, the whole width less both margins.
+        let narrow = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
         assert_eq!(narrow.gutter, 0.0);
         assert_eq!(narrow.pad_start, 20.0);
         assert!(!narrow.show_gutter);
@@ -2850,9 +2841,6 @@ mod tests {
         assert_eq!(wide.column_width, 1000.0);
         // frame is 88 + 1020 wide, centred: left = 1 + (1198 - 1108) / 2 + 88.
         assert_eq!(wide.column_left, 1.0 + 45.0 + 88.0);
-        let columns4 = reading_area(1200.0, 844.0, WindowLayout::Columns4, false);
-        assert_eq!(columns4.gutter, 56.0);
-        assert_eq!(columns4.column_width, 1000.0);
     }
 
     #[test]
@@ -2865,15 +2853,6 @@ mod tests {
         // inner 1200, usable 1200, field capped 1020 centred, column 1020 - 40.
         assert_eq!(concentrating.column_width, 980.0);
         assert_eq!(concentrating.column_left, 90.0 + 20.0);
-    }
-
-    #[test]
-    fn a_narrow_wide_mode_keeps_the_gutter_and_takes_it_out_of_the_column() {
-        let area = reading_area(634.0, 844.0, WindowLayout::Columns4, false);
-        assert_eq!(area.gutter, 56.0);
-        // inner 632, usable 576, field 576, column 576 - 0 - 20.
-        assert_eq!(area.column_width, 556.0);
-        assert_eq!(area.column_left, 1.0 + 56.0);
     }
 
     #[test]
@@ -2931,7 +2910,7 @@ mod tests {
     #[test]
     fn the_fit_rules_resolve_auto_against_the_window_mode() {
         assert_eq!(
-            resolved_fit_rule(ReaderFit::Auto, WindowLayout::Columns2),
+            resolved_fit_rule(ReaderFit::Auto, WindowLayout::Columns3),
             FitRule::Page
         );
         assert_eq!(

@@ -833,12 +833,7 @@ mod tests {
             .collect();
         let mut controls = SuggestionsControls::new();
 
-        for (layout, expected) in [
-            (WindowLayout::Columns2, 10),
-            (WindowLayout::Columns3, 12),
-            (WindowLayout::Columns4, 12),
-            (WindowLayout::Auto, 14),
-        ] {
+        for (layout, expected) in [(WindowLayout::Columns3, 12), (WindowLayout::Auto, 14)] {
             let page = controls.paged(&listing, "en", layout);
             assert_eq!(page.items.len(), expected, "{layout:?}");
             assert_eq!(page.total, 30);
@@ -846,15 +841,15 @@ mod tests {
         }
 
         controls.turn_to(2);
-        let page = controls.paged(&listing, "en", WindowLayout::Columns2);
+        let page = controls.paged(&listing, "en", WindowLayout::Columns3);
         assert_eq!(page.page, 2);
         assert_eq!(page.page_count, 3);
-        assert_eq!(page.items.len(), 10);
+        assert_eq!(page.items.len(), 12);
 
         // A filter narrows the whole queue before the cut, and the requested page is clamped into the
         // pages that remain rather than emptying the screen.
         controls.query = "Document 1".to_string();
-        let page = controls.paged(&listing, "en", WindowLayout::Columns2);
+        let page = controls.paged(&listing, "en", WindowLayout::Columns3);
         assert_eq!(page.total, 10);
         assert_eq!(page.page, 1);
         assert_eq!(page.items.len(), 10);
@@ -875,9 +870,9 @@ mod tests {
         // and its two 1 px borders.
         assert!((order_field_width(167.0, 18.0) - 207.8).abs() < 0.01);
 
-        // At the 634 px window the full-screen share gives the order a third of the content (197.7 px),
-        // which is less than a 167 px label needs: the order keeps its own row rather than cutting the
-        // label to an ellipsis.
+        // At 634 px the content is 546 px (window less rail and paddings), so the full-screen share
+        // gives the order a third of 538 px (179.3 px), less than a 167 px label needs: the order
+        // keeps its own row rather than cutting the label to an ellipsis.
         assert_eq!(
             controls_arrangement(WindowLayout::Auto, Some(634.0), 167.0, 18.0),
             ControlsArrangement::Stacked
@@ -885,6 +880,10 @@ mod tests {
         // Once the window is wide enough for the widest option, the two share the row again.
         assert_eq!(
             controls_arrangement(WindowLayout::Auto, Some(900.0), 167.0, 18.0),
+            ControlsArrangement::SideBySide
+        );
+        assert_eq!(
+            controls_arrangement(WindowLayout::Auto, Some(1440.0), 167.0, 18.0),
             ControlsArrangement::SideBySide
         );
         // Windowed layouts never put the two on one row, however wide the window is.
@@ -896,11 +895,12 @@ mod tests {
 
     #[test]
     fn hangs_the_order_list_from_the_width_of_its_own_field() {
-        // Windowed: the order sits alone on the row below the search, so its list takes the whole width.
+        // Windowed: the order sits alone on the row below the search, so its list takes the whole
+        // 546 px content width (634 px minus the rail and two 16 px paddings).
         let stacked = sort_menu_width(WindowLayout::Columns3, Some(634.0));
-        assert!((stacked - 602.0).abs() < 0.01, "{stacked}");
-        // Full screen: the search takes twice the room of the order, with one 9 px gap between them.
+        assert!((stacked - 546.0).abs() < 0.01, "{stacked}");
+        // Full screen: the search takes twice the room of the order, with one 8 px gap between them.
         let row = sort_menu_width(WindowLayout::Auto, Some(634.0));
-        assert!((row - 197.667).abs() < 0.01, "{row}");
+        assert!((row - 179.333).abs() < 0.01, "{row}");
     }
 }

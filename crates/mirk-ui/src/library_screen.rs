@@ -21,16 +21,13 @@ use mirk_library_model::library::{
     ContinueReading, FailureReason, LibraryEntry, LibraryPage, LibraryView, PageSlot, SortKey,
     ALL_AUTHORS, RECENT_LIMIT, SORT_KEYS,
 };
-use mirk_ui_model::window::{
-    interface_font_size, library_page_size, nav_mode, NavMode, WindowLayout,
-};
+use mirk_ui_model::window::{interface_font_size, library_page_size, WindowLayout};
 
 pub use crate::actions::WindowAction;
 use crate::actions::{StrAction, ValueAction};
 use crate::book_card::{self, CardAction, CardActions};
 use crate::book_grid;
 use crate::covers::CoverCache;
-use crate::navbar::SIDEBAR_WIDTH;
 use crate::popover::{self, PopoverKey};
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
@@ -204,14 +201,14 @@ pub fn suggestions_label(count: Option<usize>, t: &Translate) -> String {
     }
 }
 
-/// Whether the two opening sections share one band (L11: from three per row).
+/// Whether the two opening sections share one band: both V2 layouts do.
 pub fn band_is_wide(layout: WindowLayout) -> bool {
-    layout != WindowLayout::Columns2
+    matches!(layout, WindowLayout::Columns3 | WindowLayout::Auto)
 }
 
-/// Whether the pager follows the content to the right edge (L11).
+/// Whether the pager follows the content to the right edge: both V2 layouts do.
 pub fn pager_is_right(layout: WindowLayout) -> bool {
-    layout != WindowLayout::Columns2
+    matches!(layout, WindowLayout::Columns3 | WindowLayout::Auto)
 }
 
 /// Whether the pager draws in the larger full-screen scale.
@@ -224,12 +221,11 @@ pub(crate) fn controls_share_row(layout: WindowLayout) -> bool {
     layout == WindowLayout::Auto
 }
 
-/// The width the screen has for its content inside its own two 16 px paddings.
-pub fn content_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
+/// The width the screen has for its content: the window minus the permanent rail and its own two
+/// 16 px paddings.
+pub fn content_width(_layout: WindowLayout, window_width: Option<f64>) -> f32 {
     let width = window_width.unwrap_or(634.0).max(0.0) as f32;
-    let side = nav_mode(layout, Some(width as f64)) == NavMode::Side;
-    let sidebar = if side { SIDEBAR_WIDTH } else { 0.0 };
-    (width - sidebar - 2.0 * theme::space_4().as_f32()).max(0.0)
+    (width - theme::RAIL_WIDTH - 2.0 * theme::space_4().as_f32()).max(0.0)
 }
 
 /// The two columns of the opening band: the continue card and the recent list (S16, L11).
@@ -1567,12 +1563,7 @@ mod tests {
         let listing = entries(30);
         let mut controls = LibraryControls::new();
 
-        for (layout, expected) in [
-            (WindowLayout::Columns2, 10),
-            (WindowLayout::Columns3, 12),
-            (WindowLayout::Columns4, 12),
-            (WindowLayout::Auto, 14),
-        ] {
+        for (layout, expected) in [(WindowLayout::Columns3, 12), (WindowLayout::Auto, 14)] {
             let page = controls.paged(&listing, locale, layout);
             assert_eq!(page.items.len(), expected, "{layout:?}");
             assert_eq!(page.total, 30);
@@ -1581,23 +1572,23 @@ mod tests {
 
         // Turning to the second page keeps the listing and cuts the row's own size from it.
         controls.turn_to(2);
-        let page = controls.paged(&listing, locale, WindowLayout::Columns2);
+        let page = controls.paged(&listing, locale, WindowLayout::Columns3);
         assert_eq!(page.page, 2);
         assert_eq!(page.total, 30);
-        assert_eq!(page.items.len(), 10);
+        assert_eq!(page.items.len(), 12);
         assert_eq!(page.page_count, 3);
 
         // A filter narrows the whole listing before the cut, and the requested page is clamped into
         // the pages that remain rather than emptying the screen.
         controls.query = "Document 1".to_string();
-        let page = controls.paged(&listing, locale, WindowLayout::Columns2);
+        let page = controls.paged(&listing, locale, WindowLayout::Columns3);
         assert_eq!(page.total, 10);
         assert_eq!(page.page, 1);
         assert_eq!(page.items.len(), 10);
 
         // A filter that leaves nothing names what was filtered (R39/S5).
         controls.query = "nothing matches this".to_string();
-        let page = controls.paged(&listing, locale, WindowLayout::Columns2);
+        let page = controls.paged(&listing, locale, WindowLayout::Columns3);
         assert_eq!(page.total, 0);
         assert_eq!(page.page_count, 1);
         assert_eq!(
@@ -1629,35 +1620,31 @@ mod tests {
 
     #[test]
     fn places_the_band_the_pager_and_the_filters_by_the_windows_layout() {
-        assert!(!band_is_wide(WindowLayout::Columns2));
-        for layout in [
-            WindowLayout::Columns3,
-            WindowLayout::Columns4,
-            WindowLayout::Auto,
-        ] {
+        for layout in [WindowLayout::Columns3, WindowLayout::Auto] {
             assert!(band_is_wide(layout), "{layout:?}");
             assert!(pager_is_right(layout), "{layout:?}");
         }
-        assert!(!pager_is_right(WindowLayout::Columns2));
         assert!(pager_is_large(WindowLayout::Auto));
         assert!(!pager_is_large(WindowLayout::Columns3));
         assert!(controls_share_row(WindowLayout::Auto));
         assert!(!controls_share_row(WindowLayout::Columns3));
 
-        // S16/L11: the band's two columns share one line in the 1.15 : 1 the board draws.
+        // S16/L11: the band's two columns share one line in the 1.15 : 1 the board draws, over the
+        // 546 px content width (634 px minus the 56 px rail and two 16 px paddings).
         let (continue_width, recent_width) = band_widths(WindowLayout::Columns3, Some(634.0));
-        assert!((continue_width - 315.58).abs() < 0.01, "{continue_width}");
-        assert!((recent_width - 274.42).abs() < 0.01, "{recent_width}");
+        assert!((continue_width - 285.628).abs() < 0.01, "{continue_width}");
+        assert!((recent_width - 248.372).abs() < 0.01, "{recent_width}");
     }
 
     #[test]
     fn measures_a_selector_list_to_the_field_it_hangs_from() {
-        // 634 px window minus the screen's two 16 px paddings: the two selects share a row below the
-        // full-width query, and each takes half of what is left after the 8 px gap.
+        // 634 px window minus the rail and the screen's two 16 px paddings: 546 px content. The two
+        // selects share a row below the full-width query, each taking half after the 8 px gap.
         let stacked = select_menu_width(WindowLayout::Columns3, Some(634.0));
-        assert!((stacked - 297.0).abs() < 0.01, "{stacked}");
-        // Full screen puts the three controls on one row, the query taking twice the room of each.
+        assert!((stacked - 269.0).abs() < 0.01, "{stacked}");
+        // Full screen puts the three controls on one row, the query taking twice the room of each:
+        // 546 px minus two 8 px gaps, split in four shares.
         let row = select_menu_width(WindowLayout::Auto, Some(634.0));
-        assert!((row - 146.5).abs() < 0.01, "{row}");
+        assert!((row - 132.5).abs() < 0.01, "{row}");
     }
 }

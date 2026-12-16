@@ -61,8 +61,6 @@ pub struct AppState {
     pub update: UpdateState,
     /// The reader's stored window layout, and the size that arranges the grid.
     pub window_layout: WindowLayout,
-    /// The windowed layout the maximise control returns to.
-    pub last_preset: WindowLayout,
     /// The measured width in logical pixels, or `None` before the window has been measured.
     pub window_width: Option<f64>,
     /// Whether the window manager says the window is maximized, or `None` when unknown.
@@ -97,7 +95,6 @@ impl AppState {
             deciding: false,
             update: UpdateState::Idle,
             window_layout: DEFAULT_WINDOW_LAYOUT,
-            last_preset: RESTORE_WINDOW_LAYOUT,
             window_width: None,
             window_maximized: None,
             reading: None,
@@ -110,7 +107,6 @@ impl AppState {
     pub(crate) fn load(&mut self, store: &Store) {
         self.load_language(store);
         self.load_window_layout(store);
-        self.load_window_preset(store);
         self.load_library(store);
         self.load_folders(store);
         self.load_suggestions_enabled(store);
@@ -143,27 +139,10 @@ impl AppState {
             Ok(Some(key)) => {
                 if let Some(layout) = WindowLayout::parse(&key) {
                     self.window_layout = layout;
-                    if layout != WindowLayout::Auto {
-                        self.last_preset = layout;
-                    }
                 }
             }
             Ok(None) => {}
             Err(error) => eprintln!("the stored window layout could not be read: {error}"),
-        }
-    }
-
-    /// Reads the remembered windowed layout through `mirk_app::layout`'s own fallback rule.
-    ///
-    /// This is the GPUI shell's `get_window_preset`: `mirk-app` owns both the setting key and the
-    /// fallback (`layout::preset`), so the interface and the desktop process cannot answer "which rows
-    /// does restore return to" differently.
-    pub(crate) fn load_window_preset(&mut self, store: &Store) {
-        match store.get_setting(mirk_app::layout::PRESET_SETTING) {
-            Ok(stored) => {
-                self.last_preset = layout_from_app(mirk_app::layout::preset(stored.as_deref()));
-            }
-            Err(error) => eprintln!("the stored window preset could not be read: {error}"),
         }
     }
 
@@ -317,24 +296,21 @@ impl AppState {
 
     /// Applies a chosen layout to the state and the store, re-reading the store when the write fails.
     ///
-    /// A windowed choice is also remembered as the preset, because full screen is not a preset and
-    /// choosing it must leave the rows restore returns to untouched (`mirk_app::layout`).
+    /// The legacy `window_preset` key is kept normalised to the three-column window so old
+    /// `columns-2` / `columns-4` values migrate on the next layout write.
     pub(crate) fn save_window_layout(&mut self, store: &Store, next: WindowLayout) -> bool {
-        if next != WindowLayout::Auto {
-            self.last_preset = next;
-        }
         self.window_layout = next;
 
         if let Err(error) = commands::set_window_layout(store, next.as_str()) {
             eprintln!("the window layout could not be applied: {error}");
             self.load_window_layout(store);
-            self.load_window_preset(store);
             return false;
         }
-        if next != WindowLayout::Auto {
-            if let Err(error) = store.set_setting(mirk_app::layout::PRESET_SETTING, next.as_str()) {
-                eprintln!("the window preset could not be stored: {error}");
-            }
+        if let Err(error) = store.set_setting(
+            mirk_app::layout::PRESET_SETTING,
+            RESTORE_WINDOW_LAYOUT.as_str(),
+        ) {
+            eprintln!("the window preset could not be stored: {error}");
         }
         true
     }
@@ -366,14 +342,9 @@ impl AppState {
         }
     }
 
-    /// The navigation's arrangement for the stored layout and measured width (the 838 px line).
-    pub(crate) fn nav_mode(&self) -> window_model::NavMode {
-        window_model::nav_mode(self.window_layout, self.window_width)
-    }
-
-    /// Whether the window is really in the full-screen arrangement, as the bar and grid draw it.
+    /// Whether the window is really maximized, as the bar draws it.
     pub(crate) fn full_screen(&self) -> Option<bool> {
-        window_model::full_screen(self.window_maximized, self.window_width)
+        window_model::full_screen(self.window_maximized)
     }
 
     /// Opens a document in the reader from the current screen, recording that origin.
@@ -498,18 +469,13 @@ pub(crate) fn failure_from_reason(view: commands::ReasonView) -> FailureReason {
     }
 }
 
-/// The layout the bar's maximise control chooses next (T20, S2).
+/// The layout the bar's maximise control chooses next (S6).
 ///
-/// A window that really is full screen comes back to the reader's preset; anything else — including a
-/// state not known yet — asks for full screen, because that is the only thing the unpressed control
-/// can mean. The decision is the Svelte shell's `toggleWindowLayout`, kept as a value so the bar and
-/// the model cannot disagree about which way the control toggles.
-pub(crate) fn maximize_control_layout(
-    full_screen: Option<bool>,
-    last_preset: WindowLayout,
-) -> WindowLayout {
+/// A window that really is maximized restores to the three-column 634 × 844 window; anything else —
+/// including a state not known yet — asks for the maximized work area.
+pub(crate) fn maximize_control_layout(full_screen: Option<bool>) -> WindowLayout {
     if full_screen == Some(true) {
-        last_preset
+        RESTORE_WINDOW_LAYOUT
     } else {
         WindowLayout::Auto
     }
@@ -518,9 +484,7 @@ pub(crate) fn maximize_control_layout(
 /// Converts `mirk_app::layout`'s layout name back to the interface model's.
 pub(crate) fn layout_from_app(layout: mirk_app::layout::WindowLayout) -> WindowLayout {
     match layout {
-        mirk_app::layout::WindowLayout::Columns2 => WindowLayout::Columns2,
         mirk_app::layout::WindowLayout::Columns3 => WindowLayout::Columns3,
-        mirk_app::layout::WindowLayout::Columns4 => WindowLayout::Columns4,
         mirk_app::layout::WindowLayout::Auto => WindowLayout::Auto,
     }
 }
@@ -636,7 +600,6 @@ mod tests {
             View::Category(HomeCategory::Finished),
             View::Category(HomeCategory::Stale),
             View::Settings(SettingsSection::Library),
-            View::Settings(SettingsSection::Window),
             View::Settings(SettingsSection::App),
             View::Suggestions,
         ]
@@ -678,24 +641,24 @@ mod tests {
     }
 
     #[test]
-    fn loading_reads_language_layout_preset_and_rows_from_the_store() {
+    fn loading_reads_language_layout_and_rows_from_the_store() {
         let store = Store::open_in_memory().expect("in-memory store");
         commands::set_language(&store, "es").expect("store Spanish");
-        commands::set_window_layout(&store, "columns-2").expect("store columns-2");
+        store
+            .set_setting(mirk_app::layout::LAYOUT_SETTING, "columns-2")
+            .expect("store a legacy columns-2 layout");
         store
             .set_setting(mirk_app::layout::PRESET_SETTING, "columns-4")
-            .expect("store preset");
+            .expect("store a legacy preset");
 
         let mut state = AppState::new();
         state.load_language(&store);
         state.load_window_layout(&store);
-        state.load_window_preset(&store);
         state.load_library(&store);
         state.load_folders(&store);
 
         assert_eq!(state.locale, Locale::Es);
-        assert_eq!(state.window_layout, WindowLayout::Columns2);
-        assert_eq!(state.last_preset, WindowLayout::Columns4);
+        assert_eq!(state.window_layout, WindowLayout::Columns3);
         assert!(!state.library_loading);
         assert!(state.library_error.is_none());
         assert!(state.entries.is_empty());
@@ -704,57 +667,54 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_store_keeps_english_full_screen_and_three_per_row_restore() {
+    fn a_fresh_store_keeps_english_and_opens_windowed_at_three_columns() {
         let store = Store::open_in_memory().expect("in-memory store");
         let mut state = AppState::new();
         state.load_language(&store);
         state.load_window_layout(&store);
-        state.load_window_preset(&store);
 
         assert_eq!(state.locale, Locale::En);
-        assert_eq!(state.window_layout, WindowLayout::Auto);
-        assert_eq!(state.last_preset, WindowLayout::Columns3);
+        assert_eq!(state.window_layout, WindowLayout::Columns3);
     }
 
     #[test]
-    fn choosing_a_windowed_layout_remembers_it_as_the_preset_and_full_screen_keeps_it() {
+    fn a_stored_auto_layout_stays_maximized() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_window_layout(&store, "auto").expect("store full screen");
+        let mut state = AppState::new();
+        state.load_window_layout(&store);
+        assert_eq!(state.window_layout, WindowLayout::Auto);
+    }
+
+    #[test]
+    fn choosing_a_layout_stores_it_and_normalises_the_legacy_preset() {
         let store = Store::open_in_memory().expect("in-memory store");
         let mut state = AppState::new();
 
-        assert!(state.save_window_layout(&store, WindowLayout::Columns4));
+        assert!(state.save_window_layout(&store, WindowLayout::Columns3));
         assert_eq!(
             commands::get_window_layout(&store).expect("read layout"),
-            Some("columns-4".to_string())
+            Some("columns-3".to_string())
         );
         assert!(state.save_window_layout(&store, WindowLayout::Auto));
         assert_eq!(
             commands::get_window_layout(&store).expect("read layout"),
             Some("auto".to_string())
         );
-        assert_eq!(state.last_preset, WindowLayout::Columns4);
         assert_eq!(
             store
                 .get_setting(mirk_app::layout::PRESET_SETTING)
                 .expect("read preset"),
-            Some("columns-4".to_string())
+            Some("columns-3".to_string())
         );
     }
 
     #[test]
-    fn the_maximise_control_toggles_between_full_screen_and_the_remembered_preset() {
+    fn the_maximise_control_toggles_between_full_screen_and_three_columns() {
         use window_model::WindowLayout as Layout;
-        assert_eq!(
-            maximize_control_layout(Some(true), Layout::Columns2),
-            Layout::Columns2
-        );
-        assert_eq!(
-            maximize_control_layout(Some(false), Layout::Columns4),
-            Layout::Auto
-        );
-        assert_eq!(
-            maximize_control_layout(None, Layout::Columns3),
-            Layout::Auto
-        );
+        assert_eq!(maximize_control_layout(Some(true)), Layout::Columns3);
+        assert_eq!(maximize_control_layout(Some(false)), Layout::Auto);
+        assert_eq!(maximize_control_layout(None), Layout::Auto);
     }
 
     #[test]
@@ -776,15 +736,14 @@ mod tests {
     }
 
     #[test]
-    fn the_navbar_arrangement_uses_the_838_px_line_and_the_measured_width() {
+    fn the_restore_control_reads_the_real_maximized_state() {
         let mut state = AppState::new();
-        state.window_layout = WindowLayout::Auto;
-        state.window_width = Some(837.0);
-        assert_eq!(state.nav_mode(), window_model::NavMode::Bottom);
-        state.window_width = Some(838.0);
-        assert_eq!(state.nav_mode(), window_model::NavMode::Side);
-        state.window_layout = WindowLayout::Columns4;
-        assert_eq!(state.nav_mode(), window_model::NavMode::Bottom);
+        state.window_maximized = Some(true);
+        assert_eq!(state.full_screen(), Some(true));
+        state.window_maximized = Some(false);
+        assert_eq!(state.full_screen(), Some(false));
+        state.window_maximized = None;
+        assert_eq!(state.full_screen(), None);
     }
 
     #[test]

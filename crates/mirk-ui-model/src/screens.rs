@@ -8,7 +8,7 @@
 
 use mirk_i18n::Translate;
 
-/// The three destinations of the bottom navbar.
+/// The three destinations of the permanent left rail.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Home,
@@ -40,30 +40,24 @@ impl Screen {
 
 /// The sections Ajustes is an index of.
 ///
-/// The user's report was that Ajustes was *"nada intuitiva"*, and the shape they chose when asked was an
-/// index of sub-screens rather than unrelated blocks on one page. The order is theirs — Biblioteca,
-/// Lectura, Aplicación — and it is the order the index renders in; Ventana was appended last when the
-/// window's size became a stored choice, so the three rows the reader chose keep their order.
+/// The V2 windows have two window states rather than a per-size setting, so the old Ventana section is
+/// gone and `#/settings/window` falls back to the Ajustes index. Biblioteca and Aplicación remain until
+/// the merged Ajustes screen replaces the index.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsSection {
     Library,
-    Window,
     App,
 }
 
 /// Every settings section, in the index's order.
-pub const SETTINGS_SECTIONS: [SettingsSection; 3] = [
-    SettingsSection::Library,
-    SettingsSection::Window,
-    SettingsSection::App,
-];
+pub const SETTINGS_SECTIONS: [SettingsSection; 2] =
+    [SettingsSection::Library, SettingsSection::App];
 
 impl SettingsSection {
     /// The section's own name, the word the hash and the catalogue key carry.
     pub const fn as_str(self) -> &'static str {
         match self {
             SettingsSection::Library => "library",
-            SettingsSection::Window => "window",
             SettingsSection::App => "app",
         }
     }
@@ -100,7 +94,7 @@ pub fn hash_for_screen(screen: Screen) -> String {
     format!("#/{}", screen.as_str())
 }
 
-/// A hash-named view: one of the navbar screens, one home category's list on a screen of its own (B2),
+/// A hash-named view: one of the rail screens, one home category's list on a screen of its own (B2),
 /// one of Ajustes' sub-screens (R43), or the suggestions screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
@@ -162,7 +156,7 @@ pub fn hash_for_view(view: View) -> String {
 /// The navbar destination a view belongs to.
 ///
 /// A category list belongs to Inicio, a settings sub-screen belongs to Ajustes, and the suggestions queue
-/// belongs to Biblioteca — the screen it is reached from — so the navbar keeps that destination marked
+/// belongs to Biblioteca — the screen it is reached from — so the rail keeps that destination marked
 /// while the reader is inside one rather than marking nothing. The rule lives here, once, because it is
 /// the same rule for every kind of view; and because Biblioteca is what stays marked, the suggestions
 /// screen is not a fourth navbar entry.
@@ -523,22 +517,18 @@ mod tests {
     }
 
     #[test]
-    fn settings_names_the_three_sections_in_the_order_the_board_draws_them() {
+    fn settings_keeps_the_two_remaining_sections_in_order() {
         assert_eq!(
             SETTINGS_SECTIONS.map(SettingsSection::as_str),
-            ["library", "window", "app"]
+            ["library", "app"]
         );
     }
 
     #[test]
-    fn settings_is_reachable_at_the_three_addresses_the_spec_names() {
+    fn settings_is_reachable_at_the_two_remaining_addresses() {
         assert_eq!(
             hash_for_view(View::Settings(SettingsSection::Library)),
             "#/settings/library"
-        );
-        assert_eq!(
-            hash_for_view(View::Settings(SettingsSection::Window)),
-            "#/settings/window"
         );
         assert_eq!(
             hash_for_view(View::Settings(SettingsSection::App)),
@@ -550,17 +540,18 @@ mod tests {
             View::Settings(SettingsSection::Library)
         );
         assert_eq!(
-            view_from_hash("#/settings/window"),
-            View::Settings(SettingsSection::Window)
-        );
-        assert_eq!(
             view_from_hash("#/settings/app"),
             View::Settings(SettingsSection::App)
         );
     }
 
     #[test]
-    fn settings_no_longer_routes_the_retired_lectura_section() {
+    fn settings_falls_back_to_the_index_for_the_retired_window_and_reading_sections() {
+        assert_eq!(SettingsSection::parse("window"), None);
+        assert_eq!(
+            view_from_hash("#/settings/window"),
+            View::Screen(Screen::Settings)
+        );
         assert_eq!(
             view_from_hash("#/settings/reading"),
             View::Screen(Screen::Settings)

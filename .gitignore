@@ -41,6 +41,9 @@ spike/r12/logs/
 spike/parser/vendor/
 spike/parser/target/
 
+# Local development data: isolated store and sample PDF library, never the installed library
+.dev/
+
 # CodeGraph index (a tool artifact, not part of the product)
 .codegraph/
 

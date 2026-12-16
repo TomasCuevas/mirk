@@ -3,13 +3,10 @@
 use gpui::{div, point, prelude::*, px, svg, App, ScrollHandle, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
-use mirk_ui_model::window::{
-    grid_card_minimum, grid_columns, interface_font_size, nav_mode, NavMode, WindowLayout,
-};
+use mirk_ui_model::window::{grid_card_minimum, grid_columns, interface_font_size, WindowLayout};
 
 use crate::book_card::{self, CardActions};
 use crate::covers::CoverCache;
-use crate::navbar::SIDEBAR_WIDTH;
 use crate::theme;
 
 const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
@@ -41,15 +38,11 @@ pub struct GridGeometry {
 /// read it, so a carousel cannot disagree with Biblioteca about how many columns a layout has.
 fn row_geometry(layout: WindowLayout, window_width: Option<f64>) -> (f32, usize, f32) {
     let width = window_width.unwrap_or(634.0).max(0.0) as f32;
-    let side = nav_mode(layout, Some(width as f64)) == NavMode::Side;
-    let sidebar = if side { SIDEBAR_WIDTH } else { 0.0 };
-    let available = (width - sidebar - 2.0 * theme::space_4().as_f32()).max(0.0);
+    let available = (width - theme::RAIL_WIDTH - 2.0 * theme::space_4().as_f32()).max(0.0);
     let root = interface_font_size(layout) as f32;
     let gap = 0.6 * root;
     let columns = match grid_columns(layout) {
-        "2" => 2,
         "3" => 3,
-        "4" => 4,
         _ => {
             let minimum = grid_card_minimum(layout) as f32;
             let fit = ((available + gap) / (minimum + gap)).floor();
@@ -328,57 +321,52 @@ mod tests {
     }
 
     #[test]
-    fn honours_each_windows_exact_column_count() {
-        assert_eq!(
-            grid_geometry(WindowLayout::Columns2, Some(430.0)).columns,
-            2
-        );
+    fn honours_the_windowed_three_column_count_and_auto_fills_seven_at_1440() {
         assert_eq!(
             grid_geometry(WindowLayout::Columns3, Some(634.0)).columns,
             3
         );
-        assert_eq!(
-            grid_geometry(WindowLayout::Columns4, Some(838.0)).columns,
-            4
-        );
+        assert_eq!(grid_geometry(WindowLayout::Auto, Some(1440.0)).columns, 7);
+        assert_eq!(grid_geometry(WindowLayout::Auto, Some(634.0)).columns, 3);
     }
 
     #[test]
     fn the_card_fills_the_row_it_draws_with_the_boards_gap() {
-        let geometry = grid_geometry(WindowLayout::Columns2, Some(430.0));
+        // 634 px window minus the 56 px rail and two 16 px paddings: 546 px, two 9.6 px gaps,
+        // over three cards.
+        let geometry = grid_geometry(WindowLayout::Columns3, Some(634.0));
         assert!((geometry.gap - 9.6).abs() < 0.01);
-        // 430 px minus the screen's two 16 px paddings, minus one 9.6 px gap, over two.
-        assert!((geometry.card_width - 194.2).abs() < 0.01);
+        assert!((geometry.card_width - 175.6).abs() < 0.01);
     }
 
     #[test]
     fn full_screen_auto_fills_against_the_cards_minimum_width() {
-        // 634 px is too narrow for the sidebar: 602 px usable, two cards of 295.6 px.
-        let narrow = grid_geometry(WindowLayout::Auto, Some(634.0));
-        assert_eq!(narrow.columns, 2);
-        assert!((narrow.gap - 10.8).abs() < 0.01);
-        assert!((narrow.card_width - 295.6).abs() < 0.01);
-
-        // 1920 px has the 189 px sidebar: 1699 px usable, seven columns.
-        let wide = grid_geometry(WindowLayout::Auto, Some(1920.0));
+        // 1440 px work area minus the rail and paddings: 1352 px usable, seven columns.
+        let wide = grid_geometry(WindowLayout::Auto, Some(1440.0));
         assert_eq!(wide.columns, 7);
-        assert!((wide.card_width - 233.457).abs() < 0.02);
+        assert!((wide.gap - 9.6).abs() < 0.01);
+        assert!((wide.card_width - 184.914).abs() < 0.02);
+
+        // The 634 px window still fits three card columns when maximized.
+        let narrow = grid_geometry(WindowLayout::Auto, Some(634.0));
+        assert_eq!(narrow.columns, 3);
+        assert!((narrow.card_width - 175.6).abs() < 0.01);
     }
 
     #[test]
     fn at_least_one_column_fits_when_the_window_is_unmeasured_or_tiny() {
-        assert_eq!(grid_geometry(WindowLayout::Columns4, None).columns, 4);
+        assert_eq!(grid_geometry(WindowLayout::Columns3, None).columns, 3);
         assert!(grid_geometry(WindowLayout::Auto, Some(200.0)).columns >= 1);
     }
 
     #[test]
     fn a_strip_takes_the_grids_columns_and_shrinks_only_to_the_panels_width() {
-        // Columns3 at 634 px: 602 px of content, the panel takes its two 12 px paddings and its two
-        // 1 px borders (26), leaving 576 for three tiles and two 9.6 px gaps: (576 − 19.2) / 3.
+        // Columns3 at 634 px: 546 px of content after the rail, the panel takes its two 12 px paddings
+        // and its two 1 px borders (26), leaving 520 for three tiles and two 9.6 px gaps.
         let strip = strip_geometry(WindowLayout::Columns3, Some(634.0), 26.0);
         assert_eq!(strip.columns, 3);
         assert!((strip.gap - 9.6).abs() < 0.01);
-        assert!((strip.card_width - 185.6).abs() < 0.01);
+        assert!((strip.card_width - 166.933).abs() < 0.02);
 
         let full = grid_geometry(WindowLayout::Columns3, Some(634.0));
         assert_eq!(strip.columns, full.columns);

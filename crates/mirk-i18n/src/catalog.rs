@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 258 keys, English and Spanish key-for-key.
+//! 257 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -23,7 +23,6 @@ pub const KEYS: &[&str] = &[
     "window.minimize",
     "window.maximize",
     "window.restore",
-    "window.hide",
     "window.close",
     "nav.ariaLabel",
     "nav.home",
@@ -284,9 +283,8 @@ pub fn en(key: &str) -> Option<&'static str> {
         "window.controls" => "Window controls",
         "window.minimize" => "Minimise",
         "window.maximize" => "Maximise",
-        "window.restore" => "Restore the window",
-        "window.hide" => "Hide to the tray",
-        "window.close" => "Close Mirk",
+        "window.restore" => "Restore",
+        "window.close" => "Close to tray",
         "nav.ariaLabel" => "Screens",
         "nav.home" => "Home",
         "nav.library" => "Library",
@@ -548,9 +546,8 @@ pub fn es(key: &str) -> Option<&'static str> {
         "window.controls" => "Controles de la ventana",
         "window.minimize" => "Minimizar",
         "window.maximize" => "Maximizar",
-        "window.restore" => "Restaurar la ventana",
-        "window.hide" => "Ocultar en la bandeja",
-        "window.close" => "Cerrar Mirk",
+        "window.restore" => "Restaurar",
+        "window.close" => "Cerrar en la bandeja",
         "nav.ariaLabel" => "Pantallas",
         "nav.home" => "Inicio",
         "nav.library" => "Biblioteca",

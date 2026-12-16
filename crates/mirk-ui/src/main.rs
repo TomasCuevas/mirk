@@ -26,7 +26,6 @@ mod services;
 mod settings_app_screen;
 mod settings_library_screen;
 mod settings_screen;
-mod settings_window_screen;
 mod state;
 mod suggestion_cover;
 mod suggestions_screen;
@@ -57,9 +56,7 @@ use mirk_library_model::suggestions::{SuggestionSort, SUGGESTION_SORTS};
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
-use mirk_ui_model::window::{
-    reader_wide_mode, NavMode, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT,
-};
+use mirk_ui_model::window::{reader_wide_mode, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
 use crate::actions::StrAction;
 use crate::book_card::CardAction;
@@ -471,8 +468,7 @@ impl Shell {
     }
 
     /// Applies one layout choice: stores it, sizes the window from it and reports the window's new
-    /// state. Ajustes → Ventana and the bar's maximise control both call this, the one path the Svelte
-    /// shell kept through `chooseWindowLayout` (T20, S2).
+    /// state. The bar's maximize/restore control and its double click both call this (S6).
     fn choose_window_layout(
         &mut self,
         layout: WindowLayout,
@@ -483,9 +479,6 @@ impl Shell {
             Some(store) => self.state.save_window_layout(store, layout),
             None => {
                 self.state.window_layout = layout;
-                if layout != WindowLayout::Auto {
-                    self.state.last_preset = layout;
-                }
                 true
             }
         };
@@ -502,7 +495,7 @@ impl Shell {
     /// control and its double click. Both follow the window's real state, never the stored preference
     /// alone (S20).
     fn toggle_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = state::maximize_control_layout(self.state.full_screen(), self.state.last_preset);
+        let next = state::maximize_control_layout(self.state.full_screen());
         self.choose_window_layout(next, window, cx);
     }
 
@@ -1315,30 +1308,6 @@ impl Shell {
                         self.state.locale,
                         Some(env!("CARGO_PKG_VERSION")),
                         &self.state.update,
-                        t,
-                        &actions,
-                    )
-                }
-                View::Settings(SettingsSection::Window) => {
-                    let actions = settings_window_screen::SettingsWindowActions {
-                        back: window_action(&weak, |shell, _window, _cx| {
-                            shell.state.select_screen(Screen::Settings);
-                        }),
-                        choose: {
-                            let weak = weak.clone();
-                            Rc::new(
-                                move |layout: WindowLayout, window: &mut Window, cx: &mut App| {
-                                    weak.update(cx, |shell, cx| {
-                                        shell.choose_window_layout(layout, window, cx);
-                                    })
-                                    .ok();
-                                },
-                            )
-                        },
-                    };
-                    settings_window_screen::render(
-                        self.state.window_layout,
-                        self.state.window_width,
                         t,
                         &actions,
                     )
@@ -2310,12 +2279,10 @@ fn run_scan(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     shell.settings_library.scanning = false;
 }
 
-/// Sizes the GPUI window to the layout the reader just chose (S3, S20).
+/// Sizes the GPUI window to the layout the reader just chose (S6).
 ///
-/// The store already holds the choice (`commands::set_window_layout`); this is the window taking it
-/// now rather than on the next launch, the way the desktop shell applies it. Full screen maximizes
-/// the window, which is what the compositor honours; a preset leaves the maximize state first and
-/// then asks for the exact size the layout pins.
+/// Full screen maximizes the window, which is what the compositor honours; the windowed state leaves
+/// the maximize state first and then asks for the exact 634 × 844 size the three-column layout pins.
 fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
     match app_layout(layout) {
         mirk_app::layout::WindowLayout::Auto => {
@@ -2337,9 +2304,7 @@ fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
 /// The interface model's layout as `mirk_app::layout`'s own enum.
 fn app_layout(layout: WindowLayout) -> mirk_app::layout::WindowLayout {
     match layout {
-        WindowLayout::Columns2 => mirk_app::layout::WindowLayout::Columns2,
         WindowLayout::Columns3 => mirk_app::layout::WindowLayout::Columns3,
-        WindowLayout::Columns4 => mirk_app::layout::WindowLayout::Columns4,
         WindowLayout::Auto => mirk_app::layout::WindowLayout::Auto,
     }
 }
@@ -2751,7 +2716,6 @@ impl Render for Shell {
                             cover_path: reader.cover_path.as_deref(),
                             page: reader.current_page + 1,
                             total: reader.total,
-                            layout: self.state.window_layout,
                             asking: reader.asking,
                             typed: &reader.typed,
                             typed_edit: &reader.typed_edit,
@@ -2770,7 +2734,6 @@ impl Render for Shell {
                 root = root.child(reader::render(reader, t, &actions));
             }
         } else {
-            let nav_mode = self.state.nav_mode();
             let view = self.state.view;
             let screen_area = self.screen_area(window, cx);
             let select_weak = weak.clone();
@@ -2782,26 +2745,26 @@ impl Render for Shell {
                 })
                 .ok();
             };
-            let body = if nav_mode == NavMode::Side {
+            // S6: permanent 56 px rail on the left, then the 44 px hairline top row over the scrollable
+            // screen. The reader above keeps the full-width no-rail layout.
+            root = root.child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(navbar::render(nav_mode, view, t, on_select))
-                    .child(screen_area)
-            } else {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(screen_area)
-                    .child(navbar::render(nav_mode, view, t, on_select))
-            };
-            root = root
-                .child(window_bar::render(t, maximized, &bar_actions, None))
-                .child(body);
+                    .child(navbar::render(view, t, on_select))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(window_bar::render(t, maximized, &bar_actions, None))
+                            .child(screen_area),
+                    ),
+            );
         }
 
         // The document editor sits over everything, and the restore confirmation over it (R18).
@@ -2861,8 +2824,8 @@ fn stored_window_layout() -> WindowLayout {
         .unwrap_or(DEFAULT_WINDOW_LAYOUT)
 }
 
-/// The initial window size for `layout`: the preset's pinned size, or the 634 × 844 restore frame for
-/// full screen, which `Shell::new` then maximises (T20, S2).
+/// The initial window size for `layout`: the 634 × 844 windowed frame in both states, which
+/// `Shell::new` then maximizes for full screen.
 pub(crate) fn initial_window_size_for(layout: WindowLayout) -> (f32, f32) {
     match layout {
         WindowLayout::Auto => (634.0, 844.0),
@@ -3058,19 +3021,24 @@ mod tests {
     }
 
     #[test]
-    fn a_window_opens_at_the_size_its_stored_layout_pins() {
-        assert_eq!(
-            initial_window_size_for(WindowLayout::Columns2),
-            (430.0, 844.0)
-        );
+    fn a_window_opens_centred_at_the_634_by_844_windowed_size_for_both_states() {
         assert_eq!(
             initial_window_size_for(WindowLayout::Columns3),
             (634.0, 844.0)
         );
-        assert_eq!(
-            initial_window_size_for(WindowLayout::Columns4),
-            (838.0, 844.0)
-        );
         assert_eq!(initial_window_size_for(WindowLayout::Auto), (634.0, 844.0));
+    }
+
+    #[test]
+    fn the_window_keeps_the_compact_430_px_minimum_width() {
+        let bounds = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(634.0), px(844.0)),
+        };
+        let options = main_window_options(bounds);
+        let min = options
+            .window_min_size
+            .expect("the window declares a minimum size");
+        assert_eq!(f32::from(min.width), 430.0);
     }
 }

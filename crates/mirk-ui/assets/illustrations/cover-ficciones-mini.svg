@@ -1,0 +1,6 @@
+<svg  viewBox="0 0 24 36" role="img" aria-label="Portada de Ficciones">
+          <rect x=".6" y=".6" width="22.8" height="34.8" rx="2" fill="rgba(42,42,64,1)" stroke="#a79fbb"/>
+          <path d="M4 1V35" fill="none" stroke="#7b7391" stroke-width="1" opacity="1"/>
+          <path d="M14 1H20V10L17 8L14 10Z" fill="#e6a3c9" stroke="none" stroke-width="0"/>
+          <path d="M10 29H7V14H20V29H13V20H16V25M10 26V17H17" fill="none" stroke="#f2eef9" stroke-width="1.15" opacity="1"/>
+        </svg>

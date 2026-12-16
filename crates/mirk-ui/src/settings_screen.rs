@@ -1,9 +1,8 @@
-//! Ajustes: the index of three cards (`SettingsScreen.svelte`).
+//! Ajustes: the index of the remaining cards (`SettingsScreen.svelte`).
 //!
-//! Ajustes is an index, one card per kind of setting: an icon, a name and ONE line saying what lives
-//! inside. There is no intro paragraph and no fourth section. The whole card is the target, not a link
-//! at its end, and the Aplicación card carries a small waiting mark when a newer version sits
-//! unclaimed — the notice opens once per version, so after a refusal this mark is the only trace left.
+//! The Ventana card is gone with the 2/3/4-row layouts; Biblioteca and Aplicación remain until the merged
+//! V2 Ajustes screen replaces the index. Each card is an icon, a name and ONE line saying what lives
+//! inside, and the whole card is the target.
 
 use std::rc::Rc;
 
@@ -19,7 +18,6 @@ use crate::library_screen;
 use crate::theme;
 
 const ICON_LIBRARY: &[u8] = include_bytes!("../assets/icons/settings_library.svg");
-const ICON_WINDOW: &[u8] = include_bytes!("../assets/icons/settings_window.svg");
 const ICON_APP: &[u8] = include_bytes!("../assets/icons/settings_app.svg");
 const ICON_CHEVRON: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/arrow_left.svg");
@@ -34,7 +32,6 @@ pub type OpenSectionAction = Rc<dyn Fn(SettingsSection, &mut Window, &mut App)>;
 fn section_icon(section: SettingsSection) -> &'static [u8] {
     match section {
         SettingsSection::Library => ICON_LIBRARY,
-        SettingsSection::Window => ICON_WINDOW,
         SettingsSection::App => ICON_APP,
     }
 }
@@ -47,7 +44,7 @@ pub fn section_shows_update_mark(section: SettingsSection, update: &UpdateState)
     section == SettingsSection::App && is_update_waiting(update)
 }
 
-/// The way back the three Ajustes sub-screens share: a 28 px pill with its own border, a chevron in
+/// The way back the Ajustes sub-screens share: a 28 px pill with its own border, a chevron in
 /// the brand colour and the catalogue's own words.
 pub(crate) fn back_button(
     t: &Translate,
@@ -100,7 +97,7 @@ pub(crate) fn heading(text: String) -> impl IntoElement {
         .child(SharedString::from(text))
 }
 
-/// Renders the Ajustes index: its heading and the three cards in the owner's order.
+/// Renders the Ajustes index: its heading and the remaining cards in the owner's order.
 pub fn render(
     update: &UpdateState,
     layout: WindowLayout,
@@ -280,11 +277,7 @@ mod tests {
     fn the_waiting_mark_sits_only_on_the_app_card_and_only_when_an_update_waits() {
         for state in every_state() {
             let waiting = matches!(state, UpdateState::Available { .. });
-            for section in [
-                SettingsSection::Library,
-                SettingsSection::Window,
-                SettingsSection::App,
-            ] {
+            for section in [SettingsSection::Library, SettingsSection::App] {
                 assert_eq!(
                     section_shows_update_mark(section, &state),
                     waiting && section == SettingsSection::App,
