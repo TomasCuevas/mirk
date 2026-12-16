@@ -69,8 +69,12 @@ pub fn surface_3() -> Rgba {
 pub fn glass() -> Rgba {
     rgba(0x120d2080)
 }
-pub fn glass_strong() -> Rgba {
-    rgba(0x181228ad)
+
+/// A floating dialog's own surface: the glass tint made nearly opaque (90 % over the canvas),
+/// because GPUI has no backdrop blur to separate a dialog from the library behind it and a
+/// see-through form has to fight the covers for legibility.
+pub fn dialog_surface() -> Rgba {
+    rgba(0x181228e6)
 }
 pub fn glass_border() -> Rgba {
     rgba(0xffffff1a)

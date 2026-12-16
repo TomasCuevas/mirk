@@ -554,19 +554,25 @@ fn scan_panel(
         .px(px(12.8))
         .py(px(7.2))
         .border_1()
-        .border_color(theme::fg())
         .rounded(theme::r_md())
-        .bg(theme::fg())
         .text_size(theme::text_sm())
-        .text_color(theme::fg_on_loud())
         .aria_label(SharedString::from(scan_label.clone()));
+    // A disabled primary action gives up the loud fill entirely: it sits on a quiet surface with a
+    // muted label, so it reads as unavailable instead of as a grey slab of the primary colour.
     button = if enabled {
         button
+            .border_color(theme::fg())
+            .bg(theme::fg())
+            .text_color(theme::fg_on_loud())
             .cursor_pointer()
             .hover(|style| style.bg(theme::primary_hover()))
             .on_click(move |_event, window, cx| run_scan(window, cx))
     } else {
-        button.opacity(0.42)
+        button
+            .border_color(theme::line())
+            .bg(theme::surface_1())
+            .text_color(theme::fg_subtle())
+            .cursor_default()
     };
     button = button.child(SharedString::from(scan_label));
 

@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, FocusHandle, ScrollHandle, SharedString, Window, div, prelude::*, px,
-    relative, svg,
+    AnyElement, App, Entity, FocusHandle, ScrollHandle, SharedString, TextRun, Window, div,
+    prelude::*, px, relative, svg,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{LibraryPage, paginate};
@@ -157,6 +157,41 @@ pub fn sort_menu_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
         ((available - gap) / 3.0).max(0.0)
     } else {
         available
+    }
+}
+
+/// The width the order field needs to state its widest option whole: the label, the field's own
+/// horizontal padding (0.55 root each side), the gap before the caret, the caret and its two 1 px
+/// borders.
+pub fn order_field_width(widest_label: f32, root: f32) -> f32 {
+    widest_label + 2.0 * 0.55 * root + 7.0 + 12.0 + 2.0
+}
+
+/// How the suggestion screen places its order selector against the search field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ControlsArrangement {
+    /// One row, the search taking twice the room of the order: the full-screen share.
+    SideBySide,
+    /// The search on its own row and the order under it, so the order label reads whole.
+    Stacked,
+}
+
+/// The arrangement the two controls take: side by side only where the layout shares the row and the
+/// order's one-of-three share still holds its widest option label without an ellipsis.
+pub fn controls_arrangement(
+    layout: WindowLayout,
+    window_width: Option<f64>,
+    widest_label: f32,
+    root: f32,
+) -> ControlsArrangement {
+    let available = library_screen::content_width(layout, window_width);
+    let gap = 0.5 * root;
+    let share = (available - gap) / 3.0;
+    if library_screen::controls_share_row(layout) && share >= order_field_width(widest_label, root)
+    {
+        ControlsArrangement::SideBySide
+    } else {
+        ControlsArrangement::Stacked
     }
 }
 
@@ -426,7 +461,8 @@ fn state_line(text: String, is_error: bool) -> impl IntoElement {
 /// The two controls: the search field and the order selector.
 ///
 /// Biblioteca's arrangement minus the author selector, which a suggestion has no reason to offer: the
-/// search owns its row and the order sits under it, and full screen puts the two side by side.
+/// controls share one row (the search taking twice the room) only where that share still holds the
+/// order's widest option label whole; otherwise the search owns its row and the order sits under it.
 #[allow(clippy::too_many_arguments)]
 fn controls_row(
     state: &SuggestionsState,
@@ -437,8 +473,25 @@ fn controls_row(
     actions: &SuggestionsActions,
     window: &mut Window,
 ) -> AnyElement {
-    let share_row = library_screen::controls_share_row(layout);
-    let menu_width = sort_menu_width(layout, window_width);
+    let sort_options: Vec<(String, String)> = SUGGESTION_SORTS
+        .iter()
+        .map(|key| {
+            (
+                key.as_str().to_string(),
+                t.get(&format!("suggestions.sort.{}", key.as_str())),
+            )
+        })
+        .collect();
+    let widest = widest_option_width(&sort_options, window);
+    let side_by_side = controls_arrangement(layout, window_width, widest, root)
+        == ControlsArrangement::SideBySide;
+    // The open list hangs from the field: as wide as the row's order share when the two share the
+    // row, and as wide as the content when the order owns its row.
+    let menu_width = if side_by_side {
+        sort_menu_width(layout, window_width)
+    } else {
+        library_screen::content_width(layout, window_width)
+    };
 
     let filter_label = t.get("suggestions.filterLabel");
     let placeholder = t.get("suggestions.filterPlaceholder");
@@ -463,7 +516,7 @@ fn controls_row(
         .min_w(px(0.0))
         .child(library_screen::field_label(filter_label))
         .child(search);
-    search_label = if share_row {
+    search_label = if side_by_side {
         search_label
             .flex_basis(px(0.0))
             .flex_grow(2.0)
@@ -472,21 +525,13 @@ fn controls_row(
         search_label.flex_basis(relative(1.0)).flex_grow_0()
     };
 
-    let sort_options: Vec<(String, String)> = SUGGESTION_SORTS
-        .iter()
-        .map(|key| {
-            (
-                key.as_str().to_string(),
-                t.get(&format!("suggestions.sort.{}", key.as_str())),
-            )
-        })
-        .collect();
     let toggle_sort = actions.toggle_sort.clone();
     let choose_sort = actions.choose_sort.clone();
     let sort_field = library_screen::selector(
         "suggestions-sort",
         t.get("suggestions.sortLabel"),
         t.get(&format!("suggestions.sort.{}", state.controls.sort.as_str())),
+        state.controls.sort.as_str(),
         sort_options,
         state.sort_open,
         if state.sort_open {
@@ -519,10 +564,39 @@ fn controls_row(
         .w_full()
         .child(search_label)
         .child(library_screen::grow_selector(sort_field));
-    if !share_row {
+    if !side_by_side {
         row = row.flex_wrap();
     }
     row.into_any_element()
+}
+
+/// The width the widest of one selector's option labels takes, in the interface's own face at the
+/// small type size the options draw in.
+fn widest_option_width(options: &[(String, String)], window: &Window) -> f32 {
+    let face = gpui::font(theme::FONT_SANS);
+    let text_system = window.text_system();
+    options
+        .iter()
+        .map(|(_, label)| {
+            let run = TextRun {
+                len: label.len(),
+                font: face.clone(),
+                color: theme::fg().into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            text_system
+                .shape_line(
+                    SharedString::from(label.clone()),
+                    theme::text_sm(),
+                    &[run],
+                    None,
+                )
+                .width()
+                .as_f32()
+        })
+        .fold(0.0, f32::max)
 }
 
 /// One suggestion's card: the cover with its two decisions, the preset title and the path.
@@ -795,6 +869,31 @@ mod tests {
         controls.turn_to(3);
         controls.reset();
         assert_eq!(controls, SuggestionsControls::new());
+    }
+
+    #[test]
+    fn keeps_the_order_label_whole_beside_the_search_only_when_its_share_holds_it() {
+        // The field needs the label, 0.55 root of padding each side, the 7 px gap, the 12 px caret
+        // and its two 1 px borders.
+        assert!((order_field_width(167.0, 18.0) - 207.8).abs() < 0.01);
+
+        // At the 634 px window the full-screen share gives the order a third of the content (197.7 px),
+        // which is less than a 167 px label needs: the order keeps its own row rather than cutting the
+        // label to an ellipsis.
+        assert_eq!(
+            controls_arrangement(WindowLayout::Auto, Some(634.0), 167.0, 18.0),
+            ControlsArrangement::Stacked
+        );
+        // Once the window is wide enough for the widest option, the two share the row again.
+        assert_eq!(
+            controls_arrangement(WindowLayout::Auto, Some(900.0), 167.0, 18.0),
+            ControlsArrangement::SideBySide
+        );
+        // Windowed layouts never put the two on one row, however wide the window is.
+        assert_eq!(
+            controls_arrangement(WindowLayout::Columns3, Some(1920.0), 40.0, 16.0),
+            ControlsArrangement::Stacked
+        );
     }
 
     #[test]

@@ -35,6 +35,7 @@ use crate::theme;
 const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 const ICON_NEXT: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
 const ICON_CARET: &[u8] = include_bytes!("../assets/icons/chevron_down.svg");
+const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
 
 /// What a plain control on the screen does.
 pub type WindowAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -585,6 +586,7 @@ fn controls_row(
         "library-author",
         t.get("library.authorLabel"),
         author_label,
+        &chosen,
         author_options,
         author_open,
         if author_open {
@@ -617,6 +619,7 @@ fn controls_row(
         "library-sort",
         t.get("library.sortLabel"),
         t.get(&format!("library.sort.{}", state.controls.sort.as_str())),
+        state.controls.sort.as_str(),
         sort_options,
         sort_open,
         if sort_open {
@@ -676,11 +679,11 @@ pub(crate) fn field_label(text: String) -> impl IntoElement {
 ///
 /// Shared with the suggestions screen, whose order selector is the same control.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn selector(
     id_prefix: &str,
     label: String,
     current_label: String,
+    selected_value: &str,
     options: Vec<(String, String)>,
     open: bool,
     highlight: Option<usize>,
@@ -770,18 +773,39 @@ pub(crate) fn selector(
             let choose = on_choose.clone();
             let chosen_value = value.clone();
             let is_highlighted = highlight == Some(index);
+            // The chosen row is marked the way the reader's zoom menu marks its own: brighter text
+            // and a trailing check, so the list says what is in force and not only where the pointer
+            // or the arrow keys are.
+            let is_selected = value == selected_value;
             let mut row = div()
                 .id(SharedString::from(format!("{id_prefix}-option-{index}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
                 .px(px(8.8))
                 .py(px(5.6))
                 .rounded(theme::r_xs())
                 .text_size(theme::text_sm())
-                .text_color(theme::fg())
+                .text_color(if is_selected {
+                    theme::fg()
+                } else {
+                    theme::fg_muted()
+                })
                 .cursor_pointer()
-                .aria_selected(is_highlighted)
-                .hover(|style| style.bg(theme::menu_row_hover()))
+                .aria_selected(is_selected)
+                .hover(|style| style.bg(theme::menu_row_hover()).text_color(theme::fg()))
                 .on_click(move |_event, window, cx| choose(&chosen_value, window, cx))
                 .child(SharedString::from(option_label));
+            if is_selected {
+                row = row.child(
+                    svg()
+                        .data(ICON_CHECK)
+                        .size(px(12.0))
+                        .text_color(theme::fg()),
+                );
+            }
             if is_highlighted {
                 row = row.bg(theme::menu_row_hover());
             }

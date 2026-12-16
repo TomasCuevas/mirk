@@ -109,7 +109,7 @@ impl Modal {
                     .max_w(max_width)
                     .overflow_y_scroll()
                     .overflow_x_hidden()
-                    .bg(theme::glass_strong())
+                    .bg(theme::dialog_surface())
                     .border_1()
                     .border_color(theme::glass_border())
                     .rounded(theme::r_xl())
