@@ -5,16 +5,16 @@
 //! value; Actualizaciones is a state AND the one action that matches it. Nothing else is on the card.
 //!
 //! The update check's state is the shell's, not this screen's: the shell owns the check, and the mark
-//! on the Ajustes index reads the same value. The signed check and install belong to T12, so the
-//! control draws the state machine's own label while it cannot act — a button that promises a check
-//! the build cannot run would be worse than one that visibly waits.
+//! on the Ajustes index reads the same value. The control is the one action the state machine names:
+//! a check from rest, an install when a version waits, and a visibly inert label while either is
+//! already running (T12B).
 
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, SharedString, Window, div, prelude::*, px};
 use mirk_i18n::{Locale, Translate, LOCALES};
 use mirk_ui_model::screens::{settings_section_title, SettingsSection};
-use mirk_ui_model::update::{update_action, update_line, UpdateState};
+use mirk_ui_model::update::{update_action, update_line, UpdateActionKind, UpdateState};
 
 use crate::library_screen::WindowAction;
 use crate::settings_screen::{back_button, heading};
@@ -26,6 +26,10 @@ pub struct SettingsAppActions {
     pub back: WindowAction,
     /// Chooses the interface language, storing it through the shell.
     pub set_locale: Rc<dyn Fn(Locale, &mut Window, &mut App)>,
+    /// Starts the signed update check the state machine offers from rest.
+    pub check_update: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Starts the verified install and relaunch the state machine offers when a version waits.
+    pub install_update: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 /// The words the one update control shows: the state machine's own action label, or the label of the
@@ -130,33 +134,42 @@ pub fn render(
 
     // ---- Actualizaciones: the state on the left of the action that matches it ----
     let line = update_line(update, &t);
+    let action = update_action(update, &t);
     let control_label = update_control_label(update, &t);
+    let mut control = div()
+        .id("settings-update-action")
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_h(px(28.0))
+        .px(px(11.0))
+        .border_1()
+        .border_color(theme::line())
+        .rounded(theme::r_sm())
+        .bg(theme::surface_1())
+        .text_size(theme::text_xs());
+    control = match action {
+        Some(action) => {
+            let handler = match action.kind {
+                UpdateActionKind::Check => actions.check_update.clone(),
+                UpdateActionKind::Install => actions.install_update.clone(),
+            };
+            control
+                .text_color(theme::fg())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_2()).border_color(theme::line_strong()))
+                .on_click(move |_event, window, cx| handler(window, cx))
+        }
+        None => control.text_color(theme::fg_subtle()).cursor_default(),
+    };
+    control = control.aria_label(SharedString::from(control_label.clone())).child(SharedString::from(control_label));
     let update_row = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(10.0))
         .child(value_line(line, update_line_is_current(update)))
-        .child(
-            // T12 wires the signed check and install. Until then the control states the state
-            // machine's own words and draws as not pressable rather than promising an action the
-            // build cannot perform.
-            div()
-                .id("settings-update-action")
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_h(px(28.0))
-                .px(px(11.0))
-                .border_1()
-                .border_color(theme::line())
-                .rounded(theme::r_sm())
-                .bg(theme::surface_1())
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_subtle())
-                .aria_label(SharedString::from(control_label.clone()))
-                .child(SharedString::from(control_label)),
-        );
+        .child(control);
     rows = rows.child(row(
         t.get("settings.update.heading"),
         update_row.into_any_element(),

@@ -54,8 +54,7 @@ pub struct AppState {
     pub detector: DetectorBelief,
     /// True while a suggestion decision is being recorded.
     pub deciding: bool,
-    /// The update state, idle until a platform updater reports otherwise (T12).
-    #[allow(dead_code)]
+    /// The update state the shell drives from the signed updater (T12B).
     pub update: UpdateState,
     /// The reader's stored window layout, and the size that arranges the grid.
     pub window_layout: WindowLayout,

@@ -26,10 +26,12 @@ mod suggestions_screen;
 mod text_input;
 mod theme;
 mod tray;
+mod updater;
 mod window_bar;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -48,6 +50,7 @@ use mirk_library_model::library::{
 use mirk_library_model::suggestions::SuggestionSort;
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
+use mirk_ui_model::update::{checked, installing, UpdateState};
 use mirk_ui_model::window::{NavMode, ReaderFit, WindowLayout, reader_wide_mode};
 
 use crate::book_card::CardAction;
@@ -80,6 +83,8 @@ const TRAY_SETTINGS_SCREEN: &str = "settings";
 pub struct Shell {
     /// The shell's own state, loaded from the store and refreshed on the interval.
     state: AppState,
+    /// The latest offered update waiting for the install control (T12B); cleared by a new check.
+    pending_update: Option<updater::OfferedUpdate>,
     /// The opened store, or `None` when opening it failed (the failure lives in the state as a screen).
     store: Option<Store>,
     /// Each Inicio carousel's scroll offset, kept across renders so its arrows and strip agree.
@@ -116,6 +121,16 @@ pub struct Shell {
     _reconcile_task: Task<()>,
 }
 
+/// What the update worker sends back to the window while it runs (T12B).
+enum InstallEvent {
+    /// The downloaded share of the announced total, or `None` when the total is unknown.
+    Progress(Option<u32>),
+    /// The new copy is installed and has been started; the window can quit into it.
+    Restarting,
+    /// The download, verification or install failed; the state carries the catalogue code.
+    Failed(updater::UpdateFailure),
+}
+
 impl Shell {
     /// Opens the production store, loads the shell's facts and starts the refresh loop.
     ///
@@ -137,6 +152,22 @@ impl Shell {
         state.window_width = Some(window.viewport_size().width.to_f64());
         state.window_maximized = Some(window.is_maximized());
         let window_visible_active = window.is_visible() && window.is_window_active();
+
+        // S7 / T12B: the discreet check runs once when the window opens, from the shell, before any
+        // screen exists — the Ajustes index carries its waiting mark.
+        state.update = UpdateState::Checking;
+        let update_executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let outcome = update_executor
+                .spawn(async move { updater::check_current() })
+                .await;
+            this.update(cx, |shell, cx| {
+                shell.update_check_settled(outcome);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
 
         let refresh = cx.spawn(async move |this, cx| {
             loop {
@@ -242,6 +273,7 @@ impl Shell {
 
         Self {
             state,
+            pending_update: None,
             store,
             carousel_scrollers: home_screen::CarouselScrollers::new(),
             data_directory,
@@ -454,6 +486,161 @@ impl Shell {
         let visible = visible_after.unwrap_or_else(|| window.is_visible());
         let items = shell::tray_menu_entries(Some(self.state.locale.as_str()), visible);
         tray.set_items(&items);
+    }
+
+    /// Starts a signed update check from the Ajustes control (T12B).
+    ///
+    /// A check or an install already running is left alone: the screen hides the control in those
+    /// states, and a second press must never start a competing request.
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.state.update,
+            UpdateState::Checking | UpdateState::Installing { .. }
+        ) {
+            return;
+        }
+        self.state.update = UpdateState::Checking;
+        self.pending_update = None;
+        cx.notify();
+        let weak = cx.entity().downgrade();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |_this, cx| {
+            let outcome = executor
+                .spawn(async move { updater::check_current() })
+                .await;
+            weak.update(cx, |shell, cx| {
+                shell.update_check_settled(outcome);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Applies a finished check: an offer kept for install, no offer, or the catalogue's failure code.
+    fn update_check_settled(
+        &mut self,
+        outcome: Result<Option<updater::OfferedUpdate>, updater::UpdateFailure>,
+    ) {
+        match outcome {
+            Ok(Some(offered)) => {
+                let offer = offered.offer.clone();
+                self.pending_update = Some(offered);
+                self.state.update = checked(Some(offer));
+            }
+            Ok(None) => {
+                self.pending_update = None;
+                self.state.update = checked(None);
+            }
+            Err(failure) => {
+                eprintln!("the update check failed: {failure}");
+                self.pending_update = None;
+                self.state.update = updater::failure_state(failure);
+            }
+        }
+    }
+
+    /// Starts the verified download/install/relaunch for the offered update (T12B).
+    ///
+    /// The blocking HTTP download, signature check, file replacement and process spawn run on a plain
+    /// worker thread; progress and the final outcome travel back through a channel drained on a short
+    /// foreground timer, the same shape the tray uses, because this workspace has no async runtime to
+    /// bridge a foreign thread.
+    fn start_update_install(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.state.update, UpdateState::Checking | UpdateState::Installing { .. }) {
+            return;
+        }
+        let Some(offered) = self.pending_update.take() else {
+            self.state.update = mirk_ui_model::update::failed(Some("no update was offered"));
+            cx.notify();
+            return;
+        };
+        let offer = offered.offer.clone();
+        self.state.update = installing(offer.clone(), None);
+        cx.notify();
+
+        let (sender, receiver) = mpsc::channel::<InstallEvent>();
+        let spawned = std::thread::Builder::new()
+            .name("mirk-update-install".to_string())
+            .spawn(move || {
+                let mut progress = |percent: Option<u32>| {
+                    let _ = sender.send(InstallEvent::Progress(percent));
+                };
+                let finished = match updater::install_current(&offered, &mut progress) {
+                    Ok(executable) => match updater::relaunch(&executable) {
+                        Ok(()) => InstallEvent::Restarting,
+                        Err(failure) => InstallEvent::Failed(failure),
+                    },
+                    Err(failure) => InstallEvent::Failed(failure),
+                };
+                let _ = sender.send(finished);
+            });
+        if let Err(error) = spawned {
+            self.state.update = updater::failure_state(updater::UpdateFailure::new(
+                "update-write",
+                format!("the update worker could not start: {error}"),
+            ));
+            cx.notify();
+            return;
+        }
+
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_this, cx| {
+            loop {
+                let mut finished = false;
+                loop {
+                    match receiver.try_recv() {
+                        Ok(InstallEvent::Progress(percent)) => {
+                            weak.update(cx, |shell, cx| {
+                                shell.state.update = installing(offer.clone(), percent);
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                        Ok(InstallEvent::Restarting) => {
+                            weak.update(cx, |shell, cx| {
+                                shell.state.update = installing(offer.clone(), Some(100));
+                                cx.quit();
+                            })
+                            .ok();
+                            finished = true;
+                            break;
+                        }
+                        Ok(InstallEvent::Failed(failure)) => {
+                            weak.update(cx, |shell, cx| {
+                                eprintln!("the update could not be installed: {failure}");
+                                shell.state.update = updater::failure_state(failure);
+                                cx.notify();
+                            })
+                            .ok();
+                            finished = true;
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            weak.update(cx, |shell, cx| {
+                                shell.state.update =
+                                    updater::failure_state(updater::UpdateFailure::new(
+                                        "update-write",
+                                        "the update worker stopped without an answer",
+                                    ));
+                                cx.notify();
+                            })
+                            .ok();
+                            finished = true;
+                            break;
+                        }
+                    }
+                }
+                if finished {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            }
+        })
+        .detach();
     }
 
     /// Starts the background materialization of every cover this frame needed and did not find (T12).
@@ -925,6 +1112,12 @@ impl Shell {
                                 },
                             )
                         },
+                        check_update: window_action(&weak, |shell, _window, cx| {
+                            shell.start_update_check(cx);
+                        }),
+                        install_update: window_action(&weak, |shell, _window, cx| {
+                            shell.start_update_install(cx);
+                        }),
                     };
                     settings_app_screen::render(
                         self.state.locale,
