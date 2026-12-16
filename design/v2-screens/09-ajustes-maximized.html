@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Ajustes · maximizado 1440</title>
+<style>
+:root{
+  --canvas:#0a0714;
+  --surface:rgba(255,255,255,0.035);
+  --surface-1:rgba(255,255,255,0.05);
+  --surface-2:rgba(255,255,255,0.075);
+  --surface-3:rgba(255,255,255,0.11);
+  --glass:rgba(18,13,32,0.5);
+  --glass-strong:rgba(24,18,40,0.68);
+  --glass-border:rgba(255,255,255,0.1);
+  --glass-highlight:rgba(255,255,255,0.12);
+  --glass-blur:20px;
+  --line:rgba(255,255,255,0.07);
+  --line-strong:rgba(255,255,255,0.13);
+  --line-focus:#a9b8f0;
+  --fg:#f2eef9;
+  --fg-muted:#a79fbb;
+  --fg-subtle:#7b7391;
+  --fg-on-loud:#0b0714;
+  --brand:#e6a3c9;
+  --brand-glow:rgba(230,163,201,0.35);
+  --brand-mid:#c47aa8;
+  --brand-mid-soft:rgba(196,122,168,0.22);
+  --danger:#e58a95;
+  --success:#8fd6b4;
+  --warning:#e0b78d;
+  --info:#a9b8f0;
+  --font-sans:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-display:"Instrument Serif",Georgia,serif;
+  --text-xs:11px;
+  --text-sm:13px;
+  --text-base:14px;
+  --text-lg:16px;
+  --text-xl:18px;
+  --display:30px;
+  --tracking-tight:-0.012em;
+  --tracking-wide:0.14em;
+  --weight-regular:400;
+  --weight-medium:500;
+  --weight-semibold:600;
+  --r-xs:4px;
+  --r-sm:6px;
+  --r-md:8px;
+  --r-lg:12px;
+  --r-xl:16px;
+  --r-full:999px;
+  --space-1:4px;
+  --space-2:8px;
+  --space-3:12px;
+  --space-4:16px;
+  --space-5:20px;
+  --space-6:24px;
+  --ease:cubic-bezier(0.2,0.8,0.2,1);
+  --fast:120ms;
+  --shadow-modal:0 30px 80px rgba(4,2,10,0.55),0 0 0 1px var(--glass-border);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--canvas);color:var(--fg);font-family:var(--font-sans);font-size:var(--text-base);
+  line-height:1.45;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--line-focus);outline-offset:2px}
+svg{display:block}
+.ico{width:20px;height:20px;flex:none;pointer-events:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.app{display:grid;grid-template-columns:56px 1fr;height:100vh;min-height:0}
+.rail{position:relative;z-index:8;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 16px;gap:4px;background:var(--canvas)}
+.mark{width:26px;height:26px;background:var(--brand);box-shadow:0 0 26px var(--brand-glow);
+  clip-path:polygon(0 0,100% 0,100% 68%,68% 100%,0 100%);display:grid;place-items:center;
+  color:var(--fg-on-loud);font-family:var(--font-display);font-size:17px;line-height:1;margin-bottom:18px}
+.nav{position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r-sm);color:var(--fg-muted);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+.nav:hover{background:var(--surface-1);color:var(--fg)}
+.nav[aria-current="page"]{color:var(--fg);background:var(--surface-1)}
+.nav[aria-current="page"]::before{content:"";position:absolute;left:-10px;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--brand-mid)}
+.nav:hover::after,
+.rail:not(:has(.nav:hover)) .nav:focus-visible::after{
+  content:attr(aria-label);position:absolute;left:calc(100% + 12px);z-index:1;pointer-events:none;
+  padding:6px 10px;border-radius:var(--r-sm);background:var(--canvas);color:var(--fg);
+  border:1px solid var(--line-strong);font-size:var(--text-sm);white-space:nowrap
+}
+.rail-foot{margin-top:auto}
+.main{color-scheme:dark;scrollbar-color:var(--fg-subtle) var(--canvas);scrollbar-width:thin}
+.main{position:relative;overflow:auto;min-height:0;padding:0 48px 36px;display:flex;flex-direction:column}
+.toprow{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;height:44px;
+  background:linear-gradient(var(--canvas) 72%,transparent)}
+.crumb{font-size:var(--text-xs);letter-spacing:var(--tracking-wide);text-transform:uppercase;color:var(--fg-muted);font-weight:var(--weight-medium)}
+.wc{margin-left:auto;display:flex;gap:2px}
+.wc button{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-xs);color:var(--fg-muted)}
+.wc button:hover{background:var(--surface-2);color:var(--fg)}
+.wc .ico{width:16px;height:16px;stroke-width:1.8}
+
+/* centered bounded two-column plate */
+.plate{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:var(--space-4) 0}
+.plate-inner{width:100%;max-width:1072px;display:grid;grid-template-columns:384px minmax(0,1fr);
+  gap:84px;align-items:start}
+.mast{min-width:0}
+h1{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:var(--display);
+  letter-spacing:var(--tracking-tight);line-height:1.1;margin:0}
+.lede{margin:10px 0 0;color:var(--fg-muted);font-size:var(--text-base);line-height:1.55;max-width:34ch}
+.loud{display:inline-flex;align-items:center;gap:var(--space-2);background:var(--fg);color:var(--fg-on-loud);
+  font-size:var(--text-sm);font-weight:var(--weight-semibold);padding:9px 14px;border-radius:var(--r-sm);
+  white-space:nowrap;flex:none;margin-top:22px;transition:opacity var(--fast) var(--ease),transform var(--fast) var(--ease)}
+.loud:hover{opacity:.9}
+.loud:active{transform:translateY(1px)}
+.loud .ico{width:16px;height:16px;stroke-width:1.7}
+
+/* etched illustration: folder holding folded pages, bookmark ribbon */
+.etch{margin:28px 0 0;max-width:340px}
+.etch svg{width:100%;height:auto}
+.note{margin:20px 0 0;padding-top:var(--space-3);border-top:1px solid var(--line);
+  font-size:var(--text-sm);line-height:1.5;color:var(--fg-muted);max-width:42ch}
+
+.sec{display:flex;align-items:baseline;gap:10px;margin:0 0 var(--space-2)}
+.sec h2{margin:0;font-size:var(--text-xs);letter-spacing:var(--tracking-wide);text-transform:uppercase;
+  color:var(--fg-muted);font-weight:var(--weight-medium)}
+.sec .rule{flex:1;height:1px;background:var(--line)}
+.sec .meta{font-size:var(--text-sm);color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.sec-app{margin-top:40px}
+
+.fico{flex:none;width:54px;height:54px;display:grid;place-items:center}
+.fico svg{width:54px;height:54px}
+
+.folders{list-style:none;margin:0;padding:0}
+.folder{display:flex;align-items:center;gap:var(--space-4);padding:22px 0;border-bottom:1px solid var(--line)}
+.folder:first-child{padding-top:var(--space-4)}
+.fmeta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.fname{font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:1.35;letter-spacing:-.005em}
+.fpath{font-size:var(--text-sm);color:var(--fg-muted);line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ffacts{display:flex;align-items:center;gap:6px;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.45}
+.ffacts strong{color:var(--fg);font-weight:var(--weight-medium)}
+.ffacts .sep{width:3px;height:3px;border-radius:50%;background:var(--fg-subtle);flex:none}
+.remove{flex:none;font-size:var(--text-sm);color:var(--fg-muted);padding:7px 10px;border-radius:var(--r-sm);
+  transition:color var(--fast) var(--ease),background var(--fast) var(--ease)}
+.remove:hover,.remove:focus-visible{color:var(--danger);background:var(--surface-1)}
+
+.prefs{display:flex;flex-direction:column}
+.pref{display:flex;align-items:center;gap:var(--space-4);padding:20px 0;border-bottom:1px solid var(--line)}
+.pref:last-child{border-bottom:0}
+.pmeta{flex:1;min-width:0}
+.plabel{font-size:var(--text-base);font-weight:var(--weight-medium);line-height:1.35}
+.pdetail{margin:2px 0 0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.45}
+.pside{flex:none;display:flex;align-items:center;gap:var(--space-2)}
+.seg{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface)}
+.seg button{font-size:var(--text-sm);color:var(--fg-muted);padding:6px 12px;border-radius:var(--r-xs);
+  transition:color var(--fast) var(--ease),background var(--fast) var(--ease)}
+.seg button:hover{color:var(--fg)}
+.seg button[aria-pressed="true"]{background:var(--brand-mid-soft);color:var(--fg);box-shadow:inset 0 0 0 1px var(--brand-mid)}
+.ghost{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-sm);color:var(--fg);
+  padding:8px 12px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);
+  transition:background var(--fast) var(--ease)}
+.ghost:hover{background:var(--surface-2)}
+
+/* native confirmation dialog: glass floats, form method=dialog */
+dialog.quitar{width:min(396px,calc(100vw - 32px));padding:0;border:1px solid var(--glass-border);border-radius:var(--r-lg);
+  background:var(--glass-strong);color:var(--fg);
+  box-shadow:var(--shadow-modal),inset 0 1px 0 var(--glass-highlight);
+  -webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));
+  overscroll-behavior:contain;overflow:auto;max-height:calc(100vh - 32px)}
+dialog.quitar::backdrop{background:var(--glass);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+dialog.quitar[open]{animation:quitar-in 160ms var(--ease)}
+@keyframes quitar-in{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+.qform{padding:22px 22px 18px;overscroll-behavior:contain}
+.qfig{width:52px;height:46px;margin-bottom:14px}
+.quitar h2{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:24px;line-height:1.18;
+  letter-spacing:var(--tracking-tight);margin:0 0 8px}
+.quitar p{margin:0;font-size:var(--text-sm);line-height:1.55;color:var(--fg-muted)}
+.quitar p strong{color:var(--fg);font-weight:var(--weight-medium)}
+.qpath{color:var(--fg);word-break:break-all}
+.qhint{margin-top:8px!important}
+.qacts{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-5)}
+.cancel{display:inline-flex;align-items:center;font-size:var(--text-sm);font-weight:var(--weight-medium);
+  color:var(--fg);padding:8px 14px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);
+  transition:background var(--fast) var(--ease)}
+.cancel:hover{background:var(--surface-2)}
+.confirm{display:inline-flex;align-items:center;font-size:var(--text-sm);font-weight:var(--weight-semibold);
+  color:var(--fg-on-loud);padding:8px 14px;border-radius:var(--r-sm);background:var(--danger);
+  transition:opacity var(--fast) var(--ease)}
+.confirm:hover{opacity:.92}
+.quitar button:focus{outline:2px solid var(--line-focus);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body style="width:1440px;height:900px">
+<div class="app">
+<nav class="rail" aria-label="Principal">
+  <span class="mark" aria-hidden="true">m</span>
+  <button class="nav" type="button" aria-label="Inicio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5"/></svg></button>
+  <button class="nav" type="button" aria-label="Biblioteca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h4v16H2ZM9 4h3.5v16H9ZM15.5 5l3.5-1 3 15-3.5 1ZM2 15.5h4"/></svg></button>
+  <button class="nav rail-foot" type="button" aria-current="page" aria-label="Ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
+</nav>
+<main class="main">
+  <div class="toprow"><span class="crumb">Configuración</span><div class="wc">
+    <button type="button" aria-label="Minimizar" title="Minimizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.75h15"/></svg></button>
+    <button type="button" aria-label="Restaurar" title="Restaurar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.75 8.25h12v12h-12ZM8.25 5.25v-1.5h12v12h-1.5"/></svg></button>
+    <button type="button" aria-label="Cerrar en la bandeja" title="Cerrar en la bandeja"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
+  </div></div>
+
+  <div class="plate">
+    <div class="plate-inner">
+      <header class="mast">
+        <h1>Ajustes</h1>
+        <p class="lede">Elegí dónde buscar tus PDF y en qué idioma usar Mirk.</p>
+        <button class="loud" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Agregar carpeta</button>
+        <figure class="etch" aria-hidden="true">
+          <svg viewBox="0 0 320 196" aria-hidden="true">
+            <defs><linearGradient id="paper" x2=".85" y2="1"><stop offset="0" stop-color="color-mix(in srgb, var(--fg) 38%, var(--canvas))"/><stop offset="0.52" stop-color="color-mix(in srgb, var(--fg-muted) 33%, var(--canvas))"/><stop offset="1" stop-color="color-mix(in srgb, var(--fg-muted) 19%, var(--canvas))"/></linearGradient><linearGradient id="pocket" x2=".32" y2="1"><stop offset="0" stop-color="color-mix(in srgb, var(--brand-mid) 44%, var(--canvas))"/><stop offset="0.08" stop-color="color-mix(in srgb, var(--brand-mid) 36%, var(--canvas))"/><stop offset="0.8" stop-color="color-mix(in srgb, var(--fg-muted) 20%, var(--canvas))"/><stop offset="1" stop-color="color-mix(in srgb, var(--info) 22%, var(--canvas))"/></linearGradient><linearGradient id="silk" x2="0" y2="1"><stop offset="0" stop-color="var(--brand)"/><stop offset="0.18" stop-color="var(--brand-mid)"/><stop offset="1" stop-color="var(--brand)"/></linearGradient></defs>
+            <g transform="translate(-30 -34)" stroke-linejoin="round" stroke-linecap="round">
+              <path transform="translate(56 89) scale(1)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(90 61) scale(0.5)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(304 67) scale(1.16667)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(317 85) scale(0.5)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/>
+              <path d="M83 181V100Q83 89 94 89H140L156 105H284Q296 105 296 117V181Z" fill="color-mix(in srgb, var(--brand-mid) 21%, var(--canvas))" stroke="var(--brand-mid)" stroke-width="1.8"/>
+              <g transform="translate(104 74) scale(0.77) rotate(-12 62 83)">
+                <path d="M6 0H95L124 29V159Q124 165 118 165H6Q0 165 0 159V6Q0 0 6 0Z" fill="url(#paper)" stroke="var(--fg-muted)" stroke-width="1.5"/>
+                <path d="M95 0V24Q95 29 100 29H124Z" fill="color-mix(in srgb, var(--fg) 56%, var(--canvas))" stroke="var(--fg)" stroke-width="1"/>
+    
+              </g><g transform="translate(182 72) scale(0.78) rotate(11 62 83)">
+                <path d="M6 0H95L124 29V159Q124 165 118 165H6Q0 165 0 159V6Q0 0 6 0Z" fill="url(#paper)" stroke="var(--fg-muted)" stroke-width="1.5"/>
+                <path d="M95 0V24Q95 29 100 29H124Z" fill="color-mix(in srgb, var(--fg) 56%, var(--canvas))" stroke="var(--fg)" stroke-width="1"/>
+    
+              </g><g transform="translate(133 48) scale(0.94) rotate(-2 62 83)">
+                <path d="M6 0H95L124 29V159Q124 165 118 165H6Q0 165 0 159V6Q0 0 6 0Z" fill="url(#paper)" stroke="var(--fg-muted)" stroke-width="1.5"/>
+                <path d="M95 0V24Q95 29 100 29H124Z" fill="color-mix(in srgb, var(--fg) 56%, var(--canvas))" stroke="var(--fg)" stroke-width="1"/>
+                <text x="17" y="46" font-size="20" letter-spacing="1.6" font-family="var(--font-sans)" font-weight="600" fill="var(--fg)">PDF</text>
+                <path d="M18 62H106M18 74H91M18 86H104M18 98H78M18 110H96" fill="none" stroke="var(--fg)" stroke-width="2" opacity="0.62"/>
+              </g>
+              <path d="M95 222Q85 222 83 212L68 142Q66 133 76 133H303Q314 133 312 143L296 212Q294 222 284 222Z" fill="url(#pocket)" stroke="var(--fg-muted)" stroke-width="1.75"/><path d="M72 139H308M92 216H286" fill="none" stroke="var(--fg)" stroke-width="0.75" opacity="0.5"/><path d="M94 205l12-12m-5 12l12-12m-5 12l6-6" fill="none" stroke="var(--fg-muted)" stroke-width="1" opacity="0.72"/><rect x="151" y="160" width="78" height="31" rx="5" fill="color-mix(in srgb, var(--brand-mid) 13%, var(--canvas))" stroke="var(--fg-muted)"/>
+              <path d="M166 172H213M166 180H196" fill="none" stroke="var(--fg)" stroke-width="1.6" opacity="0.9"/>
+              <g transform="translate(258 133)">
+              <path d="M0 0h16v52l-8.0 -5.76L0 52Z" fill="url(#silk)" stroke="var(--brand)" stroke-width=".8"/>
+              <path d="M3 2V46" fill="none" stroke="var(--fg)" stroke-width="0.9" opacity="0.45"/>
+            </g>
+            </g>
+          </svg>
+        </figure>
+        <p class="note">Mirk guarda las portadas y tu progreso de lectura por separado, sin modificar los PDF originales.</p>
+      </header>
+
+      <div class="settings">
+        <section aria-labelledby="sec-biblioteca">
+          <div class="sec"><h2 id="sec-biblioteca">Biblioteca</h2><span class="rule"></span><span class="meta">2 carpetas · 26 PDF</span></div>
+          <ul class="folders">
+            <li class="folder">
+              <span class="fico" aria-hidden="true">
+                <svg viewBox="0 0 48 48" aria-hidden="true">
+                  <g id="glyph-30"><g stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M5 30V15Q5 12 8 12H18L22 16H40Q43 16 43 19V30Z" fill="color-mix(in srgb, var(--brand-mid) 23%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.6"/>
+                    <g transform="translate(11 5)"><path d="M0 19V2Q0 0 2 0H15L21 6V19Z" fill="color-mix(in srgb, var(--fg-muted) 48%, var(--canvas))" stroke="var(--fg)" stroke-width="1.1"/><path d="M15 1V6H20M4 7H10M4 11H16" fill="none" stroke="var(--fg)" stroke-width="1.15" opacity="1"/></g>
+                    <path d="M3 24Q2.5 21 6 21H42Q45.5 21 45 24L42 39Q41.5 42 38 42H10Q6.5 42 6 39Z" fill="color-mix(in srgb, var(--brand-mid) 28%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.65"/>
+                    <path d="M27 21v13l3.5-2.7L34 34V21" fill="var(--brand)"/>
+                  </g></g>
+                </svg>
+              </span>
+              <div class="fmeta">
+                <span class="fname">Lecturas</span>
+                <span class="fpath">~/Documentos/Lecturas</span>
+                <span class="ffacts"><strong>18 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+              </div>
+              <button class="remove js-remove" type="button" aria-label="Quitar Lecturas" data-name="Lecturas" data-path="~/Documentos/Lecturas" data-count="18">Quitar</button>
+            </li>
+            <li class="folder">
+              <span class="fico" aria-hidden="true">
+                <svg viewBox="0 0 48 48" aria-hidden="true">
+                  <g id="glyph-31"><g stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M5 30V15Q5 12 8 12H18L22 16H40Q43 16 43 19V30Z" fill="color-mix(in srgb, var(--brand-mid) 23%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.6"/>
+                    <g transform="translate(16 5)"><path d="M0 19V2Q0 0 2 0H15L21 6V19Z" fill="color-mix(in srgb, var(--fg-muted) 48%, var(--canvas))" stroke="var(--fg)" stroke-width="1.1"/><path d="M15 1V6H20M4 7H10M4 11H16" fill="none" stroke="var(--fg)" stroke-width="1.15" opacity="1"/></g>
+                    <path d="M3 24Q2.5 21 6 21H42Q45.5 21 45 24L42 39Q41.5 42 38 42H10Q6.5 42 6 39Z" fill="color-mix(in srgb, var(--brand-mid) 28%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.65"/>
+                    <path d="M12 29H27M12 34H22" fill="none" stroke="var(--fg-muted)" stroke-width="1.7" opacity="1"/>
+                  </g></g>
+                </svg>
+              </span>
+              <div class="fmeta">
+                <span class="fname">Ensayos</span>
+                <span class="fpath">~/Documentos/Ensayos</span>
+                <span class="ffacts"><strong>8 PDF</strong><span class="sep"></span><span>incluye subcarpetas</span></span>
+              </div>
+              <button class="remove js-remove" type="button" aria-label="Quitar Ensayos" data-name="Ensayos" data-path="~/Documentos/Ensayos" data-count="8">Quitar</button>
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="sec-app">
+          <div class="sec sec-app"><h2 id="sec-app">Aplicación</h2><span class="rule"></span></div>
+          <div class="prefs">
+            <div class="pref">
+              <div class="pmeta">
+                <div class="plabel" id="lbl-idioma">Idioma de la aplicación</div>
+              </div>
+              <div class="pside">
+                <div class="seg" role="group" aria-labelledby="lbl-idioma">
+                  <button type="button" aria-pressed="false">English</button>
+                  <button type="button" aria-pressed="true">Español</button>
+                </div>
+              </div>
+            </div>
+            <div class="pref">
+              <div class="pmeta">
+                <div class="plabel">Versión</div>
+                <p class="pdetail">Mirk 0.2.1 · al día.</p>
+              </div>
+              <div class="pside"><button class="ghost" type="button">Buscar actualizaciones</button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+</div>
+
+<dialog class="quitar" id="quitar" aria-labelledby="q-title" aria-describedby="q-desc">
+  <form method="dialog" class="qform">
+    <svg class="qfig" viewBox="0 0 52 46" aria-hidden="true">
+      <g stroke-linejoin="round" stroke-linecap="round">
+        <path d="M5 30V15Q5 12 8 12H18L22 16H40Q43 16 43 19V30Z" fill="color-mix(in srgb, var(--brand-mid) 23%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.6"/>
+        <g transform="translate(16 5)"><path d="M0 19V2Q0 0 2 0H15L21 6V19Z" fill="color-mix(in srgb, var(--fg-muted) 48%, var(--canvas))" stroke="var(--fg)" stroke-width="1.1"/><path d="M15 1V6H20M4 7H10M4 11H16" fill="none" stroke="var(--fg)" stroke-width="1.15" opacity="1"/></g>
+        <path d="M3 24Q2.5 21 6 21H42Q45.5 21 45 24L42 39Q41.5 42 38 42H10Q6.5 42 6 39Z" fill="color-mix(in srgb, var(--brand-mid) 28%, var(--canvas))" stroke="var(--fg-muted)" stroke-width="1.65"/>
+        <circle cx="40" cy="34" r="10.5" fill="color-mix(in srgb, var(--danger) 22%, var(--canvas))" stroke="var(--danger)" stroke-width="1.7"/><path d="M35.5 34h9" fill="none" stroke="var(--danger)" stroke-width="2.2" opacity="1"/>
+      </g>
+    </svg>
+    <h2 id="q-title">¿Quitar <span id="q-name">Lecturas</span> de Mirk?</h2>
+    <p id="q-desc">Los <strong id="q-count">18 PDF</strong> de <span class="qpath" id="q-path">~/Documentos/Lecturas</span> salen de tu biblioteca. Los archivos siguen en su carpeta.</p>
+    <p class="qhint">Podés volver a agregarla cuando quieras.</p>
+    <div class="qacts">
+      <button type="submit" value="cancel" class="cancel" autofocus>Cancelar</button>
+      <button type="submit" value="confirm" class="confirm">Quitar carpeta</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+(() => {
+  const dlg = document.getElementById('quitar');
+  const name = document.getElementById('q-name');
+  const count = document.getElementById('q-count');
+  const path = document.getElementById('q-path');
+  document.querySelectorAll('.js-remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      name.textContent = btn.dataset.name;
+      count.textContent = btn.dataset.count + ' PDF';
+      path.textContent = btn.dataset.path;
+      dlg.showModal();
+    });
+  });
+  dlg.addEventListener('click', (event) => {
+    if (event.target === dlg) dlg.close('cancel');
+  });
+})();
+</script>
+</body>
+</html>

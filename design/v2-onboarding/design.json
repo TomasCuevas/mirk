@@ -1,0 +1,76 @@
+{
+  "title": "Mirk v2 — onboarding",
+  "brief": "Mirk se abre en modo ventana. Primero se muestran los cinco pasos y resultados en una ventana compacta (430 × 844); después, en la de 634 × 844. Son dos vistas del mismo recorrido, no un selector de tamaño. El escaneo siempre incluye las subcarpetas. Si no hay PDF, la única acción es «Elegir otra carpeta». La X oculta Mirk en la bandeja del sistema sin salir de la aplicación.",
+  "artboards": [
+    {
+      "file": "06-bienvenida-compacta.html",
+      "title": "Bienvenida (compacta)",
+      "tradeoff": "El libro abierto y el señalador presentan la biblioteca. Podés elegir una carpeta o dejarlo para después. Ilustración adaptada a 430 px.",
+      "width": 430,
+      "height": 844
+    },
+    {
+      "file": "07-carpeta-compacta.html",
+      "title": "Elegir carpeta (compacta)",
+      "tradeoff": "La carpeta con documentos identifica el origen. La rama del árbol indica que las subcarpetas están incluidas. Ilustración adaptada a 430 px.",
+      "width": 430,
+      "height": 844
+    },
+    {
+      "file": "08-escaneo-compacta.html",
+      "title": "Escaneo (compacta)",
+      "tradeoff": "Una lupa sobre el PDF distingue el escaneo de la elección de carpeta. No se anticipa un porcentaje. Ilustración adaptada a 430 px.",
+      "width": 430,
+      "height": 844
+    },
+    {
+      "file": "09-listo-compacta.html",
+      "title": "Listo (compacta)",
+      "tradeoff": "Tres portadas ilustradas acompañan el resultado y el acceso a la biblioteca. Ilustración adaptada a 430 px.",
+      "width": 430,
+      "height": 844
+    },
+    {
+      "file": "10-sin-pdf-compacta.html",
+      "title": "Carpeta sin PDF (compacta)",
+      "tradeoff": "La carpeta vacía y la lupa sin resultados dejan una única acción: «Elegir otra carpeta». Ilustración adaptada a 430 px.",
+      "width": 430,
+      "height": 844
+    },
+    {
+      "file": "01-bienvenida.html",
+      "title": "Bienvenida",
+      "tradeoff": "El libro abierto y el señalador presentan la biblioteca. Podés elegir una carpeta o dejarlo para después.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "02-carpeta.html",
+      "title": "Elegir carpeta",
+      "tradeoff": "La carpeta con documentos identifica el origen. La rama del árbol indica que las subcarpetas están incluidas.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "03-escaneo.html",
+      "title": "Escaneo",
+      "tradeoff": "Una lupa sobre el PDF distingue el escaneo de la elección de carpeta. No se anticipa un porcentaje.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "04-listo.html",
+      "title": "Listo",
+      "tradeoff": "Tres portadas ilustradas acompañan el resultado y el acceso a la biblioteca.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "05-sin-pdf.html",
+      "title": "Carpeta sin PDF",
+      "tradeoff": "La carpeta vacía y la lupa sin resultados dejan una única acción: «Elegir otra carpeta».",
+      "width": 634,
+      "height": 844
+    }
+  ]
+}

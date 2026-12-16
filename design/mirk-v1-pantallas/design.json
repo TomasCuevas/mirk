@@ -1,0 +1,118 @@
+{
+  "title": "Mirk V1 - pantallas",
+  "brief": "Primera versión de los diseños de Mirk, archivada tal cual en un único tablero para ordenar la navegación del canvas. Reúne Inicio, Biblioteca, Lector, Ajustes y sus subpantallas, y los estados, avisos y confirmaciones, en sus distintos tamaños. Inicio: La pantalla de Inicio en los cuatro modos de ventana. Biblioteca: La biblioteca en los cuatro modos de ventana, más sus estados. Lector: El lector en sus cinco formas, con una sola barra. Ajustes: El índice de Ajustes: tres tarjetas —icono, título y una línea— y cada una lleva a la subpantalla de su sección. Biblioteca · ajustes: La subpantalla de Biblioteca: carpetas vigiladas, escaneo y una línea de alcance. Ventana · ajustes: La subpantalla de Ventana: cuántos documentos por fila, cada opción dibujada con la ventana que produce. Aplicación · ajustes: La subpantalla de Aplicación: idioma, versión instalada y estado de la actualización. Estados, avisos y confirmaciones: El banco de las piezas que no son pantallas: confirmación destructiva, errores, vacío, avisos, escaneo en curso y actualización disponible o fallida. Una vez, no por ancho.",
+  "artboards": [
+    {
+      "file": "02-inicio-634.html",
+      "title": "Inicio · 3 por fila — 634 px",
+      "tradeoff": "La definición al lado del título y tres tarjetas y media por fila.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "04-inicio-1920.html",
+      "title": "Inicio · pantalla completa — 1920 px",
+      "tradeoff": "Barra lateral y la cadencia de siete columnas de Biblioteca: las tres franjas entran enteras.",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "file": "02-library-3.html",
+      "title": "Biblioteca · 3 por fila — 634 px",
+      "tradeoff": "Tres por fila: continuar y recientes comparten franja y el paginador sube al encabezado.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "04-library-full.html",
+      "title": "Biblioteca · pantalla completa — 1920 px",
+      "tradeoff": "Pantalla completa: la barra lateral lleva continuar y recientes, y entran catorce documentos en dos filas de siete.",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "file": "02-three-per-row.html",
+      "title": "3 por fila — 634 px",
+      "tradeoff": "Tres por fila: la barra dice todo —autor, «Ir a la página» y el zoom con su regla—.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "04-fullscreen.html",
+      "title": "Pantalla completa — 1920 × 1080",
+      "tradeoff": "Pantalla completa: el papel manda, una sola barra y el ancho extra como aire alrededor.",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "file": "05-concentration.html",
+      "title": "Concentración — 1920 × 1080",
+      "tradeoff": "Concentración: ni barra ni pie; el papel usa los 1080 px y se sale con Esc.",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "file": "02-settings-634.html",
+      "title": "Ajustes · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "Una columna topada en 34 rem: la tarjeta se lee de un tirón y no se estira con la ventana."
+    },
+    {
+      "file": "04-settings-1920.html",
+      "title": "Ajustes · 1920 × 1080",
+      "width": 1920,
+      "height": 1080,
+      "tradeoff": "Barra lateral y las tres tarjetas en una sola fila, dentro de la columna de 65,4 rem."
+    },
+    {
+      "file": "02-settings-library-634.html",
+      "title": "Biblioteca · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "La misma columna topada en 34 rem: la ruta no se estira y el quitar queda a la vista."
+    },
+    {
+      "file": "04-settings-library-1920.html",
+      "title": "Biblioteca · 1920 × 1080",
+      "width": 1920,
+      "height": 1080,
+      "tradeoff": "Barra lateral y los dos bloques en la columna de 65,4 rem; sin enlace de vuelta porque la barra ya dice dónde está Ajustes."
+    },
+    {
+      "file": "02-settings-window-634.html",
+      "title": "Ventana · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "La misma rejilla topada en 34 rem, con las cuatro opciones en dos filas."
+    },
+    {
+      "file": "04-settings-window-1920.html",
+      "title": "Ventana · 1920 × 1080",
+      "width": 1920,
+      "height": 1080,
+      "tradeoff": "Barra lateral y las cuatro opciones en fila dentro de la columna de 65,4 rem, con la ventana dibujada más alta."
+    },
+    {
+      "file": "02-settings-app-634.html",
+      "title": "Aplicación · 634 × 844",
+      "width": 634,
+      "height": 844,
+      "tradeoff": "La misma tarjeta topada en 34 rem, para que la fila no se estire."
+    },
+    {
+      "file": "04-settings-app-1920.html",
+      "title": "Aplicación · 1920 × 1080",
+      "width": 1920,
+      "height": 1080,
+      "tradeoff": "Barra lateral y la tarjeta limitada a 46 rem dentro de la columna: tres filas no justifican 1000 px de ancho."
+    },
+    {
+      "file": "01-estados.html",
+      "title": "Estados · banco",
+      "width": 1180,
+      "height": 980,
+      "tradeoff": "Nueve piezas en un solo banco: confirmación, errores, vacío, avisos, escaneo en curso, los dos estados de la actualización y el aviso que aparece al abrir, cada una con el texto real del catálogo."
+    }
+  ]
+}

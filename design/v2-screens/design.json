@@ -1,0 +1,76 @@
+{
+  "title": "Mirk v2 — pantallas",
+  "brief": "Rediseño completo de Inicio, Biblioteca, Lector, Ajustes y estados. Se mantienen tipografías y paleta; se cambia el lenguaje de iconos, la estructura de cada pantalla y se eliminan los modos de 2, 3 y 4 por fila: solo ventana (3 por fila) o maximizado. La navegación pasa a un riel fijo a la izquierda presente en todos los tamaños; una sola fila superior con hairline reemplaza la barra de vidrio; el vidrio queda solo para lo que flota (diálogo, aviso, popover). Los controles de ventana son tres y en orden: minimizar, maximizar o restaurar, y cerrar en la bandeja. Cerrar en la bandeja oculta la ventana en la bandeja del sistema; no cierra la aplicación. Las cards muestran el progreso solo en porcentaje y las carpetas siempre incluyen subcarpetas.",
+  "artboards": [
+    {
+      "file": "01-inicio-windowed.html",
+      "title": "Inicio · ventana (634 px)",
+      "tradeoff": "Hero de un solo libro, tres portadas por franja; sin carruseles ni flechas y progreso siempre en porcentaje.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "02-inicio-maximized.html",
+      "title": "Inicio · maximizado",
+      "tradeoff": "Mismo orden, siete por franja; nada se reconstruye, solo entran más libros y el progreso siempre en porcentaje.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-biblioteca-windowed.html",
+      "title": "Biblioteca · ventana",
+      "tradeoff": "Tres columnas fijas, búsqueda en la fila superior, progreso solo en porcentaje y un solo pie de paginación.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "04-biblioteca-maximized.html",
+      "title": "Biblioteca · maximizado",
+      "tradeoff": "Auto-fill de siete columnas con progreso solo en porcentaje; se va el hero y el riel duplicado del modo fullscreen anterior.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "05-lector-windowed.html",
+      "title": "Lector · ventana",
+      "tradeoff": "Sin pie: zoom, concentración y página viven en la fila superior; la hoja blanca es el PDF real y la portada junto al título queda solo en maximizado.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "06-lector-maximized.html",
+      "title": "Lector · maximizado",
+      "tradeoff": "La hoja crece a 640 px con el mismo cromo; la portada en miniatura aparece junto al título y el canal de progreso se queda en el borde derecho.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "07-lector-concentracion.html",
+      "title": "Lector · concentración",
+      "tradeoff": "Solo la hoja, un aro de progreso y la salida con Esc.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "08-ajustes-windowed.html",
+      "title": "Ajustes · ventana",
+      "tradeoff": "Las carpetas agrupan los PDF y sus rutas. El signo menos identifica la confirmación para quitar una carpeta.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "09-ajustes-maximized.html",
+      "title": "Ajustes · maximizado",
+      "tradeoff": "Dos columnas: carpeta ilustrada y acceso para agregar otra a la izquierda; biblioteca y preferencias a la derecha.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "10-estados.html",
+      "title": "Estados, avisos y confirmaciones",
+      "tradeoff": "Galería editorial de estados contextuales: confirmación, errores en línea, escaneo indeterminado, avisos junto a su contexto y actualizaciones; las carpetas siempre incluyen subcarpetas.",
+      "width": 1280,
+      "height": 1460
+    }
+  ]
+}
