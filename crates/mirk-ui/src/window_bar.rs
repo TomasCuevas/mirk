@@ -171,12 +171,26 @@ pub fn render(
         bar = bar.justify_end();
     }
 
-    let mut buttons =
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(if reading { px(1.0) } else { px(2.0) });
+    bar.child(control_buttons(
+        t,
+        maximized,
+        actions,
+        if reading { 1.0 } else { 2.0 },
+    ))
+    .into_any_element()
+}
+
+/// The three window controls shared by the normal bar and the onboarding top row.
+///
+/// Both rows draw the same 28 px buttons in the same order with the same labels, aria names and
+/// behaviours: minimise, maximise/restore and close-to-the-tray.
+pub(crate) fn control_buttons(
+    t: Translate,
+    maximized: bool,
+    actions: &BarActions,
+    gap: f32,
+) -> impl IntoElement {
+    let mut buttons = div().flex_none().flex().items_center().gap(px(gap));
     for control in controls(t, maximized) {
         let is_close = control.id == "window-close";
         // The maximised state is a state, not only a label: the control stays lifted while the window is
@@ -245,8 +259,7 @@ pub fn render(
                 ),
         );
     }
-
-    bar.child(buttons).into_any_element()
+    buttons
 }
 
 /// Whether the miniature work cover beside the title is drawn: only in the maximized state (S8).

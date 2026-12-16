@@ -13,6 +13,7 @@ use mirk_library_model::library::{
     Progress, ScanFailure, ScanReport, HOME_CATEGORIES,
 };
 use mirk_store::Store;
+use mirk_ui_model::onboarding::{self, OnboardingGate};
 use mirk_ui_model::screens::{
     category_title, hash_for_view, reader_origin, settings_section_title, view_from_hash,
     FolderRemoval, ReaderOrigin, Screen, View, WatchedFolder,
@@ -56,6 +57,8 @@ pub struct AppState {
     pub reading_from: ReaderOrigin,
     /// A store that could not be opened. It is a screen-level error, never a panic.
     pub store_error: Option<FailureReason>,
+    /// Whether first-run onboarding was completed or skipped (S10).
+    pub onboarding_done: bool,
 }
 
 impl AppState {
@@ -77,6 +80,7 @@ impl AppState {
             reading: None,
             reading_from: ReaderOrigin::Library,
             store_error: None,
+            onboarding_done: false,
         }
     }
 
@@ -86,6 +90,7 @@ impl AppState {
         self.load_window_layout(store);
         self.load_library(store);
         self.load_folders(store);
+        self.load_onboarding(store);
     }
 
     /// Records a store-open failure as screen state and stops the first-read loader.
@@ -164,6 +169,53 @@ impl AppState {
                 eprintln!("the watched folders could not be read: {error}");
                 self.folders_error = Some(error.to_string());
             }
+        }
+    }
+
+    /// Decides whether this store opens on onboarding, is already done, or must be marked done.
+    ///
+    /// A library that already has folders or entries is never sent through onboarding
+    /// retroactively: it is recorded as done once and the normal screens open.
+    pub(crate) fn load_onboarding(&mut self, store: &Store) {
+        let stored = match commands::get_onboarding_done(store) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("the onboarding setting could not be read: {error}");
+                None
+            }
+        };
+        let has_folders = self
+            .folders
+            .as_ref()
+            .is_some_and(|folders| !folders.is_empty());
+        let has_entries = !self.entries.is_empty();
+        match onboarding::gate(stored, has_folders, has_entries) {
+            OnboardingGate::Show => self.onboarding_done = false,
+            OnboardingGate::Done => self.onboarding_done = true,
+            OnboardingGate::MarkDone => {
+                self.onboarding_done = true;
+                if let Err(error) = commands::set_onboarding_done(store) {
+                    eprintln!("the onboarding setting could not be stored: {error}");
+                }
+            }
+        }
+    }
+
+    /// Records onboarding as completed or skipped in memory and in the store.
+    ///
+    /// The in-memory flag is set even when the write fails, so the current session leaves the
+    /// flow instead of looping; the failure is reported on stderr for the log.
+    pub(crate) fn finish_onboarding(&mut self, store: Option<&Store>) -> bool {
+        self.onboarding_done = true;
+        match store {
+            Some(store) => match commands::set_onboarding_done(store) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("the onboarding setting could not be stored: {error}");
+                    false
+                }
+            },
+            None => false,
         }
     }
 
@@ -596,6 +648,52 @@ mod tests {
         assert_eq!(titles[1], ["Done"]);
         assert_eq!(titles[2], ["Forgotten"]);
         assert_eq!(state.category_items(HomeCategory::Finished, now).len(), 1);
+    }
+
+    #[test]
+    fn a_fresh_store_shows_onboarding_and_an_existing_library_marks_it_done() {
+        let fresh = Store::open_in_memory().expect("in-memory store");
+        let mut state = AppState::new();
+        state.load_library(&fresh);
+        state.load_folders(&fresh);
+        state.load_onboarding(&fresh);
+        assert!(!state.onboarding_done);
+        assert_eq!(commands::get_onboarding_done(&fresh).expect("read"), None);
+
+        let existing = Store::open_in_memory().expect("in-memory store");
+        existing
+            .record_folder("/home/ana/Documentos/Lecturas", true)
+            .expect("record a folder");
+        let mut state = AppState::new();
+        state.load_library(&existing);
+        state.load_folders(&existing);
+        state.load_onboarding(&existing);
+        assert!(state.onboarding_done);
+        assert_eq!(
+            commands::get_onboarding_done(&existing).expect("read"),
+            Some(true),
+            "an existing library is recorded as done without onboarding retroactively"
+        );
+
+        let done = Store::open_in_memory().expect("in-memory store");
+        commands::set_onboarding_done(&done).expect("mark done");
+        let mut state = AppState::new();
+        state.load_library(&done);
+        state.load_folders(&done);
+        state.load_onboarding(&done);
+        assert!(state.onboarding_done);
+    }
+
+    #[test]
+    fn finishing_onboarding_persists_the_done_flag_for_skip_or_completion() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let mut state = AppState::new();
+        assert!(state.finish_onboarding(Some(&store)));
+        assert!(state.onboarding_done);
+        assert_eq!(
+            commands::get_onboarding_done(&store).expect("read"),
+            Some(true)
+        );
     }
 
     #[test]
