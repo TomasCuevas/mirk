@@ -128,7 +128,10 @@ pub fn render_strip(
         .flex_nowrap()
         .gap(px(gap))
         .pb(px(5.6))
-        .overflow_x_scroll()
+        // `overflow_x_hidden`, not `overflow_x_scroll`: the handle still measures and offsets the
+        // row, but gpui only turns the wheel into a scroll delta for an `Overflow::Scroll` axis, so
+        // the carousel moves by its arrows alone and a wheel over it scrolls the page instead.
+        .overflow_x_hidden()
         .track_scroll(scroll_handle);
 
     for entry in visible_entries(entries, true) {
@@ -152,6 +155,7 @@ pub fn render_strip(
     let previous = {
         let handle = scroll_handle.clone();
         move |_event: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
             let offset = handle.offset();
             if offset.x >= px(-1.0) {
                 return;
@@ -171,6 +175,7 @@ pub fn render_strip(
     let next = {
         let handle = scroll_handle.clone();
         move |_event: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
             let offset = handle.offset();
             let max = handle.max_offset();
             if max.x <= px(0.0) {
@@ -184,56 +189,97 @@ pub fn render_strip(
         }
     };
 
+    // An arrow is only interactive while it can move the row: at either end it is drawn as a
+    // plain faded circle with no hitbox, so it cannot swallow clicks meant for the card underneath
+    // it. While it is live it occludes the card behind it — gpui hit-tests through a plain
+    // (unoccluded) element, which is how a click on the arrow used to open the document behind.
+    let previous_arrow = if at_start {
+        div()
+            .absolute()
+            .top(px(arrow_top))
+            .left(px(-5.6))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(29.6))
+            .border_1()
+            .border_color(theme::line_strong())
+            .rounded_full()
+            .bg(theme::carousel_arrow_bg())
+            .opacity(0.0)
+            .child(svg().data(ICON_PREV).size(px(14.0)).text_color(theme::fg()))
+            .into_any_element()
+    } else {
+        div()
+            .id(SharedString::from(format!("{id_prefix}-previous")))
+            .occlude()
+            .absolute()
+            .top(px(arrow_top))
+            .left(px(-5.6))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(29.6))
+            .p_0()
+            .border_1()
+            .border_color(theme::line_strong())
+            .rounded_full()
+            .bg(theme::carousel_arrow_bg())
+            .text_color(theme::fg())
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::surface_2()))
+            .aria_label(SharedString::from(t.get("home.carouselPrevious")))
+            .on_click(previous)
+            .child(svg().data(ICON_PREV).size(px(14.0)).text_color(theme::fg()))
+            .into_any_element()
+    };
+    let next_arrow = if at_end || max.x <= px(0.0) {
+        div()
+            .absolute()
+            .top(px(arrow_top))
+            .right(px(-5.6))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(29.6))
+            .border_1()
+            .border_color(theme::line_strong())
+            .rounded_full()
+            .bg(theme::carousel_arrow_bg())
+            .opacity(0.0)
+            .child(svg().data(ICON_NEXT).size(px(14.0)).text_color(theme::fg()))
+            .into_any_element()
+    } else {
+        div()
+            .id(SharedString::from(format!("{id_prefix}-next")))
+            .occlude()
+            .absolute()
+            .top(px(arrow_top))
+            .right(px(-5.6))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(29.6))
+            .p_0()
+            .border_1()
+            .border_color(theme::line_strong())
+            .rounded_full()
+            .bg(theme::carousel_arrow_bg())
+            .text_color(theme::fg())
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::surface_2()))
+            .aria_label(SharedString::from(t.get("home.carouselNext")))
+            .on_click(next)
+            .child(svg().data(ICON_NEXT).size(px(14.0)).text_color(theme::fg()))
+            .into_any_element()
+    };
+
     div()
         .relative()
         .w_full()
         .child(strip)
-        .child(
-            div()
-                .id(SharedString::from(format!("{id_prefix}-previous")))
-                .absolute()
-                .top(px(arrow_top))
-                .left(px(-5.6))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(29.6))
-                .p_0()
-                .border_1()
-                .border_color(theme::line_strong())
-                .rounded_full()
-                .bg(theme::carousel_arrow_bg())
-                .text_color(theme::fg())
-                .cursor_pointer()
-                .when(at_start, |arrow| arrow.opacity(0.0))
-                .hover(|style| style.bg(theme::surface_2()))
-                .aria_label(SharedString::from(t.get("home.carouselPrevious")))
-                .on_click(previous)
-                .child(svg().data(ICON_PREV).size(px(14.0)).text_color(theme::fg())),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("{id_prefix}-next")))
-                .absolute()
-                .top(px(arrow_top))
-                .right(px(-5.6))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(29.6))
-                .p_0()
-                .border_1()
-                .border_color(theme::line_strong())
-                .rounded_full()
-                .bg(theme::carousel_arrow_bg())
-                .text_color(theme::fg())
-                .cursor_pointer()
-                .when(at_end, |arrow| arrow.opacity(0.0))
-                .hover(|style| style.bg(theme::surface_2()))
-                .aria_label(SharedString::from(t.get("home.carouselNext")))
-                .on_click(next)
-                .child(svg().data(ICON_NEXT).size(px(14.0)).text_color(theme::fg())),
-        )
+        .child(previous_arrow)
+        .child(next_arrow)
 }
 
 #[cfg(test)]

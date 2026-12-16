@@ -104,12 +104,20 @@ pub fn render(
     let open_folder = {
         let entry = entry.clone();
         let action = on_open_folder.clone();
-        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| action(&entry, window, cx)
+        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            // The pill sits over the cover, which has its own open handler: without stopping the
+            // event the cover's handler runs after this one and opens the document as well.
+            cx.stop_propagation();
+            action(&entry, window, cx)
+        }
     };
     let edit_document = {
         let entry = entry.clone();
         let action = on_edit_document.clone();
-        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| action(&entry, window, cx)
+        move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            action(&entry, window, cx)
+        }
     };
 
     let cover_inner: AnyElement = match cover_file {
