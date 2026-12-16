@@ -73,22 +73,93 @@ fn shows_0_percent_for_a_document_nobody_has_read_and_states_nothing_in_words() 
 }
 
 #[test]
-fn never_turns_a_known_page_into_a_percentage_the_store_cannot_support() {
-    let view = describe_progress_view(
+fn states_a_percentage_for_every_card_and_never_a_page_number() {
+    // No recorded position: 0 %.
+    let unread = describe_progress_view(
         &entry(|entry| {
-            entry.progress = Some(progress(|p| {
-                p.page = 11;
-                p.total = None;
-                p.source = "evince-gvfs".to_string();
-            }))
+            entry.pages = Some(174);
         }),
         &english(),
     );
+    assert_eq!(unread.percent, 0);
+    assert_eq!(unread.marker, "0%");
+    assert_eq!(unread.fraction, 0.0);
+    assert!(!unread.marker.contains('p'));
 
-    assert_eq!(view.marker, "p. 12");
-    assert!(!view.marker.contains('%'));
-    assert_eq!(view.fraction, 0.0);
-    assert_eq!(view.provenance.as_deref(), Some("recorded by Evince"));
+    // A page-only position counts against the scanner's page count when it is known.
+    let page_only = describe_progress_view(
+        &entry(|entry| {
+            entry.pages = Some(624);
+            entry.progress = Some(progress(|p| {
+                p.page = 255;
+                p.total = None;
+                p.source = "evince-gvfs".to_string();
+            }));
+        }),
+        &spanish(),
+    );
+    assert_eq!(page_only.percent, 41);
+    assert_eq!(page_only.marker, "41 %");
+    assert!((page_only.fraction - 0.41).abs() < 1e-9);
+    assert_eq!(
+        page_only.provenance.as_deref(),
+        Some("registrado por Evince")
+    );
+
+    // No denominator anywhere still states a percentage, never the current page.
+    let denominator_unknown = describe_progress_view(
+        &entry(|entry| {
+            entry.pages = None;
+            entry.progress = Some(progress(|p| {
+                p.page = 62;
+                p.total = None;
+                p.source = "evince-gvfs".to_string();
+            }));
+        }),
+        &spanish(),
+    );
+    assert_eq!(denominator_unknown.percent, 0);
+    assert_eq!(denominator_unknown.marker, "0 %");
+    assert!(!denominator_unknown.marker.contains("63"));
+    assert!(!denominator_unknown.marker.contains("pág"));
+
+    // The last page: 100 %.
+    let finished = describe_progress_view(
+        &entry(|entry| {
+            entry.pages = Some(80);
+            entry.progress = Some(with_progress(79, Some(80)));
+        }),
+        &english(),
+    );
+    assert_eq!(finished.percent, 100);
+    assert_eq!(finished.marker, "100%");
+    assert_eq!(finished.fraction, 1.0);
+    assert!(finished.complete);
+}
+
+#[test]
+fn rounds_the_percentage_from_the_stored_fraction() {
+    let rounded = |page, total| {
+        let value = entry(|entry| {
+            entry.progress = Some(with_progress(page, Some(total)));
+        });
+        describe_progress_view(&value, &english())
+    };
+    assert_eq!(rounded(0, 3).percent, 33);
+    assert_eq!(rounded(1, 3).percent, 67);
+    assert_eq!(rounded(11, 80).percent, 15);
+    assert_eq!(rounded(255, 624).percent, 41);
+    assert_eq!(rounded(0, 200).percent, 1);
+    assert_eq!(rounded(200, 80).percent, 100);
+}
+
+#[test]
+fn percent_is_bounded_between_zero_and_a_hundred() {
+    assert_eq!(progress_percent(&entry(|entry| entry.progress = None)), 0);
+    let beyond = entry(|entry| {
+        entry.progress = Some(with_progress(200, Some(80)));
+    });
+    assert_eq!(progress_percent(&beyond), 100);
 }
 
 #[test]
@@ -328,7 +399,7 @@ fn names_the_known_sources_and_falls_back_to_the_raw_id_for_unknown_ones() {
 fn says_the_library_is_empty_rather_than_rendering_nothing() {
     assert_eq!(
         describe_library_message(&[], &english()),
-        Some("The library is empty. Scan a folder to add documents.".to_string())
+        Some("No documents yet".to_string())
     );
 }
 
@@ -2205,179 +2276,151 @@ fn reading_entry(
     })
 }
 
-#[test]
-fn continue_reading_picks_the_work_in_progress_with_the_most_recent_reading() {
-    let current = reading_entry(1, 255, Some(624), Some(NOW - 60), "Rayuela");
-    let older = reading_entry(2, 11, Some(80), Some(NOW - 900), "Bestiario");
-    let finished = reading_entry(3, 79, Some(80), Some(NOW - 10), "El Aleph");
-    let chosen = continue_reading(&[older, finished, current], &english());
-    assert_eq!(chosen.map(|view| view.entry.id), Some(1));
-}
-
-#[test]
-fn continue_reading_states_nothing_when_nothing_has_been_read_yet() {
-    assert_eq!(continue_reading(&[], &english()), None);
-    assert_eq!(
-        continue_reading(&[entry(|entry| entry.id = 1)], &english()),
-        None
-    );
-}
-
-#[test]
-fn continue_reading_states_nothing_when_the_only_document_was_read_to_its_end() {
-    let finished = reading_entry(1, 79, Some(80), Some(NOW), "El Aleph");
-    assert_eq!(continue_reading(&[finished], &english()), None);
-}
-
-#[test]
-fn continue_reading_names_the_page_and_total_the_position_carries_and_its_percentage() {
-    let view = continue_reading(
-        &[reading_entry(1, 255, Some(624), Some(NOW), "Rayuela")],
-        &spanish(),
-    )
-    .unwrap_or_else(|| panic!("a work in progress"));
-    assert_eq!(
-        view.position,
-        spanish().with("library.pagePosition", &[("page", "256"), ("pages", "624")])
-    );
-    let bar = view.bar.unwrap_or_else(|| panic!("a bar"));
-    assert_eq!(
-        bar.percent,
-        spanish().with("card.progressPercent", &[("percent", "41")])
-    );
-    close(bar.fraction, 256.0 / 624.0);
-}
-
-#[test]
-fn continue_reading_never_invents_a_denominator_the_position_does_not_have() {
-    let only = entry(|entry| {
-        entry.id = 1;
-        entry.pages = Some(624);
+fn hero_entry(id: i64, page: u32, total: u32, read_at: i64, title: &str) -> LibraryEntry {
+    entry(|entry| {
+        entry.id = id;
+        entry.title = title.to_string();
+        entry.pages = Some(total);
         entry.progress = Some(progress(|p| {
-            p.page = 11;
+            p.page = page;
+            p.total = Some(total);
+            p.source = "native".to_string();
+            p.read_at = Some(read_at);
+        }));
+    })
+}
+
+#[test]
+fn home_hero_picks_the_most_recently_read_work_in_progress() {
+    let current = hero_entry(1, 255, 624, NOW - 60, "Rayuela");
+    let older = hero_entry(2, 11, 80, NOW - 900, "Bestiario");
+    let finished = hero_entry(3, 79, 80, NOW - 10, "El Aleph");
+    let chosen =
+        home_hero(&[older, finished, current], NOW, &english()).unwrap_or_else(|| panic!("a hero"));
+    assert_eq!(chosen.entry.id, 1);
+}
+
+#[test]
+fn home_hero_states_the_percentage_and_the_total_pages_the_document_has() {
+    let current = hero_entry(1, 255, 624, NOW, "Rayuela");
+    let hero = home_hero(&[current], NOW, &spanish()).unwrap_or_else(|| panic!("a hero"));
+    assert_eq!(hero.percent, "41 %");
+    assert_eq!(hero.pages.as_deref(), Some("624 págs."));
+    close(hero.fraction, 0.41);
+
+    // No page count recorded: the hero still states the percentage and invents no pages.
+    let mut bare = hero_entry(2, 255, 624, NOW, "Rayuela");
+    bare.pages = None;
+    let hero = home_hero(&[bare], NOW, &english()).unwrap_or_else(|| panic!("a hero"));
+    assert_eq!(hero.percent, "41%");
+    assert_eq!(hero.pages, None);
+}
+
+#[test]
+fn home_hero_is_omitted_when_nothing_is_in_progress() {
+    assert_eq!(home_hero(&[], NOW, &english()), None);
+    let finished = hero_entry(1, 79, 80, NOW, "El Aleph");
+    assert_eq!(home_hero(&[finished], NOW, &english()), None);
+    // A document nobody has read and one with no known fraction are not invented into the hero.
+    let unread = entry(|entry| entry.id = 2);
+    let no_total = entry(|entry| {
+        entry.id = 3;
+        entry.pages = None;
+        entry.progress = Some(progress(|p| {
+            p.page = 4;
             p.total = None;
             p.read_at = Some(NOW);
         }));
     });
-    let view =
-        continue_reading(&[only], &english()).unwrap_or_else(|| panic!("a work in progress"));
-    assert_eq!(
-        view.position,
-        english().with("library.page", &[("page", "12")])
-    );
-    assert!(!view.position.contains("of"));
-    assert_eq!(view.bar, None);
+    assert_eq!(home_hero(&[unread, no_total], NOW, &english()), None);
 }
 
 #[test]
-fn continue_reading_keeps_a_stable_choice_when_several_records_share_a_timestamp() {
-    let zebra = reading_entry(1, 3, Some(80), Some(NOW), "Zebra");
-    let apple = reading_entry(2, 3, Some(80), Some(NOW), "apple");
+fn states_how_long_ago_a_document_was_last_read_in_both_languages() {
+    let old = reading_entry(
+        1,
+        3,
+        Some(80),
+        Some(NOW - 41 * 86_400),
+        "Los detectives salvajes",
+    );
     assert_eq!(
-        continue_reading(&[zebra.clone(), apple.clone()], &english()).map(|view| view.entry.id),
+        describe_stale_when(&old, NOW, &spanish()).as_deref(),
+        Some("hace 41 días")
+    );
+    assert_eq!(
+        describe_stale_when(&old, NOW, &english()).as_deref(),
+        Some("41 days ago")
+    );
+
+    let one = reading_entry(2, 3, Some(80), Some(NOW - 86_400), "Uno");
+    assert_eq!(
+        describe_stale_when(&one, NOW, &spanish()).as_deref(),
+        Some("hace 1 día")
+    );
+    assert_eq!(
+        describe_stale_when(&one, NOW, &english()).as_deref(),
+        Some("1 day ago")
+    );
+
+    let untimed = reading_entry(3, 3, Some(80), None, "Sin fecha");
+    assert_eq!(describe_stale_when(&untimed, NOW, &spanish()), None);
+}
+
+#[test]
+fn home_hero_keeps_a_stable_choice_when_several_records_share_a_timestamp() {
+    let zebra = hero_entry(1, 3, 80, NOW, "Zebra");
+    let apple = hero_entry(2, 3, 80, NOW, "apple");
+    assert_eq!(
+        home_hero(&[zebra.clone(), apple.clone()], NOW, &english()).map(|hero| hero.entry.id),
         Some(2)
     );
     assert_eq!(
-        continue_reading(&[apple, zebra], &english()).map(|view| view.entry.id),
+        home_hero(&[apple, zebra], NOW, &english()).map(|hero| hero.entry.id),
         Some(2)
     );
 }
 
 #[test]
-fn continue_reading_prefers_a_reading_whose_time_is_known_and_still_shows_the_only_one_without() {
-    let known = reading_entry(1, 10, Some(80), Some(NOW - 500), "Bestiario");
-    let unknown = reading_entry(2, 10, Some(80), None, "Rayuela");
-    assert_eq!(
-        continue_reading(&[unknown.clone(), known.clone()], &english()).map(|view| view.entry.id),
-        Some(1)
-    );
-    assert_eq!(
-        continue_reading(&[unknown], &english()).map(|view| view.entry.id),
-        Some(2)
-    );
-}
-
-fn recent_entry(
-    id: i64,
-    read_at: Option<i64>,
-    title: &str,
-    page: u32,
-    total: Option<u32>,
-) -> LibraryEntry {
-    reading_entry(id, page, total, read_at, title)
-}
-
-#[test]
-fn recent_works_lists_the_works_most_recently_read_first_and_no_more_than_the_row_holds() {
-    let works = vec![
-        recent_entry(1, Some(NOW - 5000), "Uno", 3, Some(80)),
-        recent_entry(2, Some(NOW - 10), "Dos", 3, Some(80)),
-        recent_entry(3, Some(NOW - 900), "Tres", 3, Some(80)),
-        recent_entry(4, Some(NOW - 90_000), "Cuatro", 3, Some(80)),
-        recent_entry(5, Some(NOW - 200), "Cinco", 3, Some(80)),
+fn states_the_library_lede_with_its_composition_counts() {
+    let listing = vec![
+        hero_entry(1, 10, 80, NOW, "En curso"),
+        hero_entry(2, 20, 80, NOW, "También en curso"),
+        hero_entry(3, 79, 80, NOW, "Terminado"),
+        hero_entry(4, 79, 80, NOW, "También terminado"),
+        entry(|entry| {
+            entry.id = 5;
+            entry.title = "Sin leer".to_string();
+        }),
     ];
-    assert_eq!(recent_works(&works, None, RECENT_LIMIT).len(), RECENT_LIMIT);
-    assert_eq!(ids(recent_works(&works, None, RECENT_LIMIT)), [2, 5, 3]);
-}
-
-#[test]
-fn recent_works_leaves_out_the_work_the_block_above_is_already_showing() {
-    let current = recent_entry(1, Some(NOW - 10), "Rayuela", 3, Some(80));
-    let other = recent_entry(2, Some(NOW - 500), "Ficciones", 3, Some(80));
     assert_eq!(
-        ids(recent_works(
-            &[current.clone(), other.clone()],
-            Some(&current),
-            RECENT_LIMIT
-        )),
-        [2]
+        library_lede(&listing, NOW, &spanish()),
+        "5 documentos · 2 en curso · 2 terminados"
     );
     assert_eq!(
-        ids(recent_works(&[current, other], None, RECENT_LIMIT)),
-        [1, 2]
+        library_lede(&listing, NOW, &english()),
+        "5 documents · 2 in progress · 2 finished"
     );
 }
 
 #[test]
-fn recent_works_lists_a_work_read_to_its_end_which_is_recent_even_though_not_in_progress() {
-    let finished = recent_entry(1, Some(NOW), "El Aleph", 79, Some(80));
-    assert_eq!(ids(recent_works(&[finished], None, RECENT_LIMIT)), [1]);
-}
-
-#[test]
-fn recent_works_leaves_out_documents_nobody_has_read_and_readings_with_no_time() {
-    let never = entry(|entry| {
-        entry.id = 1;
-        entry.title = "Nunca".to_string();
-    });
-    let untimed = recent_entry(2, None, "Sin fecha", 3, Some(80));
-    let read = recent_entry(3, Some(NOW - 60), "Leído", 3, Some(80));
+fn states_the_page_range_the_pager_shows() {
+    let listing: Vec<i32> = (0..26).collect();
     assert_eq!(
-        ids(recent_works(
-            &[never.clone(), untimed.clone(), read],
-            None,
-            RECENT_LIMIT
-        )),
-        [3]
-    );
-    assert!(recent_works(&[never, untimed], None, RECENT_LIMIT).is_empty());
-}
-
-#[test]
-fn recent_works_keeps_a_stable_order_when_several_records_share_a_timestamp() {
-    let zebra = recent_entry(1, Some(NOW), "Zebra", 3, Some(80));
-    let apple = recent_entry(2, Some(NOW), "apple", 3, Some(80));
-    assert_eq!(
-        ids(recent_works(
-            &[zebra.clone(), apple.clone()],
-            None,
-            RECENT_LIMIT
-        )),
-        [2, 1]
+        describe_page_range(&paginate(&listing, 1, 9), 9, &spanish()).as_deref(),
+        Some("1–9 de 26")
     );
     assert_eq!(
-        ids(recent_works(&[apple, zebra], None, RECENT_LIMIT)),
-        [2, 1]
+        describe_page_range(&paginate(&listing, 2, 9), 9, &english()).as_deref(),
+        Some("10–18 of 26")
+    );
+    assert_eq!(
+        describe_page_range(&paginate(&listing, 3, 9), 9, &spanish()).as_deref(),
+        Some("19–26 de 26")
+    );
+    assert_eq!(
+        describe_page_range(&paginate::<i32>(&[], 1, 9), 9, &english()),
+        None
     );
 }
 

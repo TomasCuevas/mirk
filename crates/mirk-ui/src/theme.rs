@@ -81,18 +81,6 @@ pub fn track() -> Rgba {
     rgba(0xffffff17)
 }
 
-/// The progress marker's own ground: a near-opaque pane over the coloured bar.
-pub fn marker_bg() -> Rgba {
-    rgba(0x0a0714db)
-}
-pub fn marker_border() -> Rgba {
-    rgba(0xffffff38)
-}
-/// The completed marker's dark ink on its green pill.
-pub fn complete_text() -> Rgba {
-    rgb(0x06281a)
-}
-
 /// A dark glass pane over cover art, which the application does not own.
 pub fn cover_pill_bg() -> Rgba {
     rgba(0x0a07148c)
@@ -103,15 +91,6 @@ pub fn cover_pill_bg_hover() -> Rgba {
 pub fn cover_pill_border() -> Rgba {
     rgba(0xffffff29)
 }
-pub fn cover_badge_bg() -> Rgba {
-    rgba(0x0d0321d1)
-}
-
-/// The carousel arrow's floating ground (`BookGrid.svelte` `.strip-arrow`).
-pub fn carousel_arrow_bg() -> Rgba {
-    rgba(0x0d0321c7)
-}
-
 /// The ground a form field sits on: 6 % white over whatever is behind it (`LibraryScreen.svelte`).
 pub fn field_bg() -> Rgba {
     rgba(0xffffff0f)
@@ -185,11 +164,6 @@ pub fn primary_hover() -> Rgba {
     rgb(0xfbf7ff)
 }
 
-/// The loud pill's hover in Biblioteca: 88 % white over the canvas.
-pub fn loud_pill_hover() -> Rgba {
-    rgba(0xffffffe0)
-}
-
 /// The destructive action's hover ground: 12 % of the danger hue (`BookGrid.svelte` `.action.danger`).
 pub fn danger_hover_bg() -> Rgba {
     rgba(0xff5c7a1f)
@@ -203,11 +177,6 @@ pub fn danger_hover_border() -> Rgba {
 /// The soft lift under a list of choices (`BookGrid.svelte` `.choices`).
 pub fn menu_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(14.0), rgba(0x0000008c).into()).blur_radius(px(36.0))]
-}
-
-/// The current page pill's own glow in Biblioteca's pager.
-pub fn current_page_shadow() -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.0), px(0.0), rgba(0xc47aa838).into()).blur_radius(px(16.0))]
 }
 
 pub fn modal_shadow() -> Vec<BoxShadow> {
@@ -295,11 +264,6 @@ pub fn r_xl() -> Pixels {
 }
 pub fn r_full() -> Pixels {
     px(999.0)
-}
-
-/// Inicio's panel radius: 14 px, the value all four boards draw.
-pub fn r_panel() -> Pixels {
-    px(14.0)
 }
 
 pub fn space_1() -> Pixels {

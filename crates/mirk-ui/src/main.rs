@@ -53,9 +53,11 @@ use mirk_library_model::library::{
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
-use mirk_ui_model::window::{reader_wide_mode, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
+use mirk_ui_model::window::{
+    reader_wide_mode, screen_padding, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT,
+};
 
-use crate::actions::StrAction;
+use crate::actions::{NavigateAction, StrAction};
 use crate::book_card::CardAction;
 use crate::covers::{CoverCache, CoverRequest};
 use crate::document_editor::{Editor, EditorActions};
@@ -93,8 +95,6 @@ pub struct Shell {
     pending_update: Option<updater::OfferedUpdate>,
     /// The opened store, or `None` when opening it failed (the failure lives in the state as a screen).
     store: Option<Store>,
-    /// Each Inicio carousel's scroll offset, kept across renders so its arrows and strip agree.
-    carousel_scrollers: home_screen::CarouselScrollers,
     /// The data directory beside the database, when it can be resolved; the covers live inside it.
     data_directory: Option<PathBuf>,
     /// The covers directory and the requests the last frame recorded, shared by every screen (T12).
@@ -313,7 +313,6 @@ impl Shell {
             state,
             pending_update: None,
             store,
-            carousel_scrollers: home_screen::CarouselScrollers::new(),
             data_directory,
             covers,
             library: LibraryState::new(cx, library_link),
@@ -851,17 +850,7 @@ impl Shell {
                 .ok();
             }
         });
-        let on_open_category: home_screen::CategoryAction = Rc::new({
-            let weak = weak.clone();
-            move |category, _window: &mut Window, cx: &mut App| {
-                weak.update(cx, |shell, cx| {
-                    shell.state.navigate(View::Category(category));
-                    cx.notify();
-                })
-                .ok();
-            }
-        });
-        let on_navigate: home_screen::NavigateAction = Rc::new({
+        let on_navigate: NavigateAction = Rc::new({
             let weak = weak.clone();
             move |screen, _window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
@@ -906,13 +895,12 @@ impl Shell {
                         error: self.state.library_error.as_ref(),
                         layout: self.state.window_layout,
                         window_width: self.state.window_width,
+                        now,
                         t,
-                        scrollers: &self.carousel_scrollers,
                         covers: &self.covers,
                         on_open_document: &on_open_document,
                         on_open_folder: &on_open_folder,
                         on_edit_document: &on_edit_document,
-                        on_open_category: &on_open_category,
                         on_navigate: &on_navigate,
                     })
                 }
@@ -1047,6 +1035,7 @@ impl Shell {
                         t,
                         covers: &self.covers,
                         actions: &actions,
+                        on_navigate: &on_navigate,
                         window: &mut *window,
                     })
                 }
@@ -1134,6 +1123,9 @@ impl Shell {
             }
         };
 
+        // The screen's own side and bottom padding follows the V2 board (24 px windowed, 48 px
+        // maximized) and the 44 px top row already sits above this scroller.
+        let padding = px(screen_padding(self.state.window_layout) as f32);
         div()
             .id("screen-scroller")
             .flex()
@@ -1143,10 +1135,10 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.screen_scroller)
-            .pt(theme::space_4())
-            .pb(theme::space_4())
-            .pl(theme::space_4())
-            .pr(theme::space_4())
+            .pt(px(8.0))
+            .pb(padding)
+            .pl(padding)
+            .pr(padding)
             .child(content)
     }
 
