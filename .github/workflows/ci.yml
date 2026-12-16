@@ -54,12 +54,15 @@ jobs:
       # `gpui_platform`'s backend crates are pure Rust except for `xkbcommon`, which links
       # `libxkbcommon` (and `-lxkbcommon-x11` for the X11 backend) through `pkg-config`.
       # `build-essential` is here because `rusqlite`'s `bundled` feature compiles SQLite from source.
+      # `libfontconfig1-dev` is here because `font-kit` -> `yeslogic-fontconfig-sys` asks pkg-config
+      # for `fontconfig.pc` at build time.
       - name: GPUI system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
+            libfontconfig1-dev \
             libwayland-dev \
             libx11-dev \
             libxcb1-dev \

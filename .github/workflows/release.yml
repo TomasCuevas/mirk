@@ -118,6 +118,7 @@ jobs:
             pkg-config \
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
+            libfontconfig1-dev \
             libwayland-dev \
             libx11-dev \
             libxcb1-dev \
