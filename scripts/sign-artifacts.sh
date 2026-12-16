@@ -75,7 +75,7 @@ for artifact in "$@"; do
     # terminal. A pseudo-terminal owned by `script` is what answers that prompt: the password
     # travels over stdin, never in an argument list (where `ps` and the job log would both show it).
     # A key without a password skips the pty and signs directly.
-    sign_command="minisign -S -s $(shell_quote "${key}") -m $(shell_quote "${artifact}") -x $(shell_quote "${plain}") -t $(shell_quote "${comment}") --force"
+    sign_command="minisign -S -s $(shell_quote "${key}") -m $(shell_quote "${artifact}") -x $(shell_quote "${plain}") -t $(shell_quote "${comment}")"
     if [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
         if ! printf '%s\n' "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" \
             | script -q -e -c "${sign_command}" /dev/null > "${log}" 2>&1; then
@@ -85,7 +85,7 @@ for artifact in "$@"; do
             die "minisign could not sign ${artifact}"
         fi
     else
-        minisign -S -s "${key}" -m "${artifact}" -x "${plain}" -t "${comment}" --force \
+        minisign -S -s "${key}" -m "${artifact}" -x "${plain}" -t "${comment}" \
             || die "minisign could not sign ${artifact}"
     fi
 
