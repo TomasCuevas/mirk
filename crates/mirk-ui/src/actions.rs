@@ -7,9 +7,13 @@
 use std::rc::Rc;
 
 use gpui::{App, Window};
+use mirk_ui_model::screens::Screen;
 
 /// A control that takes no arguments beyond the window and app.
 pub type WindowAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A control that routes to one of the rail's screens.
+pub type NavigateAction = Rc<dyn Fn(Screen, &mut Window, &mut App)>;
 
 /// A control that carries one string.
 pub type StrAction = Rc<dyn Fn(&str, &mut Window, &mut App)>;

@@ -1,33 +1,32 @@
-//! Biblioteca: the continue-reading band, the recent row, the three filters, the pager and the grid
-//! (`LibraryScreen.svelte`).
+//! Biblioteca in the V2 boards 03 and 04 (S7 of `odd/tasks/mirk-v2.md`).
 //!
-//! Every rule the screen states — which rows are visible, what the count says, what a filtered
-//! nothing says, how many documents a page holds, where the band and the pager sit — comes from
-//! `mirk-library-model` or `mirk-ui-model::window`; this module only keeps the controls the reader
-//! is holding and draws them.
+//! The screen states its heading and the counts lede, keeps the hairline search/author/sort row and
+//! its popovers, renders the pure cover grid (three columns windowed, seven maximized) and closes
+//! with one hairline pager stating `1–9 de 26` beside quiet previous/next chevrons. The old
+//! "Continuar leyendo" band and "Recientes" row are gone. An empty library shows the V2 empty plate
+//! with the one loud "Agregar carpeta" action that routes to Ajustes.
 
 use std::rc::Rc;
 
 use gpui::{
-    anchored, deferred, div, img, point, prelude::*, px, relative, svg, AnchoredPositionMode,
-    AnyElement, App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle, SharedString,
-    Window,
+    anchored, deferred, div, point, prelude::*, px, svg, AnchoredPositionMode, AnyElement, App,
+    Entity, FocusHandle, IntoElement, ScrollHandle, SharedString, Window,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    author_filter, continue_reading, describe_authors, describe_library_message,
-    describe_no_matches, describe_progress_view, display_title, filter_authors, filter_by_author,
-    filter_entries, library_view, page_window, paginate, recent_works, sort_entries,
-    ContinueReading, FailureReason, LibraryEntry, LibraryPage, LibraryView, PageSlot, SortKey,
-    ALL_AUTHORS, RECENT_LIMIT, SORT_KEYS,
+    author_filter, current_unix_seconds, describe_library_message, describe_no_matches,
+    describe_page_range, filter_authors, filter_by_author, filter_entries, library_lede,
+    library_view, paginate, sort_entries, FailureReason, LibraryEntry, LibraryPage, LibraryView,
+    SortKey, ALL_AUTHORS, SORT_KEYS,
 };
-use mirk_ui_model::window::{interface_font_size, library_page_size, WindowLayout};
+use mirk_ui_model::window::{library_page_size, screen_padding, WindowLayout};
 
 pub use crate::actions::WindowAction;
-use crate::actions::{StrAction, ValueAction};
-use crate::book_card::{self, CardAction, CardActions};
+use crate::actions::{NavigateAction, StrAction, ValueAction};
+use crate::book_card::{CardAction, CardActions};
 use crate::book_grid;
 use crate::covers::CoverCache;
+use crate::home_screen;
 use crate::popover::{self, PopoverKey};
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
@@ -36,6 +35,7 @@ const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 const ICON_NEXT: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
 const ICON_CARET: &[u8] = include_bytes!("../assets/icons/chevron_down.svg");
 const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
+const ICON_SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
 
 /// Which selector's list is open, or that both are closed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -149,22 +149,9 @@ pub fn library_body(
     }
     match view {
         LibraryView::Empty => LibraryBody::Empty(
-            describe_library_message(entries, t).unwrap_or_else(|| t.get("library.empty")),
+            describe_library_message(entries, t).unwrap_or_else(|| t.get("library.emptyTitle")),
         ),
         _ => LibraryBody::Content,
-    }
-}
-
-/// The count under the heading: the whole number, or the narrowed fraction when something hides
-/// documents (R15).
-pub fn count_line(total: usize, shown: usize, t: &Translate) -> String {
-    if shown == total {
-        t.with("library.countAll", &[("total", &total.to_string())])
-    } else {
-        t.with(
-            "library.count",
-            &[("shown", &shown.to_string()), ("total", &total.to_string())],
-        )
     }
 }
 
@@ -173,55 +160,18 @@ pub fn no_matches_line(query: &str, author: &str, t: &Translate) -> Option<Strin
     describe_no_matches(query, author, t)
 }
 
-/// Whether the two opening sections share one band: both V2 layouts do.
-pub fn band_is_wide(layout: WindowLayout) -> bool {
-    matches!(layout, WindowLayout::Columns3 | WindowLayout::Auto)
-}
-
-/// Whether the pager follows the content to the right edge: both V2 layouts do.
-pub fn pager_is_right(layout: WindowLayout) -> bool {
-    matches!(layout, WindowLayout::Columns3 | WindowLayout::Auto)
-}
-
-/// Whether the pager draws in the larger full-screen scale.
-pub fn pager_is_large(layout: WindowLayout) -> bool {
-    layout == WindowLayout::Auto
-}
-
-/// Whether the three filters share one row (L11: only where the window has the width).
-pub(crate) fn controls_share_row(layout: WindowLayout) -> bool {
-    layout == WindowLayout::Auto
-}
-
-/// The width the screen has for its content: the window minus the permanent rail and its own two
-/// 16 px paddings.
-pub fn content_width(_layout: WindowLayout, window_width: Option<f64>) -> f32 {
+/// The width the screen has for its content: the window minus the permanent rail and the screen's
+/// own side padding, as the layout's board measures it.
+pub fn content_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
     let width = window_width.unwrap_or(634.0).max(0.0) as f32;
-    (width - theme::RAIL_WIDTH - 2.0 * theme::space_4().as_f32()).max(0.0)
+    let padding = screen_padding(layout) as f32;
+    (width - theme::RAIL_WIDTH - 2.0 * padding).max(0.0)
 }
 
-/// The two columns of the opening band: the continue card and the recent list (S16, L11).
-///
-/// The two columns end on one line and the taller sets the height, which is why the continue card
-/// takes the slightly larger share (1.15 : 1) the board draws.
-pub fn band_widths(layout: WindowLayout, window_width: Option<f64>) -> (f32, f32) {
-    let available = (content_width(layout, window_width) - theme::space_3().as_f32()).max(0.0);
-    (available * 1.15 / 2.15, available / 2.15)
-}
-
-/// The width a selector's option list draws at, matching the field it hangs from.
+/// The width a selector's option list draws at, matching the quiet button it hangs from.
 pub fn select_menu_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
     let available = content_width(layout, window_width);
-    let gap = theme::space_2().as_f32();
-    let width = if controls_share_row(layout) {
-        // L11: the query takes twice the room of each selector, so the four shares split what two
-        // gaps leave.
-        (available - 2.0 * gap) / 4.0
-    } else {
-        // The query owns its row; the two selectors share the one below it.
-        (available - gap) / 2.0
-    };
-    width.max(0.0)
+    (available * 0.45).clamp(160.0, 280.0)
 }
 
 /// The authors the selector offers, by index: "all" first, then every author the cards show (R39/S2).
@@ -315,6 +265,7 @@ pub struct LibraryScreenView<'a> {
     pub t: Translate,
     pub covers: &'a CoverCache,
     pub actions: &'a LibraryActions,
+    pub on_navigate: &'a NavigateAction,
     pub window: &'a mut Window,
 }
 
@@ -331,6 +282,7 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
         t,
         covers,
         actions,
+        on_navigate,
         window,
     } = view;
     let card_actions = CardActions {
@@ -338,126 +290,58 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
         open_folder: &actions.open_folder,
         edit_document: &actions.edit_document,
     };
-    let root = interface_font_size(layout) as f32;
     let body = library_body(entries, in_flight, error, &t);
-    let paged = if body == LibraryBody::Content {
-        Some(state.controls.paged(entries, locale, layout))
+    let page_size = library_page_size(layout);
+
+    let mut screen = div().flex().flex_col().w_full();
+
+    if body == LibraryBody::Content {
+        screen = screen.child(controls_row(
+            state,
+            entries,
+            layout,
+            window_width,
+            locale,
+            t,
+            actions,
+            window,
+        ));
+        let now = current_unix_seconds();
+        screen = screen.child(head_row(&t, Some(library_lede(entries, now, &t))));
     } else {
-        None
-    };
-
-    // The heading, the count under it when there is a listing to count, and the way to the queue
-    // beside the title rather than on a row of its own (S8/L10).
-    let mut title_text = div().flex().flex_col().min_w(px(0.0)).child(heading(&t));
-    if let Some(paged) = paged.as_ref() {
-        title_text = title_text.child(
-            div()
-                .mt(px(-0.35 * root))
-                .text_size(theme::text_sm())
-                .text_color(theme::fg_muted())
-                .child(SharedString::from(count_line(
-                    entries.len(),
-                    paged.total,
-                    &t,
-                ))),
-        );
+        screen = screen.child(head_row(&t, None));
     }
-    let title_row = div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .justify_between()
-        .gap(px(0.75 * root))
-        .w_full()
-        .child(title_text);
-
-    let mut screen = div()
-        .flex()
-        .flex_col()
-        .gap(px(0.75 * root))
-        .w_full()
-        .child(title_row);
 
     match body {
-        LibraryBody::Loading(line) | LibraryBody::Empty(line) => {
+        LibraryBody::Loading(line) => {
             screen = screen.child(state_line(line, false));
         }
         LibraryBody::Error(line) => {
             screen = screen.child(state_line(line, true));
         }
+        LibraryBody::Empty(_line) => {
+            screen = screen.child(home_screen::empty_library(&t, on_navigate));
+        }
         LibraryBody::Content => {
-            screen = screen.child(controls_row(
-                state,
-                entries,
-                layout,
-                window_width,
-                locale,
-                root,
-                t,
-                actions,
-                window,
-            ));
-
-            // S9: the two opening sections, omitted entirely when their selection is empty.
-            let continuing = continue_reading(entries, &t);
-            let recent = recent_works(
-                entries,
-                continuing.as_ref().map(|work| &work.entry),
-                RECENT_LIMIT,
-            );
-            if continuing.is_some() || !recent.is_empty() {
-                screen = screen.child(band(
-                    continuing.as_ref(),
-                    &recent,
+            let paged = state.controls.paged(entries, locale, layout);
+            if paged.total == 0 {
+                let chosen = state.controls.chosen_author(entries, locale);
+                if let Some(line) = no_matches_line(&state.controls.query, &chosen, &t) {
+                    screen = screen.child(state_line(line, false));
+                }
+            } else {
+                screen = screen.child(div().mt(px(22.0)).w_full().child(book_grid::render_grid(
+                    "library",
+                    &paged.items,
                     layout,
                     window_width,
-                    root,
                     t,
                     covers,
-                    actions,
-                ));
-            }
-
-            if let Some(paged) = paged.as_ref() {
-                if paged.total == 0 {
-                    let chosen = state.controls.chosen_author(entries, locale);
-                    if let Some(line) = no_matches_line(&state.controls.query, &chosen, &t) {
-                        screen = screen.child(state_line(line, false));
-                    }
-                } else {
-                    if paged.page_count > 1 {
-                        screen = screen.child(pager(
-                            "library",
-                            "top",
-                            paged,
-                            layout,
-                            root,
-                            t.get("library.pagination"),
-                            &t,
-                            &actions.turn_to,
-                        ));
-                    }
-                    screen = screen.child(book_grid::render_grid(
-                        "library",
-                        &paged.items,
-                        layout,
-                        window_width,
-                        t,
-                        covers,
-                        &card_actions,
-                    ));
-                    if paged.page_count > 1 {
-                        screen = screen.child(pager(
-                            "library",
-                            "bottom",
-                            paged,
-                            layout,
-                            root,
-                            t.get("library.pagination"),
-                            &t,
-                            &actions.turn_to,
-                        ));
-                    }
+                    &card_actions,
+                )));
+                if paged.page_count > 1 {
+                    screen =
+                        screen.child(pager("library", &paged, page_size, &t, &actions.turn_to));
                 }
             }
         }
@@ -477,9 +361,32 @@ fn heading(t: &Translate) -> impl IntoElement {
         .child(SharedString::from(t.get("library.heading")))
 }
 
+/// The heading row: the display title and, under it, the counts lede (board 03).
+fn head_row(t: &Translate, lede: Option<String>) -> impl IntoElement {
+    let mut head = div().flex().flex_col().min_w(px(0.0)).child(heading(t));
+    if let Some(lede) = lede {
+        head = head.child(
+            div()
+                .mt(px(6.0))
+                .text_size(theme::text_sm())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(lede)),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pb(px(16.0))
+        .border_b_1()
+        .border_color(theme::line())
+        .child(head)
+}
+
 /// One of the screen's state sentences: muted, or the danger colour for the listing's failure.
 fn state_line(text: String, is_error: bool) -> impl IntoElement {
     div()
+        .mt(px(16.0))
         .w_full()
         .text_size(theme::text_base())
         .text_color(if is_error {
@@ -490,16 +397,8 @@ fn state_line(text: String, is_error: bool) -> impl IntoElement {
         .child(SharedString::from(text))
 }
 
-/// The section name as an eyebrow: small caps is what says this names the section below it.
-fn eyebrow(text: String) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
-        .font_weight(theme::weight_semibold())
-        .text_color(theme::fg())
-        .child(SharedString::from(text.to_uppercase()))
-}
-
-/// The three controls: the search field, the author selector and the order (R39/S1).
+/// The V2 hairline controls row: the search field with its magnifier and the quiet author/order
+/// buttons with chevrons (boards 03 and 04).
 #[allow(clippy::too_many_arguments)]
 fn controls_row(
     state: &LibraryState,
@@ -507,16 +406,14 @@ fn controls_row(
     layout: WindowLayout,
     window_width: Option<f64>,
     locale: &str,
-    root: f32,
     t: Translate,
     actions: &LibraryActions,
     window: &mut Window,
 ) -> AnyElement {
-    let share_row = controls_share_row(layout);
     let menu_width = select_menu_width(layout, window_width);
-
     let placeholder = t.get("library.filterPlaceholder");
     let filter_label = t.get("library.filterLabel");
+    let focused = state.search_focus.is_focused(window);
     let search = text_input::render_field(
         SharedString::from("library-search"),
         &state.controls.query,
@@ -525,27 +422,42 @@ fn controls_row(
         Some(&placeholder),
         SharedString::from(filter_label.clone()),
         &state.search_focus,
-        state.search_focus.is_focused(window),
+        focused,
         text_input::FieldLook::Standard,
         actions.search_focus.clone(),
         actions.search_key.clone(),
         actions.search_pointer.clone(),
-    );
-    let mut search_label = div()
-        .flex()
-        .flex_col()
-        .gap(px(0.25 * root))
-        .min_w(px(0.0))
-        .child(field_label(filter_label))
-        .child(search);
-    search_label = if share_row {
-        search_label
-            .flex_basis(px(0.0))
-            .flex_grow(2.0)
-            .flex_shrink(1.0)
+    )
+    .flex_1()
+    .min_w(px(0.0))
+    .h(px(32.0))
+    .px(px(2.0))
+    .border_0()
+    .border_b_1()
+    .border_color(if focused {
+        theme::line_focus()
     } else {
-        search_label.flex_basis(relative(1.0)).flex_grow_0()
-    };
+        theme::line_strong()
+    })
+    .rounded(px(0.0))
+    .bg(gpui::transparent_black());
+
+    let search_field = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .max_w(px(300.0))
+        .text_color(theme::fg_muted())
+        .child(
+            svg()
+                .data(ICON_SEARCH)
+                .size(px(16.0))
+                .text_color(theme::fg_muted()),
+        )
+        .child(search);
 
     let chosen = state.controls.chosen_author(entries, locale);
     let author_options: Vec<(String, String)> = author_values(entries, locale)
@@ -560,7 +472,7 @@ fn controls_row(
         })
         .collect();
     let author_label = if chosen.is_empty() {
-        t.get("library.authorAll")
+        t.get("library.authorLabel")
     } else {
         chosen.clone()
     };
@@ -582,7 +494,6 @@ fn controls_row(
         &state.select_focus,
         &state.select_scroll,
         menu_width,
-        root,
         Rc::new(move |window, cx| toggle_author(SelectKind::Author, window, cx)),
         actions.select_key.clone(),
         choose_author,
@@ -615,7 +526,6 @@ fn controls_row(
         &state.select_focus,
         &state.select_scroll,
         menu_width,
-        root,
         Rc::new(move |window, cx| toggle_sort(SelectKind::Sort, window, cx)),
         actions.select_key.clone(),
         Rc::new(move |value: &str, window, cx| {
@@ -625,42 +535,20 @@ fn controls_row(
         }),
     );
 
-    let mut row = div()
+    div()
         .flex()
         .flex_row()
-        .items_end()
-        .gap(px(0.5 * root))
+        .items_center()
+        .gap(px(4.0))
         .w_full()
-        .child(search_label)
-        .child(grow_selector(author_field))
-        .child(grow_selector(sort_field));
-    if !share_row {
-        row = row.flex_wrap();
-    }
-    row.into_any_element()
+        .h(px(44.0))
+        .child(search_field)
+        .child(author_field)
+        .child(sort_field)
+        .into_any_element()
 }
 
-/// A selector's label above its field; both selectors share one shape and one share of the row.
-pub(crate) fn grow_selector(field: AnyElement) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .min_w(px(0.0))
-        .flex_basis(px(0.0))
-        .flex_grow(1.0)
-        .flex_shrink(1.0)
-        .child(field)
-}
-
-/// The small label above one field.
-pub(crate) fn field_label(text: String) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
-        .text_color(theme::fg_subtle())
-        .child(SharedString::from(text))
-}
-
-/// One selector: the label, the field that names the current choice, and the list it opens.
+/// One selector: a quiet button naming the current choice and the list it opens (boards 03–04).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn selector(
     id_prefix: &str,
@@ -673,7 +561,6 @@ pub(crate) fn selector(
     focus: &FocusHandle,
     scroll: &ScrollHandle,
     menu_width: f32,
-    root: f32,
     on_toggle: WindowAction,
     on_key: ValueAction<PopoverKey>,
     on_choose: StrAction,
@@ -684,23 +571,15 @@ pub(crate) fn selector(
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap(px(7.0))
-        .w_full()
-        .h(px(40.0))
-        .px(px(0.55 * root))
-        .border_1()
-        .border_color(if open {
-            theme::line_focus()
-        } else {
-            theme::line_strong()
-        })
+        .gap(px(2.0))
+        .flex_none()
+        .px(px(10.0))
+        .py(px(7.0))
         .rounded(theme::r_sm())
-        .bg(theme::field_bg())
         .text_size(theme::text_sm())
-        .text_color(theme::fg())
+        .text_color(if open { theme::fg() } else { theme::fg_muted() })
         .cursor_pointer()
-        .hover(|style| style.border_color(theme::line_strong()))
+        .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
         .aria_label(SharedString::from(label.clone()))
         .aria_expanded(open)
         .on_click(move |_event, window, cx| on_toggle(window, cx))
@@ -715,7 +594,7 @@ pub(crate) fn selector(
             div().flex_none().text_color(theme::fg_muted()).child(
                 svg()
                     .data(ICON_CARET)
-                    .size(px(12.0))
+                    .size(px(14.0))
                     .text_color(theme::fg_muted()),
             ),
         );
@@ -731,7 +610,7 @@ pub(crate) fn selector(
         });
     }
 
-    let mut holder = div().relative().w_full().min_w(px(0.0)).child(field);
+    let mut holder = div().relative().min_w(px(0.0)).child(field);
 
     if open {
         let mut menu = div()
@@ -801,511 +680,98 @@ pub(crate) fn selector(
         ));
     }
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.8))
-        .min_w(px(0.0))
-        .child(field_label(label))
-        .child(holder)
-        .into_any_element()
+    holder.into_any_element()
 }
 
-/// The two opening sections: the work in progress and what was opened recently (S9).
-#[allow(clippy::too_many_arguments)]
-fn band(
-    continuing: Option<&ContinueReading>,
-    recent: &[LibraryEntry],
-    layout: WindowLayout,
-    window_width: Option<f64>,
-    root: f32,
-    t: Translate,
-    covers: &CoverCache,
-    actions: &LibraryActions,
-) -> AnyElement {
-    let wide = band_is_wide(layout);
-    let mut section = div().flex().gap(px(0.75 * root)).min_w(px(0.0));
-
-    if wide {
-        let (continue_width, recent_width) = band_widths(layout, window_width);
-        section = section.flex_row().items_stretch();
-        if let Some(work) = continuing {
-            section = section.child(
-                continue_section(work, wide, root, &t, covers, actions).w(px(continue_width)),
-            );
-        }
-        if !recent.is_empty() {
-            section = section
-                .child(recent_section(recent, root, &t, covers, actions).w(px(recent_width)));
-        }
-    } else {
-        section = section.flex_col();
-        if let Some(work) = continuing {
-            section = section.child(continue_section(work, wide, root, &t, covers, actions));
-        }
-        if !recent.is_empty() {
-            section = section.child(recent_section(recent, root, &t, covers, actions));
-        }
-    }
-    section.into_any_element()
-}
-
-/// The work in progress with its one way to continue.
-fn continue_section(
-    work: &ContinueReading,
-    wide: bool,
-    root: f32,
+/// The single hairline pager at the bottom of the grid (boards 03–04): the range of documents on
+/// this page out of the listing's total, beside quiet previous and next chevrons.
+pub(crate) fn pager<T>(
+    id_prefix: &str,
+    paged: &LibraryPage<T>,
+    page_size: usize,
     t: &Translate,
-    covers: &CoverCache,
-    actions: &LibraryActions,
-) -> gpui::Div {
-    let title = display_title(&work.entry).to_string();
-    let cover: AnyElement = match covers.path(&work.entry) {
-        Some(path) => div()
-            .flex_none()
-            .w(px(54.0))
-            .aspect_ratio(9.0 / 11.0)
-            .overflow_hidden()
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded(theme::r_sm())
-            .bg(theme::surface_2())
-            .child(img(path).size_full().object_fit(ObjectFit::Cover))
-            .into_any_element(),
-        None => div()
-            .flex_none()
-            .w(px(54.0))
-            .aspect_ratio(9.0 / 11.0)
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded(theme::r_sm())
-            .bg(theme::surface_2())
-            .into_any_element(),
+    on_turn: &ValueAction<i64>,
+) -> AnyElement {
+    let Some(range) = describe_page_range(paged, page_size, t) else {
+        return div().into_any_element();
     };
-
-    let mut meta = div().flex().flex_col().flex_1().min_w(px(0.0)).child(
-        div()
-            .text_size(theme::text_base())
-            .font_weight(theme::weight_semibold())
-            .line_height(px(17.5))
-            .text_color(theme::fg())
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(SharedString::from(title.clone())),
-    );
-    if let Some(author) = describe_authors(&work.entry.authors, t) {
-        meta = meta.child(
+    div()
+        .id(SharedString::from(format!("{id_prefix}-pager")))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .w_full()
+        .mt(px(26.0))
+        .pt(px(14.0))
+        .border_t_1()
+        .border_color(theme::line())
+        .aria_label(SharedString::from(t.get("library.pagination")))
+        .child(
             div()
-                .mt(px(1.0))
                 .text_size(theme::text_xs())
                 .text_color(theme::fg_muted())
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(SharedString::from(
-                    t.with("library.author", &[("author", &author)]),
-                )),
-        );
-    }
-    if let Some(bar) = work.bar.as_ref() {
-        let fill_color = book_card::parse_rgb(&bar.color).unwrap_or_else(theme::fg_muted);
-        meta = meta.child(
+                .child(SharedString::from(range)),
+        )
+        .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(0.5 * root))
-                .mt(px(0.4 * root))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(4.0))
-                        .rounded_full()
-                        .bg(theme::surface_3())
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h(px(4.0))
-                                .w(relative(bar.fraction.clamp(0.0, 1.0) as f32))
-                                .rounded_full()
-                                .bg(fill_color),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(theme::text_xs())
-                        .text_color(theme::fg())
-                        .child(SharedString::from(bar.percent.clone())),
-                ),
-        );
-    }
-    meta = meta.child(
-        div()
-            .mt(px(1.0))
-            .text_size(theme::text_xs())
-            .text_color(theme::fg_muted())
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(SharedString::from(work.position.clone())),
-    );
-
-    let hero_main = div()
-        .flex()
-        .flex_row()
-        .flex_1()
-        .items_start()
-        .gap(px(0.75 * root))
-        .min_w(px(0.0))
-        .child(cover)
-        .child(meta);
-
-    let open = actions.open_document.clone();
-    let entry = work.entry.clone();
-    let resume_label = t.get("library.continueResume");
-    let mut resume = div()
-        .id("library-continue-resume")
-        .flex_none()
-        .min_h(px(2.2 * root))
-        .px(px(0.8 * root))
-        .rounded_full()
-        .bg(theme::fg())
-        .text_size(theme::text_xs())
-        .font_weight(theme::weight_semibold())
-        .text_color(theme::fg_on_loud())
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.bg(theme::loud_pill_hover()))
-        .aria_label(SharedString::from(format!("{resume_label} {title}")))
-        .on_click(move |_event, window, cx| open(&entry, window, cx))
-        .child(SharedString::from(resume_label));
-    resume = if wide {
-        resume.self_end()
-    } else {
-        resume.self_center()
-    };
-
-    let mut hero = div()
-        .flex()
-        .flex_row()
-        .w_full()
-        .flex_1()
-        .gap(px(0.5 * root))
-        .mt(px(0.5 * root))
-        .py(px(0.6 * root))
-        .px(px(0.7 * root))
-        .border_1()
-        .border_color(theme::glass_border())
-        .rounded(theme::r_lg())
-        .bg(theme::surface_1())
-        .child(hero_main)
-        .child(resume);
-    hero = if wide {
-        hero.items_start()
-    } else {
-        hero.items_center()
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .min_w(px(0.0))
-        .child(eyebrow(t.get("library.continue")))
-        .child(hero)
+                .gap(px(2.0))
+                .child(pager_button(
+                    format!("{id_prefix}-previous"),
+                    paged.page <= 1,
+                    t.get("library.previousPage"),
+                    ICON_PREV,
+                    paged.page as i64 - 1,
+                    on_turn,
+                ))
+                .child(pager_button(
+                    format!("{id_prefix}-next"),
+                    paged.page >= paged.page_count,
+                    t.get("library.nextPage"),
+                    ICON_NEXT,
+                    paged.page as i64 + 1,
+                    on_turn,
+                )),
+        )
+        .into_any_element()
 }
 
-/// The recently opened works as compact actions, most recent first.
-fn recent_section(
-    recent: &[LibraryEntry],
-    root: f32,
-    t: &Translate,
-    covers: &CoverCache,
-    actions: &LibraryActions,
-) -> gpui::Div {
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .mt(px(0.5 * root))
-        .border_1()
-        .border_color(theme::line())
-        .rounded(theme::r_lg())
-        .bg(theme::surface())
-        .overflow_hidden();
-
-    for (index, item) in recent.iter().enumerate() {
-        let view = describe_progress_view(item, t);
-        let fill_color = book_card::parse_rgb(&view.color).unwrap_or_else(theme::fg_muted);
-        let thumb: AnyElement = match covers.path(item) {
-            Some(path) => div()
-                .flex_none()
-                .w(px(22.0))
-                .aspect_ratio(9.0 / 11.0)
-                .overflow_hidden()
-                .border_1()
-                .border_color(theme::line_strong())
-                .rounded(theme::r_xs())
-                .bg(theme::surface_2())
-                .child(img(path).size_full().object_fit(ObjectFit::Cover))
-                .into_any_element(),
-            None => div()
-                .flex_none()
-                .w(px(22.0))
-                .aspect_ratio(9.0 / 11.0)
-                .border_1()
-                .border_color(theme::line_strong())
-                .rounded(theme::r_xs())
-                .bg(theme::surface_2())
-                .into_any_element(),
-        };
-        let open = actions.open_document.clone();
-        let entry = item.clone();
-        let mut row = div()
-            .id(SharedString::from(format!("library-recent-{}", item.id)))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(0.5 * root))
-            .w_full()
-            .py(px(0.35 * root))
-            .px(px(0.5 * root))
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_1()))
-            .aria_label(SharedString::from(
-                t.with("card.openDocument", &[("title", display_title(item))]),
-            ))
-            .on_click(move |_event, window, cx| open(&entry, window, cx))
-            .child(thumb)
-            .child(
-                div().flex().flex_col().flex_1().min_w(px(0.0)).child(
-                    div()
-                        .text_size(theme::text_xs())
-                        .font_weight(theme::weight_semibold())
-                        .line_height(px(14.3))
-                        .text_color(theme::fg())
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(display_title(item).to_string())),
-                ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .text_size(theme::text_xs())
-                            .text_color(theme::fg())
-                            .child(SharedString::from(view.marker.clone())),
-                    )
-                    .child(
-                        div()
-                            .w(px(34.0))
-                            .h(px(3.0))
-                            .rounded_full()
-                            .bg(theme::surface_3())
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h(px(3.0))
-                                    .w(relative(view.fraction.clamp(0.0, 1.0) as f32))
-                                    .bg(fill_color),
-                            ),
-                    ),
-            );
-        if index > 0 {
-            row = row.border_t_1().border_color(theme::line());
-        }
-        list = list.child(row);
-    }
-
-    div()
-        .flex()
-        .flex_col()
-        .min_w(px(0.0))
-        .child(eyebrow(t.get("library.recent")))
-        .child(list)
-}
-
-/// One copy of the page controls (R10, L27), drawn above and below the grid.
-///
-/// `id_prefix` names the screen whose element ids these are and `pagination_label` is the
-/// catalogue's name for its pager.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pager<T>(
-    id_prefix: &str,
-    slot: &str,
-    paged: &LibraryPage<T>,
-    layout: WindowLayout,
-    root: f32,
-    pagination_label: String,
-    t: &Translate,
-    on_turn: &ValueAction<i64>,
-) -> AnyElement {
-    if paged.page_count <= 1 {
-        return div().into_any_element();
-    }
-    let large = pager_is_large(layout);
-    let gap = if large { 0.25 } else { 0.15 } * root;
-    let button_width = if large { 2.4 } else { 1.9 } * root;
-    let button_height = button_width;
-
-    let mut strip = div()
-        .id(SharedString::from(format!("{id_prefix}-{slot}-pager")))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(gap))
-        .mt(px(0.4 * root))
-        .mb(px(0.4 * root))
-        .w_full()
-        .text_size(if large {
-            theme::text_base()
-        } else {
-            theme::text_sm()
-        })
-        .text_color(theme::fg_muted())
-        .aria_label(SharedString::from(pagination_label));
-    strip = if pager_is_right(layout) {
-        strip.justify_end()
-    } else {
-        strip.justify_center()
-    };
-
-    // The previous arrow: disabled on the first page rather than hidden.
-    let prev_disabled = paged.page <= 1;
-    let prev_turn = on_turn.clone();
-    let prev_target = paged.page as i64 - 1;
-    strip = strip.child(nav_button(
-        format!("{id_prefix}-{slot}-previous"),
-        button_width,
-        button_height,
-        large,
-        prev_disabled,
-        t.get("library.previousPage"),
-        prev_turn,
-        prev_target,
-        ICON_PREV,
-    ));
-
-    for (index, page_slot) in page_window(paged.page as i64, paged.page_count as i64, 1)
-        .into_iter()
-        .enumerate()
-    {
-        match page_slot {
-            PageSlot::Gap => {
-                let width = if large { 1.4 } else { 1.1 } * root;
-                strip = strip.child(
-                    div()
-                        .flex()
-                        .justify_center()
-                        .min_w(px(width))
-                        .text_color(theme::fg_subtle())
-                        .child(SharedString::from("…")),
-                );
-            }
-            PageSlot::Page(number) => {
-                let current = number == paged.page;
-                let turn = on_turn.clone();
-                let target = number as i64;
-                let mut button = div()
-                    .id(SharedString::from(format!(
-                        "{id_prefix}-{slot}-page-{index}-{number}"
-                    )))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .min_w(px(button_width))
-                    .h(px(button_height))
-                    .px(px(if large { 8.0 } else { 0.4 * root }))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .rounded(theme::r_sm())
-                    .text_size(theme::text_xs())
-                    .text_color(theme::fg_muted())
-                    .cursor_pointer()
-                    .aria_label(SharedString::from(
-                        t.with("library.page", &[("page", &number.to_string())]),
-                    ))
-                    .on_click(move |_event, window, cx| turn(target, window, cx))
-                    .child(SharedString::from(number.to_string()));
-                if current {
-                    button = button
-                        .bg(theme::brand_mid())
-                        .text_color(theme::fg_on_loud())
-                        .font_weight(theme::weight_semibold())
-                        .shadow(theme::current_page_shadow());
-                } else {
-                    button =
-                        button.hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()));
-                }
-                strip = strip.child(button);
-            }
-        }
-    }
-
-    // The next arrow: disabled on the last page.
-    let next_disabled = paged.page >= paged.page_count;
-    let next_turn = on_turn.clone();
-    let next_target = paged.page as i64 + 1;
-    strip = strip.child(nav_button(
-        format!("{id_prefix}-{slot}-next"),
-        button_width,
-        button_height,
-        large,
-        next_disabled,
-        t.get("library.nextPage"),
-        next_turn,
-        next_target,
-        ICON_NEXT,
-    ));
-
-    strip.into_any_element()
-}
-
-/// One arrow of the pager: a quiet square button that steps one page.
-#[allow(clippy::too_many_arguments)]
-fn nav_button(
+/// One quiet chevron of the pager: disabled at its end rather than hidden.
+fn pager_button(
     id: String,
-    width: f32,
-    height: f32,
-    large: bool,
     disabled: bool,
     aria_label: String,
-    turn: ValueAction<i64>,
-    target: i64,
     icon: &'static [u8],
+    target: i64,
+    turn: &ValueAction<i64>,
 ) -> impl IntoElement {
-    let root = if large { 18.0 } else { 16.0 };
     let mut button = div()
         .id(SharedString::from(id))
         .flex()
         .items_center()
         .justify_center()
-        .min_w(px(width))
-        .h(px(height))
-        .px(px(if large { 8.0 } else { 0.4 * root }))
-        .border_1()
-        .border_color(gpui::transparent_black())
+        .size(px(28.0))
         .rounded(theme::r_sm())
-        .text_color(theme::fg_subtle())
+        .text_color(theme::fg_muted())
         .aria_label(SharedString::from(aria_label))
         .child(
             svg()
                 .data(icon)
-                .size(px(14.0))
-                .text_color(theme::fg_subtle()),
+                .size(px(16.0))
+                .text_color(theme::fg_muted()),
         );
     if disabled {
         button = button.opacity(0.45).cursor_default();
     } else {
-        button = button.cursor_pointer().on_click(move |_event, window, cx| {
-            turn(target, window, cx);
-        });
+        let turn = turn.clone();
+        button = button
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+            .on_click(move |_event, window, cx| turn(target, window, cx));
     }
     button
 }
@@ -1387,20 +853,13 @@ mod tests {
         // Nothing in flight and nothing to list is the empty library, in the catalogue's words.
         assert_eq!(
             library_body(&[], false, None, &t),
-            LibraryBody::Empty("The library is empty. Scan a folder to add documents.".to_string())
+            LibraryBody::Empty("No documents yet".to_string())
         );
         // Rows and no failure is the library.
         assert_eq!(
             library_body(&entries(1), false, None, &t),
             LibraryBody::Content
         );
-    }
-
-    #[test]
-    fn states_the_count_as_a_fraction_only_when_something_is_hidden() {
-        let t = english();
-        assert_eq!(count_line(42, 42, &t), "42 documents");
-        assert_eq!(count_line(42, 10, &t), "10 of 42");
     }
 
     #[test]
@@ -1471,12 +930,13 @@ mod tests {
     }
 
     #[test]
-    fn cuts_a_page_at_the_size_the_layout_names_and_keeps_the_filters_when_turning() {
+    fn cuts_a_page_at_the_board_rows_and_keeps_the_filters_when_turning() {
         let (locale, t) = ("en", english());
         let listing = entries(30);
         let mut controls = LibraryControls::new();
 
-        for (layout, expected) in [(WindowLayout::Columns3, 12), (WindowLayout::Auto, 14)] {
+        // Boards 03 and 04: nine documents (three rows of three) windowed, fourteen maximized.
+        for (layout, expected) in [(WindowLayout::Columns3, 9), (WindowLayout::Auto, 14)] {
             let page = controls.paged(&listing, locale, layout);
             assert_eq!(page.items.len(), expected, "{layout:?}");
             assert_eq!(page.total, 30);
@@ -1488,16 +948,17 @@ mod tests {
         let page = controls.paged(&listing, locale, WindowLayout::Columns3);
         assert_eq!(page.page, 2);
         assert_eq!(page.total, 30);
-        assert_eq!(page.items.len(), 12);
-        assert_eq!(page.page_count, 3);
+        assert_eq!(page.items.len(), 9);
+        assert_eq!(page.page_count, 4);
 
         // A filter narrows the whole listing before the cut, and the requested page is clamped into
         // the pages that remain rather than emptying the screen.
         controls.query = "Document 1".to_string();
         let page = controls.paged(&listing, locale, WindowLayout::Columns3);
         assert_eq!(page.total, 10);
-        assert_eq!(page.page, 1);
-        assert_eq!(page.items.len(), 10);
+        assert_eq!(page.page_count, 2);
+        assert_eq!(page.page, 2);
+        assert_eq!(page.items.len(), 1);
 
         // A filter that leaves nothing names what was filtered (R39/S5).
         controls.query = "nothing matches this".to_string();
@@ -1532,32 +993,16 @@ mod tests {
     }
 
     #[test]
-    fn places_the_band_the_pager_and_the_filters_by_the_windows_layout() {
-        for layout in [WindowLayout::Columns3, WindowLayout::Auto] {
-            assert!(band_is_wide(layout), "{layout:?}");
-            assert!(pager_is_right(layout), "{layout:?}");
-        }
-        assert!(pager_is_large(WindowLayout::Auto));
-        assert!(!pager_is_large(WindowLayout::Columns3));
-        assert!(controls_share_row(WindowLayout::Auto));
-        assert!(!controls_share_row(WindowLayout::Columns3));
+    fn measures_the_content_and_selector_lists_by_the_boards_padding() {
+        // 634 px windowed minus the 56 px rail and two 24 px paddings: 530 px of content.
+        assert!((content_width(WindowLayout::Columns3, Some(634.0)) - 530.0).abs() < 0.01);
+        // 1440 px maximized minus the rail and two 48 px paddings: 1288 px.
+        assert!((content_width(WindowLayout::Auto, Some(1440.0)) - 1288.0).abs() < 0.01);
 
-        // S16/L11: the band's two columns share one line in the 1.15 : 1 the board draws, over the
-        // 546 px content width (634 px minus the 56 px rail and two 16 px paddings).
-        let (continue_width, recent_width) = band_widths(WindowLayout::Columns3, Some(634.0));
-        assert!((continue_width - 285.628).abs() < 0.01, "{continue_width}");
-        assert!((recent_width - 248.372).abs() < 0.01, "{recent_width}");
-    }
-
-    #[test]
-    fn measures_a_selector_list_to_the_field_it_hangs_from() {
-        // 634 px window minus the rail and the screen's two 16 px paddings: 546 px content. The two
-        // selects share a row below the full-width query, each taking half after the 8 px gap.
-        let stacked = select_menu_width(WindowLayout::Columns3, Some(634.0));
-        assert!((stacked - 269.0).abs() < 0.01, "{stacked}");
-        // Full screen puts the three controls on one row, the query taking twice the room of each:
-        // 546 px minus two 8 px gaps, split in four shares.
-        let row = select_menu_width(WindowLayout::Auto, Some(634.0));
-        assert!((row - 132.5).abs() < 0.01, "{row}");
+        // The option list stays a comfortable width beside the quiet button it hangs from.
+        let menu = select_menu_width(WindowLayout::Columns3, Some(634.0));
+        assert!((menu - 238.5).abs() < 0.01, "{menu}");
+        assert_eq!(select_menu_width(WindowLayout::Auto, Some(1920.0)), 280.0);
+        assert_eq!(select_menu_width(WindowLayout::Auto, Some(200.0)), 160.0);
     }
 }

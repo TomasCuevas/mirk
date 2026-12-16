@@ -7,11 +7,11 @@
 //!
 //! # The rule this module exists to enforce
 //!
-//! Progress is stated **with its provenance, in words**. Never as a bare percentage. A
-//! precise-looking "40%" that really means "this file was closed four months ago" is a lie, which is
-//! exactly what the store's separate `source` and `confidence` columns exist to prevent. The position
-//! sentence therefore always names where the number came from, and it never invents a denominator: no
-//! total means no "of N" and no percentage.
+//! Progress is stated **with its provenance, in words**, and a card states it **always as a
+//! percentage** from 0 % to 100 % (S7 of `odd/tasks/mirk-v2.md`): no card shows a current page
+//! instead. The provenance sentence still names where the number came from, and the percentage never
+//! invents a denominator: a position with no total of its own counts against the scanner's page count
+//! when it has one, and otherwise says 0 %.
 //!
 //! # Zero-based pages
 //!
@@ -364,64 +364,73 @@ fn to_byte(linear: f64) -> u8 {
     (linear_to_srgb(linear) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// What the card draws and says about reading progress (R7).
+/// What the card draws and says about reading progress (R7, S7).
 #[derive(Clone, PartialEq, Debug)]
 pub struct ProgressView {
-    /// The bar's fill, `0..1`; `0` when nothing is recorded.
+    /// The bar's fill, `0..1`, aligned to the percentage the card states.
     pub fraction: f64,
-    /// The text over the bar: the whole percentage, or the page when no total is known.
+    /// The whole percentage the card states, `0..=100`; every card states one.
+    pub percent: u8,
+    /// The percentage in the catalogue's words (`41 %`, `36%`).
     pub marker: String,
-    /// Where the marker sits along the bar, `0..1`.
+    /// Where the mark sits along the bar, `0..1`; it equals `fraction`.
     pub marker_at: f64,
     /// The fill's colour, as an `rgb()` string (R38).
     pub color: String,
     /// The provenance in words, or `None` when nothing is recorded.
     pub provenance: Option<String>,
-    /// Whether the document is finished — the fraction reached 1.
+    /// Whether the document is finished — the percentage reached 100.
     pub complete: bool,
 }
 
-/// The card's progress: a fraction to draw, a number to place on it, and the provenance in words.
+/// The percentage a card states for a document, always `0..=100` (S7).
 ///
-/// Three cases: recorded with a total (bar and marker share `progress_fraction`), recorded without a
-/// total (marker states the page, bar stays empty), and nothing recorded (`0 %`, no sentence).
-pub fn describe_progress_view(entry: &LibraryEntry, t: &Translate) -> ProgressView {
+/// Round from the stored progress fraction: `progress_fraction` computes `(page + 1) / total` and
+/// clamps it to `1.0`. A position with no total of its own counts against the scanner's page count
+/// when that count is known; with no denominator anywhere it says `0`, because a card never shows the
+/// current page instead of a percentage. Nothing recorded is `0`.
+pub fn progress_percent(entry: &LibraryEntry) -> u8 {
+    if let Some(fraction) = progress_fraction(entry) {
+        return percent_from_fraction(fraction);
+    }
     let Some(progress) = entry.progress.as_ref() else {
-        return ProgressView {
-            fraction: 0.0,
-            marker: t.with("card.progressPercent", &[("percent", "0")]),
-            marker_at: 0.0,
-            color: progress_color(0.0),
-            provenance: None,
-            complete: false,
-        };
+        return 0;
     };
-
-    let provenance = Some(describe_provenance(progress, t));
-    let fraction = progress_fraction(entry);
-
-    let Some(fraction) = fraction else {
-        return ProgressView {
-            fraction: 0.0,
-            marker: t.with(
-                "progress.position",
-                &[("page", &(progress.page as u64 + 1).to_string())],
-            ),
-            marker_at: 0.0,
-            color: progress_color(0.0),
-            provenance,
-            complete: false,
-        };
+    let Some(pages) = entry.pages.filter(|pages| *pages > 0) else {
+        return 0;
     };
+    percent_from_fraction(((progress.page as f64 + 1.0) / pages as f64).min(1.0))
+}
 
-    let percent = (fraction * 100.0).round() as i64;
+/// A fraction to the whole percentage between 0 and 100.
+fn percent_from_fraction(fraction: f64) -> u8 {
+    let value = if fraction.is_nan() {
+        0.0
+    } else {
+        fraction.clamp(0.0, 1.0)
+    };
+    (value * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+/// The card's progress: a percentage to state, a bar aligned to it, and the provenance in words.
+///
+/// Every card states a percentage: nothing recorded is `0 %`, the last page is `100 %`, and a
+/// position with no total of its own counts against the scanner's page count when there is one, else
+/// `0 %`. The bar's fill is the stated percentage over 100, so the text and the bar always agree.
+pub fn describe_progress_view(entry: &LibraryEntry, t: &Translate) -> ProgressView {
+    let percent = progress_percent(entry);
+    let fraction = percent as f64 / 100.0;
     ProgressView {
         fraction,
+        percent,
         marker: t.with("card.progressPercent", &[("percent", &percent.to_string())]),
         marker_at: fraction,
         color: progress_color(fraction),
-        complete: fraction >= 1.0,
-        provenance,
+        provenance: entry
+            .progress
+            .as_ref()
+            .map(|progress| describe_provenance(progress, t)),
+        complete: percent == 100,
     }
 }
 
@@ -448,7 +457,7 @@ pub fn describe_provenance(progress: &Progress, t: &Translate) -> String {
 /// The message an empty library shows, or `None` once there is something to list.
 pub fn describe_library_message(entries: &[LibraryEntry], t: &Translate) -> Option<String> {
     if entries.is_empty() {
-        Some(t.get("library.empty"))
+        Some(t.get("library.emptyTitle"))
     } else {
         None
     }
@@ -1218,94 +1227,94 @@ fn by_most_recently_read(left: &LibraryEntry, right: &LibraryEntry) -> Ordering 
     left.id.cmp(&right.id)
 }
 
-/// How many works the "Recientes" row holds.
-pub const RECENT_LIMIT: usize = 3;
-
-/// The bar Biblioteca draws on the "continue reading" block.
+/// What Inicio's "Seguir leyendo" hero shows for its one in-progress document (S7).
 #[derive(Clone, PartialEq, Debug)]
-pub struct ContinueBar {
-    pub fraction: f64,
-    pub percent: String,
-    pub color: String,
-}
-
-/// The work Biblioteca opens with, and what can honestly be said about it.
-#[derive(Clone, PartialEq, Debug)]
-pub struct ContinueReading {
-    /// The document whose reading is in progress and whose activity is the most recent.
+pub struct HomeHero {
+    /// The document the hero continues.
     pub entry: LibraryEntry,
-    /// Where the reader is, in the catalogue's words.
-    pub position: String,
-    /// The bar to draw, or `None` when no percentage can be stated.
-    pub bar: Option<ContinueBar>,
+    /// Its progress as a percentage, in the catalogue's words (`41 %`).
+    pub percent: String,
+    /// Its total pages in the catalogue's words (`624 págs.`), or `None` when unknown.
+    pub pages: Option<String>,
+    /// The bar's fill, `0..1`, aligned to `percent`.
+    pub fraction: f64,
 }
 
-/// The work Biblioteca continues, or `None` when there is nothing in progress to continue.
+/// The work Inicio's hero offers, or `None` when nothing is in progress (S7).
 ///
-/// "In progress" is the same fraction the cards and carousels use; the choice among several is
-/// [`by_most_recently_read`]; the denominator is the position's own total, never the scanner's count.
-pub fn continue_reading(entries: &[LibraryEntry], t: &Translate) -> Option<ContinueReading> {
-    let mut in_progress: Vec<LibraryEntry> = entries
-        .iter()
-        .filter(|entry| entry.progress.is_some() && progress_fraction(entry) != Some(1.0))
-        .cloned()
-        .collect();
-    in_progress.sort_by(by_most_recently_read);
-
-    let next = in_progress.into_iter().next()?;
-    let progress = next.progress.as_ref()?;
-    let fraction = progress_fraction(&next);
-    let total = progress.total;
-    let page = (progress.page as u64 + 1).to_string();
-
-    let position = match total {
-        Some(pages) if pages > 0 => t.with(
-            "library.pagePosition",
-            &[("page", &page), ("pages", &pages.to_string())],
-        ),
-        _ => t.with("library.page", &[("page", &page)]),
-    };
-    let bar = fraction.map(|fraction| {
-        let percent = (fraction * 100.0).round() as i64;
-        ContinueBar {
-            fraction,
-            percent: t.with("card.progressPercent", &[("percent", &percent.to_string())]),
-            color: progress_color(fraction),
-        }
-    });
-
-    Some(ContinueReading {
-        entry: next,
-        position,
-        bar,
+/// It is the most recently read document of the `En curso` category, so the hero and the section
+/// below it are chosen by one rule measured against the same instant. A finished, unread, or
+/// fraction-less document is never put forward as something to continue.
+pub fn home_hero(entries: &[LibraryEntry], now: i64, t: &Translate) -> Option<HomeHero> {
+    let entry = category_entries(entries, HomeCategory::InProgress, now)
+        .into_iter()
+        .next()?;
+    let view = describe_progress_view(&entry, t);
+    let pages = entry
+        .pages
+        .map(|count| t.with("library.pages", &[("count", &count.to_string())]));
+    Some(HomeHero {
+        entry,
+        percent: view.marker,
+        pages,
+        fraction: view.fraction,
     })
 }
 
-/// The recently opened works: most recently read first, at most `limit` of them.
+/// Whole days between the reading a source observed and `now`, or `None` when no source recorded it.
 ///
-/// A reading must have an observed time to be recent; the continuing work is left out; finished works
-/// are recent too.
-pub fn recent_works(
-    entries: &[LibraryEntry],
-    continuing: Option<&LibraryEntry>,
-    limit: usize,
-) -> Vec<LibraryEntry> {
-    let continuing_id = continuing.map(|entry| entry.id);
-    let mut selected: Vec<LibraryEntry> = entries
-        .iter()
-        .filter(|entry| {
-            Some(entry.id) != continuing_id
-                && entry
-                    .progress
-                    .as_ref()
-                    .and_then(|progress| progress.read_at)
-                    .is_some()
-        })
-        .cloned()
-        .collect();
-    selected.sort_by(by_most_recently_read);
-    selected.truncate(limit);
-    selected
+/// A reading time in the future counts as today rather than as a negative age.
+pub fn days_since_read(entry: &LibraryEntry, now: i64) -> Option<u32> {
+    let read_at = entry.progress.as_ref()?.read_at?;
+    Some((now.saturating_sub(read_at).max(0) / 86_400) as u32)
+}
+
+/// The words beside a stale document: `hace 41 días`, `41 days ago` (S7).
+pub fn describe_stale_when(entry: &LibraryEntry, now: i64, t: &Translate) -> Option<String> {
+    let days = days_since_read(entry, now)?;
+    let key = if days == 1 {
+        "home.stale.dayAgo"
+    } else {
+        "home.stale.daysAgo"
+    };
+    Some(t.with(key, &[("days", &days.to_string())]))
+}
+
+/// The counts under the Biblioteca heading: documents, in progress and finished (S7).
+///
+pub fn library_lede(entries: &[LibraryEntry], now: i64, t: &Translate) -> String {
+    let in_progress = category_entries(entries, HomeCategory::InProgress, now).len();
+    let finished = category_entries(entries, HomeCategory::Finished, now).len();
+    t.with(
+        "library.lede",
+        &[
+            ("documents", &entries.len().to_string()),
+            ("inProgress", &in_progress.to_string()),
+            ("finished", &finished.to_string()),
+        ],
+    )
+}
+
+/// The range of documents a page shows and the listing's total (`1–9 de 26`), or `None` when empty.
+pub fn describe_page_range<T>(
+    page: &LibraryPage<T>,
+    page_size: usize,
+    t: &Translate,
+) -> Option<String> {
+    if page.items.is_empty() {
+        return None;
+    }
+    let size = page_size.max(1);
+    let from = (page.page.saturating_sub(1)) * size + 1;
+    let to = from + page.items.len() - 1;
+    Some(t.with(
+        "library.pageRange",
+        &[
+            ("from", &from.to_string()),
+            ("to", &to.to_string()),
+            ("total", &page.total.to_string()),
+        ],
+    ))
 }
 
 /// A human name for a source or provider id, falling back to the id when none is catalogued.

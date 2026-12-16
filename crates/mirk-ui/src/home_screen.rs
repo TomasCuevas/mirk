@@ -1,115 +1,141 @@
-//! Inicio: the heading, the first-run note and the three category carousels (`HomeScreen.svelte`).
+//! Inicio in the V2 boards 01 and 02 (S7 of `odd/tasks/mirk-v2.md`).
+//!
+//! The screen opens with the single "Seguir leyendo" hero for the most recently read document in
+//! progress, then "En curso" and "Terminados" as one row of cover cards each, and "Sin abrir hace
+//! mucho" as a hairline list with a quiet "Abrir" action. The maximized window puts the hero and the
+//! stale list side by side in the top band; the windowed one stacks them. The old carousel arrows,
+//! panels and "Lista completa" pills are gone, and a truly empty library shows the V2 empty plate
+//! instead of an invented hero.
 
-use std::rc::Rc;
-
-use gpui::{div, prelude::*, px, svg, AnyElement, App, Div, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px, svg, AnyElement, SharedString};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    library_view, FailureReason, HomeCategory, LibraryEntry, LibraryView, HOME_CATEGORIES,
+    describe_authors, describe_stale_when, display_title, home_hero, library_view, FailureReason,
+    HomeCategory, HomeHero, LibraryEntry, LibraryView,
 };
 use mirk_ui_model::screens::{category_title, Screen};
-use mirk_ui_model::window::{interface_font_size, WindowLayout};
+use mirk_ui_model::window::{home_row_size, stale_row_size, WindowLayout};
 
-use crate::book_card::{CardAction, CardActions};
-use crate::book_grid::{self, GridGeometry};
+pub use crate::actions::NavigateAction;
+use crate::book_card::{self, CardAction, CardActions};
+use crate::book_grid;
 use crate::covers::CoverCache;
 use crate::theme;
 
-const ICON_ARROW_RIGHT: &[u8] = include_bytes!("../assets/icons/arrow_right.svg");
+const ICON_EMPTY_LIBRARY: &[u8] = include_bytes!("../assets/illustrations/empty-library.svg");
+const ICON_PLUS: &[u8] = include_bytes!("../assets/icons/plus.svg");
 
-/// What pressing a category's "full list" control does.
-pub type CategoryAction = Rc<dyn Fn(HomeCategory, &mut Window, &mut App)>;
-/// What pressing the first-run note's action does.
-pub type NavigateAction = Rc<dyn Fn(Screen, &mut Window, &mut App)>;
-
-/// The tile geometry each Inicio board measures at one layout and measured window width (S13, T21).
-///
-/// Inicio's carousel is a row of the grid's own columns inside the section panel, so it keeps the
-/// grid's column count and gap and only the tile width shrinks to the panel's inner width: a strip
-/// therefore shows the same number of works as a Biblioteca row at the same layout instead of one
-/// more. The inset is what the panel takes from the row on both sides: its two side paddings and
-/// its hairline border.
-pub fn strip_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGeometry {
-    let metrics = panel_metrics(layout);
-    let inset = 2.0 * (metrics.padding_x + 1.0);
-    book_grid::strip_geometry(layout, window_width, inset)
+/// Whether the hero and the stale list share the top band, as board 02 does when maximized.
+pub fn section_is_side_by_side(layout: WindowLayout) -> bool {
+    matches!(layout, WindowLayout::Auto)
 }
 
-/// The air between a panel's head row and what it heads (S15), layout by layout.
-pub fn head_gap(layout: WindowLayout) -> f32 {
-    let root = interface_font_size(layout) as f32;
-    match layout {
-        WindowLayout::Columns3 => 0.75 * root,
-        WindowLayout::Auto => 0.5 * root,
-    }
+/// The cards one Inicio section shows: a single board row (three windowed, seven maximized).
+pub fn section_cards(entries: &[LibraryEntry], layout: WindowLayout) -> &[LibraryEntry] {
+    let limit = home_row_size(layout).min(entries.len());
+    &entries[..limit]
 }
 
-/// The panel's padding and the margins around it, in logical pixels.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct PanelMetrics {
-    pub padding_top: f32,
-    pub padding_x: f32,
-    pub padding_bottom: f32,
-    pub margin_first: f32,
-    pub margin_following: f32,
-    pub margin_after_note: f32,
+/// The stale rows the "Sin abrir hace mucho" list shows: three windowed, four maximized.
+pub fn stale_rows(layout: WindowLayout) -> usize {
+    stale_row_size(layout)
 }
 
-/// The metrics of one category panel at `layout` (`HomeScreen.svelte` `.carousel`).
-pub fn panel_metrics(layout: WindowLayout) -> PanelMetrics {
-    let root = interface_font_size(layout) as f32;
-    match layout {
-        WindowLayout::Columns3 => PanelMetrics {
-            padding_top: 0.625 * root,
-            padding_x: 0.75 * root,
-            padding_bottom: 0.75 * root,
-            margin_first: 0.625 * root,
-            margin_following: 0.875 * root,
-            margin_after_note: 1.0 * root,
-        },
-        WindowLayout::Auto => PanelMetrics {
-            padding_top: 0.35 * root,
-            padding_x: 0.75 * root,
-            padding_bottom: 0.45 * root,
-            margin_first: 0.5 * root,
-            margin_following: 1.15 * root,
-            margin_after_note: 1.0 * root,
-        },
-    }
+/// The V2 empty-library plate (board 10, "Biblioteca vacía"): the illustration, the title, the note
+/// and the one loud "Agregar carpeta" action that routes to Ajustes (S7).
+pub fn empty_library(t: &Translate, on_navigate: &NavigateAction) -> AnyElement {
+    let action_label = t.get("library.emptyAction");
+    let navigate = on_navigate.clone();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .w_full()
+        .py(px(24.0))
+        .px(px(28.0))
+        .text_center()
+        .child(svg().data(ICON_EMPTY_LIBRARY).w(px(168.0)).h(px(132.0)))
+        .child(
+            div()
+                .mt(px(8.0))
+                .font_family(theme::FONT_DISPLAY)
+                .font_weight(theme::weight_regular())
+                .text_size(px(27.0))
+                .line_height(px(31.0))
+                .text_color(theme::fg())
+                .child(SharedString::from(t.get("library.emptyTitle"))),
+        )
+        .child(
+            div()
+                .mt(px(10.0))
+                .max_w(px(310.0))
+                .text_size(theme::text_sm())
+                .line_height(px(20.2))
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(t.get("library.emptyBody"))),
+        )
+        .child(
+            div()
+                .id("empty-add-folder")
+                .mt(px(18.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(16.0))
+                .py(px(9.0))
+                .rounded(theme::r_sm())
+                .bg(theme::fg())
+                .text_color(theme::fg_on_loud())
+                .text_size(theme::text_sm())
+                .font_weight(theme::weight_semibold())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::primary_hover()))
+                .aria_label(SharedString::from(action_label.clone()))
+                .on_click(move |_event, window, cx| {
+                    navigate(Screen::Settings, window, cx);
+                })
+                .child(
+                    svg()
+                        .data(ICON_PLUS)
+                        .size(px(16.0))
+                        .text_color(theme::fg_on_loud()),
+                )
+                .child(SharedString::from(action_label)),
+        )
+        .into_any_element()
 }
 
-/// The scroll handle each carousel keeps, so its arrows and the strip itself share one offset.
-pub struct CarouselScrollers {
-    handles: [ScrollHandle; 3],
+/// The shell state Inicio draws from for a frame.
+pub struct HomeView<'a> {
+    pub entries: &'a [LibraryEntry],
+    pub sections: &'a [(HomeCategory, Vec<LibraryEntry>)],
+    pub in_flight: bool,
+    pub error: Option<&'a FailureReason>,
+    pub layout: WindowLayout,
+    pub window_width: Option<f64>,
+    /// The instant the sections were measured against, so the stale ages agree with them.
+    pub now: i64,
+    pub t: Translate,
+    pub covers: &'a CoverCache,
+    pub on_open_document: &'a CardAction,
+    pub on_open_folder: &'a CardAction,
+    pub on_edit_document: &'a CardAction,
+    pub on_navigate: &'a NavigateAction,
 }
 
-impl CarouselScrollers {
-    pub fn new() -> Self {
-        Self {
-            handles: [
-                ScrollHandle::new(),
-                ScrollHandle::new(),
-                ScrollHandle::new(),
-            ],
-        }
-    }
-
-    pub fn get(&self, category: HomeCategory) -> &ScrollHandle {
-        let index = HOME_CATEGORIES
-            .iter()
-            .position(|candidate| *candidate == category)
-            .unwrap_or(0);
-        &self.handles[index]
-    }
+/// The screen's title in the display face.
+fn heading(label: String) -> impl IntoElement {
+    div()
+        .font_family(theme::FONT_DISPLAY)
+        .font_weight(theme::weight_regular())
+        .text_size(theme::display())
+        .line_height(px(33.0))
+        .text_color(theme::fg())
+        .child(SharedString::from(label))
 }
 
-impl Default for CarouselScrollers {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn state_line(text: String, is_error: bool) -> Div {
+/// One of the screen's state sentences: muted, or the danger colour for the listing's failure.
+fn state_line(text: String, is_error: bool) -> impl IntoElement {
     div()
         .mt(px(16.0))
         .text_size(theme::text_base())
@@ -121,26 +147,278 @@ fn state_line(text: String, is_error: bool) -> Div {
         .child(SharedString::from(text))
 }
 
-/// The shell state Inicio draws from for a frame.
-pub struct HomeView<'a> {
-    pub entries: &'a [LibraryEntry],
-    pub sections: &'a [(HomeCategory, Vec<LibraryEntry>)],
-    pub in_flight: bool,
-    pub error: Option<&'a FailureReason>,
-    pub layout: WindowLayout,
-    pub window_width: Option<f64>,
-    pub t: Translate,
-    pub scrollers: &'a CarouselScrollers,
-    pub covers: &'a CoverCache,
-    pub on_open_document: &'a CardAction,
-    pub on_open_folder: &'a CardAction,
-    pub on_edit_document: &'a CardAction,
-    pub on_open_category: &'a CategoryAction,
-    pub on_navigate: &'a NavigateAction,
+/// The small uppercase section label, its hairline rule and, when asked, its count (boards 01–02).
+fn section_header(label: String, count: Option<usize>, margin_top: f32) -> impl IntoElement {
+    let count = count.map(|value| value.to_string()).unwrap_or_default();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .mt(px(margin_top))
+        .mb(px(12.0))
+        .w_full()
+        .child(
+            div()
+                .text_size(theme::text_xs())
+                .font_weight(theme::weight_medium())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(label.to_uppercase())),
+        )
+        .child(div().flex_1().h(px(1.0)).bg(theme::line()))
+        .child(
+            div()
+                .text_size(theme::text_xs())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(count)),
+        )
 }
 
-/// Renders Inicio: its heading, the listing's states, the first-run note when there is nothing to show,
-/// and the three category panels.
+/// The "Seguir leyendo" hero: the cover with its progress line and the one loud way to continue.
+fn hero_block(
+    hero: &HomeHero,
+    layout: WindowLayout,
+    t: &Translate,
+    covers: &CoverCache,
+    on_open_document: &CardAction,
+) -> impl IntoElement {
+    let wide = layout == WindowLayout::Auto;
+    let art_width = if wide { 220.0 } else { 168.0 };
+    let title = display_title(&hero.entry).to_string();
+    let authors = describe_authors(&hero.entry.authors, t);
+    let resume_label = t.get("library.continueResume");
+    let open = on_open_document.clone();
+    let entry = hero.entry.clone();
+
+    let mut facts = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(14.0))
+        .mt(px(2.0))
+        .child(
+            div()
+                .text_size(theme::text_xs())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(hero.percent.clone())),
+        );
+    if let Some(pages) = hero.pages.clone() {
+        facts = facts.child(
+            div()
+                .text_size(theme::text_xs())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(pages)),
+        );
+    }
+
+    let mut info = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(theme::text_xs())
+                .font_weight(theme::weight_medium())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(t.get("library.continue").to_uppercase())),
+        )
+        .child(
+            div()
+                .font_family(theme::FONT_DISPLAY)
+                .font_weight(theme::weight_regular())
+                .text_size(if wide { px(34.0) } else { px(26.0) })
+                .line_height(if wide { px(38.0) } else { px(29.0) })
+                .text_color(theme::fg())
+                .child(SharedString::from(title.clone())),
+        );
+    if let Some(authors) = authors {
+        info = info.child(
+            div()
+                .text_size(theme::text_sm())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(authors)),
+        );
+    }
+    info = info.child(facts).child(
+        div()
+            .id("home-hero-continue")
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .mt(px(2.0))
+            .px(px(16.0))
+            .py(px(9.0))
+            .rounded(theme::r_sm())
+            .bg(theme::fg())
+            .text_color(theme::fg_on_loud())
+            .text_size(theme::text_sm())
+            .font_weight(theme::weight_semibold())
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::primary_hover()))
+            .aria_label(SharedString::from(format!("{resume_label}: {title}")))
+            .on_click(move |_event, window, cx| open(&entry, window, cx))
+            .child(SharedString::from(resume_label)),
+    );
+
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(if wide { px(40.0) } else { px(24.0) })
+        .w_full()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(8.0))
+                .w(px(art_width))
+                .child(book_card::cover_frame(&hero.entry, t, covers))
+                .child(book_card::progress_bar(hero.fraction)),
+        )
+        .child(info)
+}
+
+/// The "Sin abrir hace mucho" hairline list: title, author, age in days and a quiet "Abrir".
+fn stale_section(
+    items: &[LibraryEntry],
+    layout: WindowLayout,
+    now: i64,
+    in_band: bool,
+    t: &Translate,
+    on_open_document: &CardAction,
+) -> impl IntoElement {
+    let shown = &items[..stale_rows(layout).min(items.len())];
+    let mut list = div().flex().flex_col().w_full();
+
+    for item in shown {
+        let title = display_title(item).to_string();
+        let authors = describe_authors(&item.authors, t);
+        let when = describe_stale_when(item, now, t);
+        let open = on_open_document.clone();
+        let entry = item.clone();
+        let open_label = t.get("home.stale.open");
+
+        let mut row = div()
+            .id(SharedString::from(format!("home-stale-{}", item.id)))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(16.0))
+            .w_full()
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(theme::text_sm())
+                    .font_weight(theme::weight_medium())
+                    .text_color(theme::fg())
+                    .child(SharedString::from(title.clone())),
+            );
+        if let Some(authors) = authors {
+            row = row.child(
+                div()
+                    .whitespace_nowrap()
+                    .text_size(theme::text_xs())
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(authors)),
+            );
+        }
+        if let Some(when) = when {
+            row = row.child(
+                div()
+                    .whitespace_nowrap()
+                    .text_size(theme::text_xs())
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(when)),
+            );
+        }
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("home-stale-open-{}", item.id)))
+                .flex_none()
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(theme::r_sm())
+                .text_size(theme::text_sm())
+                .text_color(theme::fg_muted())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+                .aria_label(SharedString::from(
+                    t.with("card.openDocument", &[("title", &title)]),
+                ))
+                .on_click(move |_event, window, cx| open(&entry, window, cx))
+                .child(SharedString::from(open_label)),
+        );
+        list = list.child(row);
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w(px(0.0))
+        .child(section_header(
+            t.get("home.stale.title"),
+            None,
+            if in_band { 22.0 } else { 26.0 },
+        ))
+        .child(list)
+}
+
+/// The note a library with documents but no reading records shows instead of invented sections.
+fn no_records_note(t: &Translate, on_navigate: &NavigateAction) -> impl IntoElement {
+    let navigate = on_navigate.clone();
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .mt(px(22.0))
+        .child(
+            div()
+                .text_size(theme::text_base())
+                .font_weight(theme::weight_medium())
+                .text_color(theme::fg())
+                .child(SharedString::from(t.get("home.firstRun.noRecords.title"))),
+        )
+        .child(
+            div()
+                .max_w(px(520.0))
+                .text_size(theme::text_sm())
+                .line_height(px(18.9))
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(t.get("home.firstRun.noRecords.body"))),
+        )
+        .child(
+            div()
+                .id("home-no-records-action")
+                .mt(px(4.0))
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(theme::r_sm())
+                .text_size(theme::text_sm())
+                .text_color(theme::fg_muted())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+                .on_click(move |_event, window, cx| {
+                    navigate(Screen::Library, window, cx);
+                })
+                .child(SharedString::from(t.get("home.firstRun.noRecords.action"))),
+        )
+}
+
+/// Renders Inicio: its heading, its states, the hero, the two card rows and the stale list.
 pub fn render(view: HomeView<'_>) -> AnyElement {
     let HomeView {
         entries,
@@ -149,13 +427,12 @@ pub fn render(view: HomeView<'_>) -> AnyElement {
         error,
         layout,
         window_width,
+        now,
         t,
-        scrollers,
         covers,
         on_open_document,
         on_open_folder,
         on_edit_document,
-        on_open_category,
         on_navigate,
     } = view;
     let card_actions = CardActions {
@@ -163,18 +440,14 @@ pub fn render(view: HomeView<'_>) -> AnyElement {
         open_folder: on_open_folder,
         edit_document: on_edit_document,
     };
-    let mut root = div().flex().flex_col().w_full().child(
-        div()
-            .font_family(theme::FONT_DISPLAY)
-            .font_weight(theme::weight_regular())
-            .text_size(theme::display())
-            .line_height(px(33.0))
-            .text_color(theme::fg())
-            .child(SharedString::from(t.get("home.heading"))),
-    );
+    let root = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .child(heading(t.get("home.heading")));
 
-    let view = library_view(entries, in_flight);
-    if view == LibraryView::Loading {
+    let state = library_view(entries, in_flight);
+    if state == LibraryView::Loading {
         return root
             .child(state_line(t.get("library.loading"), false))
             .into_any_element();
@@ -184,223 +457,120 @@ pub fn render(view: HomeView<'_>) -> AnyElement {
         let line = t.with("library.error", &[("message", &message)]);
         return root.child(state_line(line, true)).into_any_element();
     }
+    if entries.is_empty() {
+        return root
+            .child(empty_library(&t, on_navigate))
+            .into_any_element();
+    }
 
-    let nothing_to_show = sections.iter().all(|(_, items)| items.is_empty());
-    let show_first_run = !in_flight && nothing_to_show;
-    if show_first_run {
-        let empty_library = entries.is_empty();
-        let (title_key, body_key, action_key, target) = if empty_library {
-            (
-                "home.firstRun.emptyLibrary.title",
-                "home.firstRun.emptyLibrary.body",
-                "home.firstRun.emptyLibrary.action",
-                Screen::Settings,
-            )
-        } else {
-            (
-                "home.firstRun.noRecords.title",
-                "home.firstRun.noRecords.body",
-                "home.firstRun.noRecords.action",
-                Screen::Library,
-            )
-        };
-        let navigate = on_navigate.clone();
+    let section_items = |category: HomeCategory| -> &[LibraryEntry] {
+        sections
+            .iter()
+            .find(|(candidate, _)| *candidate == category)
+            .map(|(_, items)| items.as_slice())
+            .unwrap_or(&[])
+    };
+    let in_progress = section_items(HomeCategory::InProgress);
+    let finished = section_items(HomeCategory::Finished);
+    let stale = section_items(HomeCategory::Stale);
+    let hero = home_hero(entries, now, &t);
+
+    if hero.is_none() && in_progress.is_empty() && finished.is_empty() && stale.is_empty() {
+        return root
+            .child(no_records_note(&t, on_navigate))
+            .into_any_element();
+    }
+
+    let mut root = root;
+    let side_by_side = section_is_side_by_side(layout);
+
+    if side_by_side {
+        if hero.is_some() || !stale.is_empty() {
+            let mut band = div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(48.0))
+                .w_full()
+                .mt(px(22.0))
+                .pb(px(26.0))
+                .border_b_1()
+                .border_color(theme::line());
+            if let Some(hero) = hero.as_ref() {
+                band = band.child(
+                    div()
+                        .flex_grow(1.1)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(0.0))
+                        .min_w(px(0.0))
+                        .child(hero_block(hero, layout, &t, covers, on_open_document)),
+                );
+            }
+            if !stale.is_empty() {
+                band = band.child(
+                    div()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(0.0))
+                        .min_w(px(0.0))
+                        .child(stale_section(
+                            stale,
+                            layout,
+                            now,
+                            true,
+                            &t,
+                            on_open_document,
+                        )),
+                );
+            }
+            root = root.child(band);
+        }
+    } else if let Some(hero) = hero.as_ref() {
         root = root.child(
             div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(8.0))
-                .mt(px(16.0))
-                .pt(px(13.6))
-                .pb(px(13.6))
-                .pl(px(16.0))
-                .pr(px(16.0))
-                .bg(theme::surface())
-                .border_1()
+                .w_full()
+                .mt(px(22.0))
+                .pb(px(26.0))
+                .border_b_1()
                 .border_color(theme::line())
-                .rounded(theme::r_lg())
-                .child(
-                    div()
-                        .text_size(theme::text_base())
-                        .text_color(theme::fg())
-                        .child(SharedString::from(t.get(title_key))),
-                )
-                .child(
-                    div()
-                        .text_size(theme::text_sm())
-                        .line_height(px(18.85))
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from(t.get(body_key))),
-                )
-                .child(
-                    div()
-                        .id("home-first-run-action")
-                        .px(px(12.8))
-                        .py(px(6.4))
-                        .border_1()
-                        .border_color(theme::line())
-                        .rounded(theme::r_sm())
-                        .bg(theme::surface_1())
-                        .text_size(theme::text_sm())
-                        .text_color(theme::fg())
-                        .cursor_pointer()
-                        .hover(|style| {
-                            style
-                                .bg(theme::surface_2())
-                                .border_color(theme::line_strong())
-                        })
-                        .on_click(
-                            move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                                navigate(target, window, cx)
-                            },
-                        )
-                        .child(SharedString::from(t.get(action_key))),
-                ),
+                .child(hero_block(hero, layout, &t, covers, on_open_document)),
         );
     }
 
-    let metrics = panel_metrics(layout);
-    let strip = strip_geometry(layout, window_width);
-    let tile_width = strip.card_width;
-    let head_gap = head_gap(layout);
-    let full = layout == WindowLayout::Auto;
-    let head_row_gap = if full { 18.0 } else { 12.0 };
-
-    for (index, (category, items)) in sections.iter().enumerate() {
-        let margin_top = if index == 0 {
-            if show_first_run {
-                metrics.margin_after_note
-            } else {
-                metrics.margin_first
-            }
-        } else {
-            metrics.margin_following
-        };
-        let category_value = *category;
-        let title = category_title(category_value, &t);
-        let open = on_open_category.clone();
-        let heading = div().flex_1().min_w(px(0.0)).child(
-            div()
-                .text_size(theme::text_sm())
-                .font_weight(theme::weight_semibold())
-                .line_height(px(16.9))
-                .text_color(theme::fg())
-                .child(SharedString::from(title.clone())),
-        );
-        let pill = div()
-            .id(SharedString::from(format!(
-                "home-more-{}",
-                category.as_str()
-            )))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(theme::space_1())
-            .min_h(px(30.0))
-            .px(theme::space_3())
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded_full()
-            .bg(theme::surface_1())
-            .text_size(theme::text_sm())
-            .font_weight(theme::weight_medium())
-            .line_height(px(13.0))
-            .text_color(theme::fg())
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_2()))
-            .aria_label(SharedString::from(
-                t.with("home.openCategoryLabel", &[("category", &title)]),
-            ))
-            .on_click(
-                move |_event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    open(category_value, window, cx)
-                },
-            )
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .child(SharedString::from(t.get("home.openCategory"))),
-            )
-            .child(
-                svg()
-                    .data(ICON_ARROW_RIGHT)
-                    .size(px(12.0))
-                    .text_color(theme::fg()),
-            );
-
-        let head = div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .justify_between()
-            .gap(px(head_row_gap))
-            .child(heading)
-            .child(pill);
-
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap(px(head_gap))
-            .mt(px(margin_top))
-            .pt(px(metrics.padding_top))
-            .pb(px(metrics.padding_bottom))
-            .pl(px(metrics.padding_x))
-            .pr(px(metrics.padding_x))
-            .border_1()
-            .border_color(theme::line())
-            .rounded(theme::r_panel())
-            .bg(theme::surface())
-            .child(head);
-
+    for (category, id_prefix) in [
+        (HomeCategory::InProgress, "home-in-progress"),
+        (HomeCategory::Finished, "home-finished"),
+    ] {
+        let items = section_items(category);
         if items.is_empty() {
-            panel = panel.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.2))
-                    .w(px(tile_width))
-                    .p(px(7.2))
-                    .bg(theme::surface())
-                    .border_1()
-                    .border_color(theme::line())
-                    .rounded(theme::r_lg())
-                    .child(
-                        div()
-                            .w_full()
-                            .aspect_ratio(9.0 / 11.0)
-                            .border_1()
-                            .border_color(theme::line())
-                            .rounded(theme::r_md())
-                            .bg(theme::surface_1()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_center()
-                            .child(
-                                div()
-                                    .text_size(theme::text_xs())
-                                    .text_color(theme::fg_subtle())
-                                    .child(SharedString::from(t.get("home.categoryEmpty"))),
-                            ),
-                    ),
-            );
-        } else {
-            let id_prefix = format!("home-{}", category.as_str());
-            panel = panel.child(book_grid::render_strip(
-                &id_prefix,
-                items,
-                strip,
+            continue;
+        }
+        root = root
+            .child(section_header(
+                category_title(category, &t),
+                Some(items.len()),
+                26.0,
+            ))
+            .child(book_grid::render_row(
+                id_prefix,
+                section_cards(items, layout),
+                layout,
+                window_width,
                 t,
-                scrollers.get(*category),
                 covers,
                 &card_actions,
             ));
-        }
-        root = root.child(panel);
+    }
+
+    if !side_by_side && !stale.is_empty() {
+        root = root.child(stale_section(
+            stale,
+            layout,
+            now,
+            false,
+            &t,
+            on_open_document,
+        ));
     }
 
     root.into_any_element()
@@ -409,96 +579,49 @@ pub fn render(view: HomeView<'_>) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mirk_library_model::library::{LibraryEntry, Progress};
+    use mirk_ui_model::window::home_row_size;
 
-    #[test]
-    fn states_the_tile_width_each_v2_board_measures() {
-        let windowed = strip_geometry(WindowLayout::Columns3, Some(634.0));
-        assert_eq!(windowed.columns, 3);
-        assert!(
-            (windowed.card_width - 166.933).abs() < 0.02,
-            "{}",
-            windowed.card_width
-        );
-
-        // Full screen has no count: the grid's auto-fill decides seven at 1440 px, and the strip draws
-        // that many tiles inside the panel.
-        let full = strip_geometry(WindowLayout::Auto, Some(1440.0));
-        assert_eq!(full.columns, 7);
-        assert!(
-            (full.card_width - 181.2).abs() < 0.02,
-            "{}",
-            full.card_width
-        );
-    }
-
-    /// The strip's own inner width at a measured window: the window minus the rail, the screen's two
-    /// side paddings, the panel's two side paddings and its hairline border.
-    fn strip_inner_width(layout: WindowLayout, window_width: f32) -> f32 {
-        let metrics = panel_metrics(layout);
-        window_width
-            - theme::RAIL_WIDTH
-            - 2.0 * theme::space_4().as_f32()
-            - 2.0 * metrics.padding_x
-            - 2.0
-    }
-
-    #[test]
-    fn a_carousel_strip_shows_the_grids_own_column_count() {
-        let cases = [
-            (WindowLayout::Columns3, 634.0_f32),
-            (WindowLayout::Auto, 1440.0),
-            (WindowLayout::Auto, 634.0),
-        ];
-        for (layout, window) in cases {
-            let strip = strip_geometry(layout, Some(window as f64));
-            let inner = strip_inner_width(layout, window);
-            // The tolerance keeps a float that lands just under the exact count from flooring down.
-            let visible =
-                ((inner + strip.gap) / (strip.card_width + strip.gap) + 0.001).floor() as usize;
-            let columns = book_grid::grid_geometry(layout, Some(window as f64)).columns;
-            assert_eq!(
-                visible, columns,
-                "{layout:?} at {window} px: {visible} tiles of {} px fit the strip, the grid has {columns} columns",
-                strip.card_width
-            );
-            assert_eq!(strip.columns, columns, "{layout:?} at {window} px");
+    fn entry(id: i64) -> LibraryEntry {
+        LibraryEntry {
+            id,
+            path: format!("/library/{id}.pdf"),
+            title: format!("Document {id}"),
+            user_title: None,
+            authors: Vec::new(),
+            reader_authors: Vec::new(),
+            pages: Some(10),
+            progress: Some(Progress {
+                page: 1,
+                total: Some(10),
+                source: "native".to_string(),
+                confidence: "exact".to_string(),
+                recorded_at: None,
+                read_at: None,
+            }),
+            cover_page: None,
+            cover_image: None,
+            cover_source: None,
         }
     }
 
     #[test]
-    fn states_the_head_to_strip_air_each_board_measures() {
-        assert_eq!(head_gap(WindowLayout::Columns3), 12.0);
-        assert_eq!(head_gap(WindowLayout::Auto), 8.0);
+    fn shows_one_board_row_of_a_section_and_caps_the_rest() {
+        let long: Vec<LibraryEntry> = (0..9).map(entry).collect();
+        assert_eq!(home_row_size(WindowLayout::Columns3), 3);
+        assert_eq!(section_cards(&long, WindowLayout::Columns3).len(), 3);
+        assert_eq!(section_cards(&long, WindowLayout::Auto).len(), 7);
+
+        let short: Vec<LibraryEntry> = (0..2).map(entry).collect();
+        assert_eq!(section_cards(&short, WindowLayout::Auto).len(), 2);
+        assert_eq!(section_cards(&short, WindowLayout::Columns3).len(), 2);
     }
 
     #[test]
-    fn draws_the_panel_padding_and_margins_each_board_measures() {
-        let windowed = panel_metrics(WindowLayout::Columns3);
-        assert_eq!(windowed.padding_top, 10.0);
-        assert_eq!(windowed.padding_x, 12.0);
-        assert_eq!(windowed.padding_bottom, 12.0);
-        assert_eq!(windowed.margin_first, 10.0);
-        assert_eq!(windowed.margin_following, 14.0);
-        assert_eq!(windowed.margin_after_note, 16.0);
-
-        let full = panel_metrics(WindowLayout::Auto);
-        for (actual, expected) in [
-            (full.padding_top, 5.6),
-            (full.padding_x, 12.0),
-            (full.padding_bottom, 7.2),
-            (full.margin_first, 8.0),
-            (full.margin_following, 18.4),
-            (full.margin_after_note, 16.0),
-        ] {
-            assert!((actual - expected).abs() < 0.01, "{actual} vs {expected}");
-        }
-    }
-
-    #[test]
-    fn a_carousel_scroller_answers_each_category_with_its_own_handle() {
-        let scrollers = CarouselScrollers::new();
-        for category in HOME_CATEGORIES {
-            assert_eq!(scrollers.get(category).offset().x, px(0.0));
-        }
+    fn puts_the_stale_list_beside_the_hero_only_in_the_maximized_window() {
+        assert!(!section_is_side_by_side(WindowLayout::Columns3));
+        assert!(section_is_side_by_side(WindowLayout::Auto));
+        assert_eq!(stale_rows(WindowLayout::Columns3), 3);
+        assert_eq!(stale_rows(WindowLayout::Auto), 4);
     }
 }

@@ -1,46 +1,41 @@
-//! The grid and strip arrangements cards are drawn in (`BookGrid.svelte`).
+//! The V2 card grids: three columns windowed, seven maximized (S7, boards 01–04).
+//!
+//! The old carousels and their arrows are gone: Inicio draws one row per section with a card count
+//! capped at the board's row, and Biblioteca draws the wrapping grid. Both read their geometry from
+//! the one place a row is measured ([`grid_geometry`]), so a section row and the library grid cannot
+//! disagree about how wide a card is or how many fit.
 
-use gpui::{div, point, prelude::*, px, svg, App, ScrollHandle, SharedString, Window};
+use gpui::{div, prelude::*, px};
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
-use mirk_ui_model::window::{grid_card_minimum, grid_columns, interface_font_size, WindowLayout};
+use mirk_ui_model::window::{grid_card_minimum, grid_columns, screen_padding, WindowLayout};
 
 use crate::book_card::{self, CardActions};
 use crate::covers::CoverCache;
-use crate::theme;
-
-const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
-const ICON_NEXT: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
-
-/// How many tiles a carousel shows before it stops (R16).
-pub const CAROUSEL_TILES: usize = 10;
-
-/// The cards a strip or a full grid draws.
-pub fn visible_entries(entries: &[LibraryEntry], carousel: bool) -> &[LibraryEntry] {
-    if carousel {
-        &entries[..entries.len().min(CAROUSEL_TILES)]
-    } else {
-        entries
-    }
-}
 
 /// The columns and card width for a full list at one layout and measured window width.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct GridGeometry {
     pub columns: usize,
     pub gap: f32,
+    pub row_gap: f32,
     pub card_width: f32,
 }
 
-/// The usable content width, the column count a row holds and the gap between cards.
+/// The usable content width, the column count a row holds and the gaps between cards.
 ///
-/// The one place the row's measurement is decided: [`grid_geometry`] and [`strip_geometry`] both
-/// read it, so a carousel cannot disagree with Biblioteca about how many columns a layout has.
+/// The board's measure: the window minus the permanent rail and the screen's own side padding
+/// ([`screen_padding`]), with a 16 px column gap windowed and 20 px maximized (boards 03 and 04).
+/// The windowed layout names its three columns; the maximized one fills against the model's own card
+/// minimum.
 fn row_geometry(layout: WindowLayout, window_width: Option<f64>) -> (f32, usize, f32) {
     let width = window_width.unwrap_or(634.0).max(0.0) as f32;
-    let available = (width - theme::RAIL_WIDTH - 2.0 * theme::space_4().as_f32()).max(0.0);
-    let root = interface_font_size(layout) as f32;
-    let gap = 0.6 * root;
+    let padding = screen_padding(layout) as f32;
+    let available = (width - crate::theme::RAIL_WIDTH - 2.0 * padding).max(0.0);
+    let gap = match layout {
+        WindowLayout::Columns3 => 16.0,
+        WindowLayout::Auto => 20.0,
+    };
     let columns = match grid_columns(layout) {
         "3" => 3,
         _ => {
@@ -57,36 +52,23 @@ fn row_card_width(available: f32, columns: usize, gap: f32) -> f32 {
     ((available - gap * (columns.saturating_sub(1)) as f32) / columns as f32).max(0.0)
 }
 
-/// Computes the full-list grid for a layout: the exact presets name their count, and full screen
-/// fills against the model's own card minimum (`grid_card_minimum`) over the measured column width.
+/// Computes the grid for a layout: the windowed layout names three columns and the maximized one
+/// auto-fills against the model's card minimum over the measured content width.
 pub fn grid_geometry(layout: WindowLayout, window_width: Option<f64>) -> GridGeometry {
     let (available, columns, gap) = row_geometry(layout, window_width);
+    let row_gap = match layout {
+        WindowLayout::Columns3 => 20.0,
+        WindowLayout::Auto => 28.0,
+    };
     GridGeometry {
         columns,
         gap,
+        row_gap,
         card_width: row_card_width(available, columns, gap),
     }
 }
 
-/// The geometry a carousel's strip shows at one layout and measured window width (T21, S2).
-///
-/// A strip is a row of the grid's own columns inside a section panel, so it keeps the grid's column
-/// count and gap and only the tile width shrinks to the panel's inner width: `inset` is what the
-/// panel takes from the row on both sides (its side paddings and hairline border). Exactly `columns`
-/// tiles therefore fill the strip, the same count Biblioteca draws in a row at that layout — before
-/// this the strip used a fixed tile size that fit one more work (three at two per row, four at three,
-/// five and a half at four).
-pub fn strip_geometry(layout: WindowLayout, window_width: Option<f64>, inset: f32) -> GridGeometry {
-    let (available, columns, gap) = row_geometry(layout, window_width);
-    let inner = (available - inset).max(0.0);
-    GridGeometry {
-        columns,
-        gap,
-        card_width: row_card_width(inner, columns, gap),
-    }
-}
-
-/// The wrapping grid a category's full list draws.
+/// The wrapping grid Biblioteca and one category's list draw.
 pub fn render_grid(
     id_prefix: &str,
     entries: &[LibraryEntry],
@@ -102,10 +84,11 @@ pub fn render_grid(
         .flex()
         .flex_row()
         .flex_wrap()
-        .items_stretch()
-        .gap(px(geometry.gap));
+        .items_start()
+        .gap_x(px(geometry.gap))
+        .gap_y(px(geometry.row_gap));
 
-    for entry in visible_entries(entries, false) {
+    for entry in entries {
         grid = grid.child(book_card::render(
             id_prefix,
             entry,
@@ -118,208 +101,41 @@ pub fn render_grid(
     grid
 }
 
-/// The sideways-scrolling strip a carousel draws, with its two arrows.
-pub fn render_strip(
+/// One section row on Inicio: the cards the section already capped to one board row, on one line (S7).
+pub fn render_row(
     id_prefix: &str,
     entries: &[LibraryEntry],
-    geometry: GridGeometry,
+    layout: WindowLayout,
+    window_width: Option<f64>,
     t: Translate,
-    scroll_handle: &ScrollHandle,
     covers: &CoverCache,
     actions: &CardActions<'_>,
 ) -> impl IntoElement {
-    let tile_width = geometry.card_width;
-    let gap = geometry.gap;
-    let step = tile_width + 12.0;
-    let offset = scroll_handle.offset();
-    let max = scroll_handle.max_offset();
-    let at_start = offset.x >= px(-1.0);
-    let at_end = max.x > px(0.0) && offset.x <= -(max.x - px(1.0));
-    let arrow_top = (tile_width * 11.0 / 9.0 * 0.38).max(0.0);
-
-    let mut strip = div()
-        .id(SharedString::from(format!("{id_prefix}-strip")))
+    let geometry = grid_geometry(layout, window_width);
+    let mut row = div()
         .w_full()
-        .min_w(px(0.0))
         .flex()
         .flex_row()
         .flex_nowrap()
-        .gap(px(gap))
-        .pb(px(5.6))
-        // `overflow_x_hidden`, not `overflow_x_scroll`: the handle still measures and offsets the
-        // row, but gpui only turns the wheel into a scroll delta for an `Overflow::Scroll` axis, so
-        // the carousel moves by its arrows alone and a wheel over it scrolls the page instead.
-        .overflow_x_hidden()
-        .track_scroll(scroll_handle);
+        .items_start()
+        .gap_x(px(geometry.gap));
 
-    for entry in visible_entries(entries, true) {
-        strip = strip.child(div().flex_none().w(px(tile_width)).child(book_card::render(
-            id_prefix, entry, t, tile_width, covers, actions,
-        )));
+    for entry in entries {
+        row = row.child(book_card::render(
+            id_prefix,
+            entry,
+            t,
+            geometry.card_width,
+            covers,
+            actions,
+        ));
     }
-
-    let previous = {
-        let handle = scroll_handle.clone();
-        move |_event: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
-            cx.stop_propagation();
-            let offset = handle.offset();
-            if offset.x >= px(-1.0) {
-                return;
-            }
-            let max = handle.max_offset();
-            let next = (offset.x + px(step)).clamp(-max.x, px(0.0));
-            if next != offset.x {
-                handle.set_offset(point(next, offset.y));
-                // A click handler runs outside paint, so `window.current_view()` would panic here
-                // (gpui 0.3 asserts it is only read during layout/prepaint/paint). Asking the
-                // application to redraw is the plain-handler way to repaint after `set_offset`,
-                // which only writes the offset and notifies nobody.
-                cx.refresh_windows();
-            }
-        }
-    };
-    let next = {
-        let handle = scroll_handle.clone();
-        move |_event: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
-            cx.stop_propagation();
-            let offset = handle.offset();
-            let max = handle.max_offset();
-            if max.x <= px(0.0) {
-                return;
-            }
-            let next = (offset.x - px(step)).clamp(-max.x, px(0.0));
-            if next != offset.x {
-                handle.set_offset(point(next, offset.y));
-                cx.refresh_windows();
-            }
-        }
-    };
-
-    // An arrow is only interactive while it can move the row: at either end it is drawn as a
-    // plain faded circle with no hitbox, so it cannot swallow clicks meant for the card underneath
-    // it. While it is live it occludes the card behind it — gpui hit-tests through a plain
-    // (unoccluded) element, which is how a click on the arrow used to open the document behind.
-    let previous_arrow = if at_start {
-        div()
-            .absolute()
-            .top(px(arrow_top))
-            .left(px(-5.6))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(29.6))
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded_full()
-            .bg(theme::carousel_arrow_bg())
-            .opacity(0.0)
-            .child(svg().data(ICON_PREV).size(px(14.0)).text_color(theme::fg()))
-            .into_any_element()
-    } else {
-        div()
-            .id(SharedString::from(format!("{id_prefix}-previous")))
-            .occlude()
-            .absolute()
-            .top(px(arrow_top))
-            .left(px(-5.6))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(29.6))
-            .p_0()
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded_full()
-            .bg(theme::carousel_arrow_bg())
-            .text_color(theme::fg())
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_2()))
-            .aria_label(SharedString::from(t.get("home.carouselPrevious")))
-            .on_click(previous)
-            .child(svg().data(ICON_PREV).size(px(14.0)).text_color(theme::fg()))
-            .into_any_element()
-    };
-    let next_arrow = if at_end || max.x <= px(0.0) {
-        div()
-            .absolute()
-            .top(px(arrow_top))
-            .right(px(-5.6))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(29.6))
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded_full()
-            .bg(theme::carousel_arrow_bg())
-            .opacity(0.0)
-            .child(svg().data(ICON_NEXT).size(px(14.0)).text_color(theme::fg()))
-            .into_any_element()
-    } else {
-        div()
-            .id(SharedString::from(format!("{id_prefix}-next")))
-            .occlude()
-            .absolute()
-            .top(px(arrow_top))
-            .right(px(-5.6))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(29.6))
-            .p_0()
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded_full()
-            .bg(theme::carousel_arrow_bg())
-            .text_color(theme::fg())
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_2()))
-            .aria_label(SharedString::from(t.get("home.carouselNext")))
-            .on_click(next)
-            .child(svg().data(ICON_NEXT).size(px(14.0)).text_color(theme::fg()))
-            .into_any_element()
-    };
-
-    div()
-        .relative()
-        .w_full()
-        .child(strip)
-        .child(previous_arrow)
-        .child(next_arrow)
+    row
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirk_library_model::library::LibraryEntry;
-
-    fn entries(count: usize) -> Vec<LibraryEntry> {
-        (0..count)
-            .map(|index| LibraryEntry {
-                id: index as i64 + 1,
-                path: format!("/library/{index}.pdf"),
-                title: format!("Document {index}"),
-                user_title: None,
-                authors: Vec::new(),
-                reader_authors: Vec::new(),
-                pages: Some(10),
-                progress: None,
-                cover_page: None,
-                cover_image: None,
-                cover_source: None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn caps_a_carousel_at_ten_tiles_and_never_a_full_list() {
-        let all = entries(25);
-        assert_eq!(visible_entries(&all, true).len(), CAROUSEL_TILES);
-        assert_eq!(visible_entries(&all, false).len(), 25);
-        let short = entries(4);
-        assert_eq!(visible_entries(&short, true).len(), 4);
-    }
-
     #[test]
     fn honours_the_windowed_three_column_count_and_auto_fills_seven_at_1440() {
         assert_eq!(
@@ -327,53 +143,29 @@ mod tests {
             3
         );
         assert_eq!(grid_geometry(WindowLayout::Auto, Some(1440.0)).columns, 7);
-        assert_eq!(grid_geometry(WindowLayout::Auto, Some(634.0)).columns, 3);
     }
 
     #[test]
     fn the_card_fills_the_row_it_draws_with_the_boards_gap() {
-        // 634 px window minus the 56 px rail and two 16 px paddings: 546 px, two 9.6 px gaps,
-        // over three cards.
-        let geometry = grid_geometry(WindowLayout::Columns3, Some(634.0));
-        assert!((geometry.gap - 9.6).abs() < 0.01);
-        assert!((geometry.card_width - 175.6).abs() < 0.01);
-    }
+        // 634 px window minus the 56 px rail and two 24 px paddings: 530 px, two 16 px gaps, over
+        // three cards (board 03).
+        let windowed = grid_geometry(WindowLayout::Columns3, Some(634.0));
+        assert!((windowed.gap - 16.0).abs() < 0.01);
+        assert!((windowed.row_gap - 20.0).abs() < 0.01);
+        assert!((windowed.card_width - 166.0).abs() < 0.01);
 
-    #[test]
-    fn full_screen_auto_fills_against_the_cards_minimum_width() {
-        // 1440 px work area minus the rail and paddings: 1352 px usable, seven columns.
+        // 1440 px work area minus the rail and two 48 px paddings: 1288 px, six 20 px gaps, over
+        // seven cards (board 04).
         let wide = grid_geometry(WindowLayout::Auto, Some(1440.0));
         assert_eq!(wide.columns, 7);
-        assert!((wide.gap - 9.6).abs() < 0.01);
-        assert!((wide.card_width - 184.914).abs() < 0.02);
-
-        // The 634 px window still fits three card columns when maximized.
-        let narrow = grid_geometry(WindowLayout::Auto, Some(634.0));
-        assert_eq!(narrow.columns, 3);
-        assert!((narrow.card_width - 175.6).abs() < 0.01);
+        assert!((wide.gap - 20.0).abs() < 0.01);
+        assert!((wide.row_gap - 28.0).abs() < 0.01);
+        assert!((wide.card_width - 166.857).abs() < 0.02);
     }
 
     #[test]
     fn at_least_one_column_fits_when_the_window_is_unmeasured_or_tiny() {
         assert_eq!(grid_geometry(WindowLayout::Columns3, None).columns, 3);
         assert!(grid_geometry(WindowLayout::Auto, Some(200.0)).columns >= 1);
-    }
-
-    #[test]
-    fn a_strip_takes_the_grids_columns_and_shrinks_only_to_the_panels_width() {
-        // Columns3 at 634 px: 546 px of content after the rail, the panel takes its two 12 px paddings
-        // and its two 1 px borders (26), leaving 520 for three tiles and two 9.6 px gaps.
-        let strip = strip_geometry(WindowLayout::Columns3, Some(634.0), 26.0);
-        assert_eq!(strip.columns, 3);
-        assert!((strip.gap - 9.6).abs() < 0.01);
-        assert!((strip.card_width - 166.933).abs() < 0.02);
-
-        let full = grid_geometry(WindowLayout::Columns3, Some(634.0));
-        assert_eq!(strip.columns, full.columns);
-        assert_eq!(strip.gap, full.gap);
-        assert!(
-            strip.card_width < full.card_width,
-            "the panel takes its insets out of the row"
-        );
     }
 }

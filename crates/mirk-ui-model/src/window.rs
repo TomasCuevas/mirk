@@ -150,13 +150,40 @@ pub fn grid_columns(layout: WindowLayout) -> &'static str {
     }
 }
 
-/// The documents a Biblioteca page holds, for a layout (L11 of `odd/tasks/window-layout.md`).
+/// The documents a Biblioteca page holds, for a layout (S7 of `odd/tasks/mirk-v2.md`).
 ///
-/// The windowed three-column page holds twelve; the maximized work area holds fourteen.
+/// Board 03 draws three rows of three cards in the windowed window (`1–9 de 26`) and board 04 draws
+/// two rows of seven in the maximized work area (`1–14 de 26`).
 pub fn library_page_size(layout: WindowLayout) -> usize {
     match layout {
-        WindowLayout::Columns3 => 12,
+        WindowLayout::Columns3 => 9,
         WindowLayout::Auto => 14,
+    }
+}
+
+/// The screen's horizontal padding in CSS pixels, as boards 01–04 draw it.
+///
+/// The windowed boards pad 24 px beside the rail and the maximized boards 48 px.
+pub fn screen_padding(layout: WindowLayout) -> f64 {
+    match layout {
+        WindowLayout::Columns3 => 24.0,
+        WindowLayout::Auto => 48.0,
+    }
+}
+
+/// How many cards one Inicio row shows: three windowed, seven maximized (S7).
+pub fn home_row_size(layout: WindowLayout) -> usize {
+    match layout {
+        WindowLayout::Columns3 => 3,
+        WindowLayout::Auto => 7,
+    }
+}
+
+/// How many documents the "Sin abrir hace mucho" list shows: three windowed, four maximized (S7).
+pub fn stale_row_size(layout: WindowLayout) -> usize {
+    match layout {
+        WindowLayout::Columns3 => 3,
+        WindowLayout::Auto => 4,
     }
 }
 
@@ -535,9 +562,31 @@ mod tests {
     }
 
     #[test]
-    fn sizes_the_library_page_to_the_row_it_draws() {
-        assert_eq!(library_page_size(WindowLayout::Columns3), 12);
+    fn sizes_the_library_page_to_the_rows_the_boards_draw() {
+        // Board 03: three rows of three cards, pager "1–9 de 26".
+        assert_eq!(library_page_size(WindowLayout::Columns3), 9);
+        // Board 04: two rows of seven cards, pager "1–14 de 26".
         assert_eq!(library_page_size(WindowLayout::Auto), 14);
+    }
+
+    #[test]
+    fn pads_the_screen_as_each_board_measures() {
+        assert_eq!(screen_padding(WindowLayout::Columns3), 24.0);
+        assert_eq!(screen_padding(WindowLayout::Auto), 48.0);
+    }
+
+    #[test]
+    fn shows_one_row_of_cards_on_inicio_with_the_board_counts() {
+        // Boards 01 and 02: a full windowed row holds three cards, and a maximized one seven.
+        assert_eq!(home_row_size(WindowLayout::Columns3), 3);
+        assert_eq!(home_row_size(WindowLayout::Auto), 7);
+    }
+
+    #[test]
+    fn lists_three_or_four_stale_documents_per_layout() {
+        // Board 01 draws three stale rows in the windowed stack, board 02 four beside the hero.
+        assert_eq!(stale_row_size(WindowLayout::Columns3), 3);
+        assert_eq!(stale_row_size(WindowLayout::Auto), 4);
     }
 
     #[test]
