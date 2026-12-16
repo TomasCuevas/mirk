@@ -13,7 +13,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, FocusHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
     describe_scan_summary, scan_error_line, scan_failure_line, FailureReason, ScanReport,
@@ -27,7 +27,7 @@ use mirk_ui_model::window::WindowLayout;
 use crate::library_screen::{self, WindowAction};
 use crate::modal::{Modal, ModalSize};
 use crate::settings_screen::{back_button, heading};
-use crate::text_input::{self, FieldKeyAction};
+use crate::text_input::{self, FieldInput, FieldKeyAction, FieldLink, FieldPointerAction, FieldState};
 use crate::theme;
 
 /// The two-column breakpoint the Svelte screen's `@media (min-width: 52rem)` names: 832 CSS pixels.
@@ -193,6 +193,10 @@ pub fn scope_line(folder: &WatchedFolder, t: &Translate) -> String {
 pub struct SettingsLibraryState {
     /// The folder path typed in the manual route.
     pub folder: String,
+    /// The folder field's caret and selection (T15).
+    pub folder_edit: FieldState,
+    /// The folder field's text-input adapter (T15).
+    pub folder_input: Entity<FieldInput>,
     /// Whether the manual route's field is disclosed.
     pub manual_open: bool,
     /// True while a scan is running.
@@ -213,16 +217,20 @@ pub struct SettingsLibraryState {
 
 impl SettingsLibraryState {
     /// The screen as it opens: no path typed, the manual route closed, nothing read or asked yet.
-    pub fn new(cx: &App) -> Self {
+    pub fn new(cx: &mut App, link: FieldLink) -> Self {
+        let folder_focus = cx.focus_handle();
+        let folder_input = cx.new(|_| FieldInput::new(link, folder_focus.clone()));
         Self {
             folder: String::new(),
+            folder_edit: FieldState::new(),
+            folder_input,
             manual_open: false,
             scanning: false,
             scan_report: None,
             scan_error: None,
             removal: None,
             refusal: None,
-            folder_focus: cx.focus_handle(),
+            folder_focus,
             modal_focus: cx.focus_handle(),
         }
     }
@@ -252,6 +260,8 @@ pub struct SettingsLibraryActions {
     pub folder_focus: WindowAction,
     /// One keystroke in the manual folder field.
     pub folder_key: FieldKeyAction,
+    /// One pointer gesture in the manual folder field.
+    pub folder_pointer: FieldPointerAction,
 }
 
 /// Renders Ajustes → Biblioteca over the shell's folders and this screen's own controls.
@@ -586,12 +596,16 @@ fn scan_panel(
             div().w_full().child(text_input::render_field(
                 SharedString::from("settings-scan-folder"),
                 &state.folder,
+                &state.folder_edit,
+                &state.folder_input,
                 Some(&placeholder),
                 SharedString::from(label),
                 &state.folder_focus,
                 state.folder_focus.is_focused(window),
+                text_input::FieldLook::Standard,
                 actions.folder_focus.clone(),
                 actions.folder_key.clone(),
+                actions.folder_pointer.clone(),
             )),
         );
     }

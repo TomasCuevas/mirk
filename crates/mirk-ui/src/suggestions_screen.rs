@@ -13,7 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, SharedString, Window, div, prelude::*, px, relative, svg,
+    AnyElement, App, Entity, FocusHandle, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    relative, svg,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{LibraryPage, paginate};
@@ -26,8 +27,9 @@ use mirk_ui_model::window::{WindowLayout, interface_font_size, library_page_size
 
 use crate::book_grid;
 use crate::library_screen::{self, WindowAction};
+use crate::popover::PopoverKey;
 use crate::suggestion_cover::{self, CoverPreview};
-use crate::text_input::{self, FieldKeyAction};
+use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
 
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/arrow_left.svg");
@@ -166,6 +168,16 @@ pub struct SuggestionsState {
     pub sort_open: bool,
     /// The search field's focus handle.
     pub search_focus: FocusHandle,
+    /// The search field's caret and selection (T15).
+    pub search_edit: FieldState,
+    /// The search field's text-input adapter (T15).
+    pub search_input: Entity<FieldInput>,
+    /// The order the open selector's arrows are on (T15).
+    pub sort_highlight: Option<usize>,
+    /// The open order selector's own focus handle, so its arrows and Escape reach it (T15).
+    pub sort_focus: FocusHandle,
+    /// Keeps the open order selector's highlighted option scrolled into view (T15).
+    pub sort_scroll: ScrollHandle,
     /// One answered preview per document path; a path that is absent has not answered yet.
     pub covers: HashMap<String, CoverPreview>,
     /// The paths whose preview has been asked for and not answered yet, so it is asked only once.
@@ -174,11 +186,18 @@ pub struct SuggestionsState {
 
 impl SuggestionsState {
     /// The screen as it opens, with a focus handle for its search field and no previews asked.
-    pub fn new(cx: &App) -> Self {
+    pub fn new(cx: &mut App, link: text_input::FieldLink) -> Self {
+        let search_focus = cx.focus_handle();
+        let search_input = cx.new(|_| FieldInput::new(link, search_focus.clone()));
         Self {
             controls: SuggestionsControls::new(),
             sort_open: false,
-            search_focus: cx.focus_handle(),
+            search_focus,
+            search_edit: FieldState::new(),
+            search_input,
+            sort_highlight: None,
+            sort_focus: cx.focus_handle(),
+            sort_scroll: ScrollHandle::new(),
             covers: HashMap::new(),
             cover_requests: HashSet::new(),
         }
@@ -188,7 +207,9 @@ impl SuggestionsState {
     /// because they are a fact about the documents and not about the reader's controls (L60).
     pub fn reset(&mut self) {
         self.controls.reset();
+        self.search_edit.reset();
         self.sort_open = false;
+        self.sort_highlight = None;
     }
 }
 
@@ -204,6 +225,10 @@ pub struct SuggestionsActions {
     pub search_focus: WindowAction,
     /// One keystroke in the search field.
     pub search_key: FieldKeyAction,
+    /// One pointer gesture in the search field.
+    pub search_pointer: FieldPointerAction,
+    /// One keystroke in the order selector's open option list.
+    pub sort_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
     /// Toggles the order selector's option list.
     pub toggle_sort: WindowAction,
     /// Chooses one order from the selector.
@@ -411,12 +436,16 @@ fn controls_row(
     let search = text_input::render_field(
         SharedString::from("suggestions-search"),
         &state.controls.query,
+        &state.search_edit,
+        &state.search_input,
         Some(&placeholder),
         SharedString::from(filter_label.clone()),
         &state.search_focus,
         state.search_focus.is_focused(window),
+        text_input::FieldLook::Standard,
         actions.search_focus.clone(),
         actions.search_key.clone(),
+        actions.search_pointer.clone(),
     );
     let mut search_label = div()
         .flex()
@@ -451,9 +480,17 @@ fn controls_row(
         t.get(&format!("suggestions.sort.{}", state.controls.sort.as_str())),
         sort_options,
         state.sort_open,
+        if state.sort_open {
+            state.sort_highlight
+        } else {
+            None
+        },
+        &state.sort_focus,
+        &state.sort_scroll,
         menu_width,
         root,
         Rc::new(move |window, cx| toggle_sort(window, cx)),
+        actions.sort_key.clone(),
         Rc::new(move |value: &str, window, cx| {
             if let Some(key) = SUGGESTION_SORTS
                 .iter()

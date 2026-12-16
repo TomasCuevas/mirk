@@ -9,8 +9,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, FocusHandle, IntoElement, ObjectFit, SharedString, Window,
-    anchored, deferred, div, img, point, prelude::*, px, svg,
+    AnchoredPositionMode, AnyElement, App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle,
+    SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, svg,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
@@ -22,7 +22,10 @@ use mirk_library_model::library::{
 use crate::covers::CoverCache;
 use crate::library_screen::WindowAction;
 use crate::modal::{Modal, ModalSize};
-use crate::text_input::{self, FieldKey, FieldKeyAction};
+use crate::popover::{self, PopoverKey};
+use crate::text_input::{
+    self, FieldInput, FieldKey, FieldKeyAction, FieldLink, FieldPointerAction, FieldState,
+};
 use crate::theme;
 
 const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
@@ -38,12 +41,18 @@ pub struct EditorState {
     pub opened: LibraryEntry,
     /// The title field's draft.
     pub draft: String,
+    /// The title field's caret and selection (T15).
+    pub draft_edit: FieldState,
     /// The author chips, in the reader's order.
     pub author_chips: Vec<String>,
     /// The field where the next author arrives; not the value, so it is empty between names.
     pub author_input: String,
+    /// The author field's caret and selection (T15).
+    pub author_edit: FieldState,
     /// The cover page field's draft, one-based.
     pub cover_page_draft: String,
+    /// The cover page field's caret and selection (T15).
+    pub cover_page_edit: FieldState,
     /// Whether the document has an image of the reader's to remove.
     pub cover_has_image: bool,
     /// Whether that image is the cover in force (R19).
@@ -73,12 +82,15 @@ impl EditorState {
         let title = title_editor(current);
         let authors = author_editor(current);
         let cover = cover_editor(current);
-        Self {
+        let mut state = Self {
             opened: current.clone(),
             draft: title.value.clone(),
+            draft_edit: FieldState::new(),
             author_chips: authors.chips.clone(),
             author_input: String::new(),
+            author_edit: FieldState::new(),
             cover_page_draft: cover.page.clone(),
+            cover_page_edit: FieldState::new(),
             cover_has_image: cover.has_image,
             cover_is_image: cover.source == CoverSource::Image,
             saved_title: title.value,
@@ -89,7 +101,11 @@ impl EditorState {
             suggestions_open: false,
             highlighted: -1,
             restore_open: false,
-        }
+        };
+        // A field that opens with text already in it takes the caret after it, so typing appends.
+        state.draft_edit.jump_to_end(&state.draft);
+        state.cover_page_edit.jump_to_end(&state.cover_page_draft);
+        state
     }
 
     /// The document the editor is about.
@@ -123,6 +139,7 @@ impl EditorState {
         if result.added {
             self.author_chips = result.chips;
             self.author_input.clear();
+            self.author_edit.reset();
         }
     }
 
@@ -140,22 +157,25 @@ impl EditorState {
     /// What one keystroke in the author field does; Enter adds a name and never saves the form.
     pub fn author_key(&mut self, key: &FieldKey, known: &[String]) {
         match key {
-            FieldKey::Up => {
-                let open = self.suggestions_open && !self.choices(known).is_empty();
-                self.highlighted = if open {
-                    (self.highlighted - 1).max(-1)
-                } else {
-                    -1
-                };
-            }
-            FieldKey::Down => {
-                let count = self.choices(known).len() as i64;
+            FieldKey::Up | FieldKey::Down => {
+                let up = key == &FieldKey::Up;
+                let count = self.choices(known).len();
                 let open = self.suggestions_open && count > 0;
-                self.suggestions_open = true;
-                self.highlighted = if open {
-                    (self.highlighted + 1).min(count - 1)
+                if !up {
+                    self.suggestions_open = true;
+                }
+                let current = (open && self.highlighted >= 0).then_some(self.highlighted as usize);
+                let arrow = if up {
+                    PopoverKey::Up
                 } else {
-                    0
+                    PopoverKey::Down
+                };
+                self.highlighted = if up && !open {
+                    -1
+                } else {
+                    popover::step(current, count, arrow)
+                        .map(|index| index as i64)
+                        .unwrap_or(-1)
                 };
             }
             FieldKey::Escape => {
@@ -179,21 +199,32 @@ impl EditorState {
                 }
                 self.suggestions_open = true;
             }
-            FieldKey::Insert(_) | FieldKey::Backspace => {
-                crate::text_input::apply_field_key(&mut self.author_input, key);
+            FieldKey::Insert(_)
+            | FieldKey::Backspace
+            | FieldKey::Delete
+            | FieldKey::Left
+            | FieldKey::Right
+            | FieldKey::SelectLeft
+            | FieldKey::SelectRight
+            | FieldKey::Home
+            | FieldKey::End
+            | FieldKey::SelectHome
+            | FieldKey::SelectEnd
+            | FieldKey::SelectAll => {
+                self.author_edit.apply(&mut self.author_input, key);
             }
-            FieldKey::None => {}
+            FieldKey::Copy | FieldKey::Cut | FieldKey::Paste | FieldKey::None => {}
         }
     }
 
     /// What one keystroke in the title field does.
     pub fn title_key(&mut self, key: &FieldKey) {
-        crate::text_input::apply_field_key(&mut self.draft, key);
+        self.draft_edit.apply(&mut self.draft, key);
     }
 
     /// What one keystroke in the cover page field does.
     pub fn page_key(&mut self, key: &FieldKey) {
-        crate::text_input::apply_field_key(&mut self.cover_page_draft, key);
+        self.cover_page_edit.apply(&mut self.cover_page_draft, key);
     }
 
     /// The title and chips to send, or `None` when the title is blank, with the sentence set.
@@ -215,8 +246,10 @@ impl EditorState {
     /// Cancelar: puts the text group's draft back to what the store holds, keeping the editor open.
     pub fn discard_text(&mut self) {
         self.draft = self.saved_title.clone();
+        self.draft_edit.jump_to_end(&self.draft);
         self.author_chips = self.saved_chips.clone();
         self.author_input.clear();
+        self.author_edit.reset();
         self.title_error = None;
         self.suggestions_open = false;
     }
@@ -237,6 +270,7 @@ impl EditorState {
         let accepted = cover_page_text(page);
         self.saved_page = accepted.clone();
         self.cover_page_draft = accepted;
+        self.cover_page_edit.jump_to_end(&self.cover_page_draft);
         self.cover_is_image = false;
     }
 
@@ -276,7 +310,17 @@ impl EditorState {
     }
 }
 
-/// The editor as the shell holds it: the state and the focus handles its fields use.
+/// How the editor's three text fields reach the state the shell edits (T15).
+pub struct EditorLinks {
+    /// The title field's text-input adapter.
+    pub title: FieldLink,
+    /// The author field's text-input adapter.
+    pub author: FieldLink,
+    /// The cover page field's text-input adapter.
+    pub page: FieldLink,
+}
+
+/// The editor as the shell holds it: the state, its fields' focus handles and their input adapters.
 pub struct Editor {
     /// The drafts and the store's baselines.
     pub state: EditorState,
@@ -290,18 +334,50 @@ pub struct Editor {
     pub author_focus: FocusHandle,
     /// The cover page field's focus handle.
     pub page_focus: FocusHandle,
+    /// The title field's text-input adapter (T15).
+    pub title_input: Entity<FieldInput>,
+    /// The author field's text-input adapter (T15).
+    pub author_input_field: Entity<FieldInput>,
+    /// The cover page field's text-input adapter (T15).
+    pub page_input: Entity<FieldInput>,
+    /// Keeps the highlighted offered name scrolled into view (T15).
+    pub choices_scroll: ScrollHandle,
 }
 
 impl Editor {
     /// Opens the editor for one card, seeding from the current listing entry.
-    pub fn open(entries: &[LibraryEntry], opened: &LibraryEntry, cx: &App) -> Self {
+    pub fn open(
+        entries: &[LibraryEntry],
+        opened: &LibraryEntry,
+        cx: &mut App,
+        links: EditorLinks,
+    ) -> Self {
+        let title_focus = cx.focus_handle();
+        let author_focus = cx.focus_handle();
+        let page_focus = cx.focus_handle();
+        let title_input = cx.new(|_| FieldInput::new(links.title, title_focus.clone()));
+        let author_input_field = cx.new(|_| FieldInput::new(links.author, author_focus.clone()));
+        let page_input = cx.new(|_| FieldInput::new(links.page, page_focus.clone()));
         Self {
             state: EditorState::seed(entries, opened),
             modal_focus: cx.focus_handle(),
             restore_focus: cx.focus_handle(),
-            title_focus: cx.focus_handle(),
-            author_focus: cx.focus_handle(),
-            page_focus: cx.focus_handle(),
+            title_focus,
+            author_focus,
+            page_focus,
+            title_input,
+            author_input_field,
+            page_input,
+            choices_scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// What one keystroke in the author field does, keeping the highlighted name in view (T15).
+    pub fn author_key(&mut self, key: &FieldKey, known: &[String]) {
+        self.state.author_key(key, known);
+        if self.state.suggestions_open && self.state.highlighted >= 0 {
+            self.choices_scroll
+                .scroll_to_item(self.state.highlighted as usize);
         }
     }
 }
@@ -314,6 +390,8 @@ pub struct EditorActions {
     pub title_focus: WindowAction,
     /// One keystroke in the title field.
     pub title_key: FieldKeyAction,
+    /// One pointer gesture in the title field.
+    pub title_pointer: FieldPointerAction,
     /// Saves the title and the chips in one command.
     pub save_title: WindowAction,
     /// Discards the text group's draft.
@@ -328,6 +406,8 @@ pub struct EditorActions {
     pub author_focus: WindowAction,
     /// One keystroke in the author field.
     pub author_key: FieldKeyAction,
+    /// One pointer gesture in the author field.
+    pub author_pointer: FieldPointerAction,
     /// Adds one offered name from the list.
     pub pick_author: Rc<dyn Fn(&str, &mut Window, &mut App)>,
     /// Removes one chip.
@@ -336,6 +416,8 @@ pub struct EditorActions {
     pub page_focus: WindowAction,
     /// One keystroke in the cover page field.
     pub page_key: FieldKeyAction,
+    /// One pointer gesture in the cover page field.
+    pub page_pointer: FieldPointerAction,
     /// Saves the cover page.
     pub save_page: WindowAction,
     /// Brings the stored image back as the cover.
@@ -392,12 +474,16 @@ pub fn modals(
     let title_field = text_input::render_field(
         SharedString::from("editor-title"),
         &state.draft,
+        &state.draft_edit,
+        &editor.title_input,
         None,
         SharedString::from(title_label.clone()),
         &editor.title_focus,
         editor.title_focus.is_focused(window),
+        text_input::FieldLook::Standard,
         actions.title_focus.clone(),
         actions.title_key.clone(),
+        actions.title_pointer.clone(),
     );
     let mut title_row = div()
         .flex()
@@ -502,12 +588,16 @@ pub fn modals(
     let author_field = text_input::render_field(
         SharedString::from("editor-author"),
         &state.author_input,
+        &state.author_edit,
+        &editor.author_input_field,
         Some(&author_placeholder),
         SharedString::from(t.get("card.authorAdd")),
         &editor.author_focus,
         editor.author_focus.is_focused(window),
+        text_input::FieldLook::Standard,
         actions.author_focus.clone(),
         actions.author_key.clone(),
+        actions.author_pointer.clone(),
     );
     let mut combobox = div().relative().w_full().child(author_field);
 
@@ -522,6 +612,7 @@ pub fn modals(
             .w(px(content_width))
             .max_h(px(144.0))
             .overflow_y_scroll()
+            .track_scroll(&editor.choices_scroll)
             .border_1()
             .border_color(theme::glass_border())
             .rounded(theme::r_md())
@@ -540,6 +631,7 @@ pub fn modals(
                 .text_size(theme::text_sm())
                 .text_color(theme::fg())
                 .cursor_pointer()
+                .aria_selected(highlighted)
                 .hover(|style| style.bg(theme::menu_row_hover()))
                 .on_click(move |_event, window, cx| pick(&name, window, cx))
                 .child(SharedString::from(choice.clone()));
@@ -658,12 +750,16 @@ pub fn modals(
     let page_field = text_input::render_field(
         SharedString::from("editor-cover-page"),
         &state.cover_page_draft,
+        &state.cover_page_edit,
+        &editor.page_input,
         None,
         SharedString::from(page_label.clone()),
         &editor.page_focus,
         editor.page_focus.is_focused(window),
+        text_input::FieldLook::Standard,
         actions.page_focus.clone(),
         actions.page_key.clone(),
+        actions.page_pointer.clone(),
     );
     let mut page_option = div()
         .flex()

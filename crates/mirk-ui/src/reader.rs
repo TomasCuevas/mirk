@@ -42,7 +42,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, ObjectFit, RenderImage, ScrollHandle,
+    AnyElement, App, Entity, FocusHandle, KeyDownEvent, ObjectFit, RenderImage, ScrollHandle,
     SharedString, Subscription, Window, anchored, deferred, div, img, point, prelude::*, px, svg,
     transparent_black,
 };
@@ -68,7 +68,10 @@ use mirk_ui_model::window::{
     parse_reader_zoom, reader_wide_mode, reader_zoom,
 };
 
-use crate::text_input::{FieldKey, FieldKeyAction};
+use crate::popover::{self, PopoverKey};
+use crate::text_input::{
+    FieldInput, FieldKey, FieldKeyAction, FieldLink, FieldPointerAction, FieldState,
+};
 use crate::theme;
 
 /// The four-corner glyph that both enters concentration and leaves it (`ReaderScreen.svelte`).
@@ -291,28 +294,77 @@ pub enum JumpKey {
 /// Applies one keystroke to the bar's page field.
 ///
 /// The field takes digits only, as a number input does; anything else is ignored but still consumed so
-/// it never pages the document under the field.
-pub fn apply_jump_key(typed: &mut String, key: &FieldKey) -> JumpKey {
+/// it never pages the document under the field. The caret, the selection and the clipboard go through
+/// the same [`FieldState`] rule every other field obeys; the clipboard keys are routed by the shell.
+pub fn apply_jump_key(typed: &mut String, edit: &mut FieldState, key: &FieldKey) -> JumpKey {
     match key {
         FieldKey::Insert(text) => {
-            let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-            if digits.is_empty() {
-                JumpKey::Ignored
-            } else {
-                typed.push_str(&digits);
+            if edit.insert(typed, text) {
                 JumpKey::Changed
+            } else {
+                JumpKey::Ignored
             }
         }
         FieldKey::Backspace => {
-            if typed.pop().is_some() {
+            if edit.backspace(typed) {
                 JumpKey::Changed
             } else {
                 JumpKey::Ignored
             }
         }
+        FieldKey::Delete => {
+            if edit.delete(typed) {
+                JumpKey::Changed
+            } else {
+                JumpKey::Ignored
+            }
+        }
+        FieldKey::Left
+        | FieldKey::Right
+        | FieldKey::SelectLeft
+        | FieldKey::SelectRight
+        | FieldKey::Home
+        | FieldKey::End
+        | FieldKey::SelectHome
+        | FieldKey::SelectEnd
+        | FieldKey::SelectAll => {
+            edit.apply(typed, key);
+            JumpKey::Ignored
+        }
         FieldKey::Enter => JumpKey::Submit,
         FieldKey::Escape => JumpKey::Close,
-        FieldKey::Up | FieldKey::Down | FieldKey::None => JumpKey::Ignored,
+        FieldKey::Copy
+        | FieldKey::Cut
+        | FieldKey::Paste
+        | FieldKey::Up
+        | FieldKey::Down
+        | FieldKey::None => JumpKey::Ignored,
+    }
+}
+
+/// One row of the reader's zoom menu, in the order the menu draws them (T15).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ZoomOption {
+    /// One of the three fit rules.
+    Fit(ReaderFit),
+    /// One of the percentage rungs.
+    Percent(f64),
+}
+
+/// The zoom menu's rows in drawing order: the fit rules, then the percentages (T15).
+pub fn zoom_options() -> Vec<ZoomOption> {
+    let mut options: Vec<ZoomOption> = FITS.into_iter().map(ZoomOption::Fit).collect();
+    options.extend(LADDER.into_iter().map(ZoomOption::Percent));
+    options
+}
+
+/// Which row of the zoom menu's box one option is drawn as, counting the divider above the
+/// percentages (T15).
+pub fn zoom_row(index: usize) -> usize {
+    if index < FITS.len() {
+        index
+    } else {
+        index + 1
     }
 }
 
@@ -1268,6 +1320,16 @@ pub struct Reader {
     pub asking: bool,
     /// What the reader typed in the page field.
     pub typed: String,
+    /// The page field's caret and selection (T15).
+    pub typed_edit: FieldState,
+    /// The page field's text-input adapter (T15).
+    pub typed_input: Entity<FieldInput>,
+    /// The option the open zoom menu's arrows are on (T15).
+    pub zoom_highlight: Option<usize>,
+    /// The zoom button's focus handle, so the open menu's arrows and Escape reach it (T15).
+    pub zoom_focus: FocusHandle,
+    /// Keeps the open zoom menu's highlighted row scrolled into view (T15).
+    pub zoom_scroll: ScrollHandle,
     /// The reader surface's focus handle: the keys belong to the pages while it holds focus.
     pub focus: FocusHandle,
     /// The page field's focus handle.
@@ -1300,7 +1362,11 @@ impl Reader {
         focus: FocusHandle,
         jump_focus: FocusHandle,
         jump_blur: Subscription,
+        cx: &mut App,
+        jump_link: FieldLink,
     ) -> Self {
+        let typed_input = cx.new(|_| FieldInput::new(jump_link, jump_focus.clone()));
+        let zoom_focus = cx.focus_handle();
         let position = match store {
             Some(store) => match commands::reader_position(store, entry.id) {
                 Ok(page) => page,
@@ -1347,6 +1413,11 @@ impl Reader {
             zoom_chosen: false,
             asking: false,
             typed: String::new(),
+            typed_edit: FieldState::digits(),
+            typed_input,
+            zoom_highlight: None,
+            zoom_focus,
+            zoom_scroll: ScrollHandle::new(),
             focus,
             jump_focus,
             window_layout: WindowLayout::Auto,
@@ -1658,11 +1729,43 @@ impl Reader {
     /// Opens or closes the zoom menu.
     pub fn toggle_zoom_menu(&mut self) {
         self.zooming = !self.zooming;
+        self.zoom_highlight = None;
+    }
+
+    /// Applies one keystroke to the open zoom menu: the arrows walk its rows, Enter chooses the
+    /// highlighted row and Escape closes it choosing nothing (T15).
+    pub fn zoom_key(&mut self, key: PopoverKey) {
+        let options = zoom_options();
+        match key {
+            PopoverKey::Up | PopoverKey::Down => {
+                self.zoom_highlight = popover::step(self.zoom_highlight, options.len(), key);
+                if let Some(index) = self.zoom_highlight {
+                    self.zoom_scroll.scroll_to_item(zoom_row(index));
+                }
+            }
+            PopoverKey::Enter => match self
+                .zoom_highlight
+                .and_then(|index| options.get(index).copied())
+            {
+                Some(ZoomOption::Fit(mode)) => self.choose_fit(mode),
+                Some(ZoomOption::Percent(value)) => self.choose_percent(value),
+                None => {
+                    self.zooming = false;
+                    self.zoom_highlight = None;
+                }
+            },
+            PopoverKey::Escape => {
+                self.zooming = false;
+                self.zoom_highlight = None;
+            }
+            PopoverKey::None => {}
+        }
     }
 
     /// Applies one of the three fit rules; the menu that named it closes itself.
     pub fn choose_fit(&mut self, mode: ReaderFit) {
         self.zooming = false;
+        self.zoom_highlight = None;
         self.zoom_chosen = true;
         self.fit_mode = mode;
         self.pinned = None;
@@ -1677,6 +1780,7 @@ impl Reader {
     /// Applies a named percentage; a percentage is an instruction, not a hint.
     pub fn choose_percent(&mut self, value: f64) {
         self.zooming = false;
+        self.zoom_highlight = None;
         self.zoom_chosen = true;
         self.pinned = Some(value);
         self.fit_mode = ReaderFit::Auto;
@@ -1692,17 +1796,19 @@ impl Reader {
     pub fn open_jump_field(&mut self) {
         self.asking = true;
         self.typed.clear();
+        self.typed_edit.reset();
     }
 
     /// Closes the bar's page field and clears what was typed.
     pub fn close_jump_field(&mut self) {
         self.asking = false;
         self.typed.clear();
+        self.typed_edit.reset();
     }
 
     /// Applies one keystroke to the page field; `true` when the field closed and focus must return.
     pub fn jump_field_key(&mut self, key: &FieldKey) -> bool {
-        match apply_jump_key(&mut self.typed, key) {
+        match apply_jump_key(&mut self.typed, &mut self.typed_edit, key) {
             JumpKey::Changed | JumpKey::Ignored => false,
             JumpKey::Submit => {
                 if let Some(target) = parse_jump(&self.typed, self.total) {
@@ -1892,6 +1998,8 @@ pub struct ReaderActions {
     pub fallback: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Opens or closes the zoom menu.
     pub zoom_toggle: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// One keystroke in the open zoom menu (T15).
+    pub zoom_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
     /// Applies one fit rule.
     pub choose_fit: Rc<dyn Fn(ReaderFit, &mut Window, &mut App)>,
     /// Pins one percentage.
@@ -1904,8 +2012,12 @@ pub struct ReaderActions {
     pub pointer_moved: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Opens the bar's page field and focuses it.
     pub jump_open: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Focuses the open page field without clearing what is typed (T15).
+    pub jump_focus: Rc<dyn Fn(&mut Window, &mut App)>,
     /// One keystroke in the page field.
     pub jump_key: FieldKeyAction,
+    /// One pointer gesture in the page field (T15).
+    pub jump_pointer: FieldPointerAction,
     /// One reader key (keys that page or scroll the pages).
     pub key: Rc<dyn Fn(ReaderKey, &mut Window, &mut App)>,
     /// One wheel gesture's vertical delta in pixels.
@@ -2329,8 +2441,9 @@ pub fn view_controls(
 ) -> AnyElement {
     let label = zoom_button_label(reader, &t);
     let toggle = actions.zoom_toggle.clone();
-    let zoom_button = div()
+    let mut zoom_button = div()
         .id("reader-zoom")
+        .track_focus(&reader.zoom_focus)
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -2348,6 +2461,7 @@ pub fn view_controls(
             "{}: {label}",
             t.get("reader.zoom")
         )))
+        .aria_expanded(reader.zooming)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_event, window, cx| toggle(window, cx))
         .child(SharedString::from(label))
@@ -2357,6 +2471,16 @@ pub fn view_controls(
                 .text_color(theme::fg_muted())
                 .child("▾"),
         );
+    if reader.zooming {
+        let zoom_key = actions.zoom_key.clone();
+        zoom_button = zoom_button.on_key_down(move |event, window, cx| {
+            let key = popover::popover_key(event);
+            if key != PopoverKey::None {
+                cx.stop_propagation();
+                zoom_key(key, window, cx);
+            }
+        });
+    }
 
     let mut zoom = div().relative().flex_none().child(zoom_button);
     if reader.zooming {
@@ -2366,43 +2490,50 @@ pub fn view_controls(
             .flex_col()
             .p(px(6.0))
             .w(px(176.0))
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .track_scroll(&reader.zoom_scroll)
             .bg(theme::menu_bg())
             .border_1()
             .border_color(theme::line_strong())
             .rounded(theme::r_md())
             .shadow(theme::modal_shadow())
             .occlude();
-        for fit in FITS {
+        for (index, fit) in FITS.into_iter().enumerate() {
             let selected = reader.pinned.is_none() && reader.fit_mode == fit;
+            let highlighted = reader.zoom_highlight == Some(index);
             let choose = actions.choose_fit.clone();
-            menu = menu.child(
-                div()
-                    .id(SharedString::from(format!("reader-zoom-{}", fit.as_str())))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(theme::space_3())
-                    .w_full()
-                    .h(px(26.0))
-                    .px(theme::space_2())
-                    .rounded(theme::r_sm())
-                    .text_size(theme::text_xs())
-                    .text_color(if selected { theme::fg() } else { theme::fg_muted() })
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_event, window, cx| choose(fit, window, cx))
-                    .child(SharedString::from(
-                        t.get(&format!("reader.fit.{}", fit.as_str())),
-                    ))
-                    .child(
-                        div()
-                            .size(px(12.0))
-                            .rounded_full()
-                            .when(selected, |dot| dot.bg(theme::success()))
-                            .when(!selected, |dot| dot.bg(theme::surface_3())),
-                    ),
-            );
+            let mut row = div()
+                .id(SharedString::from(format!("reader-zoom-{}", fit.as_str())))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(theme::space_3())
+                .w_full()
+                .h(px(26.0))
+                .px(theme::space_2())
+                .rounded(theme::r_sm())
+                .text_size(theme::text_xs())
+                .text_color(if selected { theme::fg() } else { theme::fg_muted() })
+                .cursor_pointer()
+                .aria_selected(highlighted)
+                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_event, window, cx| choose(fit, window, cx))
+                .child(SharedString::from(
+                    t.get(&format!("reader.fit.{}", fit.as_str())),
+                ))
+                .child(
+                    div()
+                        .size(px(12.0))
+                        .rounded_full()
+                        .when(selected, |dot| dot.bg(theme::success()))
+                        .when(!selected, |dot| dot.bg(theme::surface_3())),
+                );
+            if highlighted {
+                row = row.bg(theme::surface_2());
+            }
+            menu = menu.child(row);
         }
         menu = menu.child(
             div()
@@ -2411,29 +2542,33 @@ pub fn view_controls(
                 .mx(px(8.0))
                 .bg(theme::line()),
         );
-        for value in LADDER {
+        for (offset, value) in LADDER.into_iter().enumerate() {
             let selected = reader.pinned == Some(value);
+            let highlighted = reader.zoom_highlight == Some(FITS.len() + offset);
             let choose = actions.choose_percent.clone();
-            menu = menu.child(
-                div()
-                    .id(SharedString::from(format!("reader-zoom-{}", value as i64)))
-                    .flex()
-                    .items_center()
-                    .w_full()
-                    .h(px(26.0))
-                    .px(theme::space_2())
-                    .rounded(theme::r_sm())
-                    .text_size(theme::text_xs())
-                    .text_color(if selected { theme::fg() } else { theme::fg_muted() })
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_event, window, cx| choose(value, window, cx))
-                    .child(SharedString::from(format!(
-                        "{} %",
-                        format_percent(value)
-                    ))),
-            );
+            let mut row = div()
+                .id(SharedString::from(format!("reader-zoom-{}", value as i64)))
+                .flex()
+                .items_center()
+                .w_full()
+                .h(px(26.0))
+                .px(theme::space_2())
+                .rounded(theme::r_sm())
+                .text_size(theme::text_xs())
+                .text_color(if selected { theme::fg() } else { theme::fg_muted() })
+                .cursor_pointer()
+                .aria_selected(highlighted)
+                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_event, window, cx| choose(value, window, cx))
+                .child(SharedString::from(format!(
+                    "{} %",
+                    format_percent(value)
+                )));
+            if highlighted {
+                row = row.bg(theme::surface_2());
+            }
+            menu = menu.child(row);
         }
         let overlay = if in_bar {
             anchored()
@@ -2656,25 +2791,69 @@ mod tests {
     #[test]
     fn the_page_field_takes_digits_commits_and_dismisses() {
         let mut typed = String::new();
+        let mut edit = FieldState::digits();
         assert_eq!(
-            apply_jump_key(&mut typed, &FieldKey::Insert("12a".to_string())),
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Insert("12a".to_string())),
             JumpKey::Changed
         );
         assert_eq!(typed, "12");
         assert_eq!(
-            apply_jump_key(&mut typed, &FieldKey::Insert("x".to_string())),
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Insert("x".to_string())),
             JumpKey::Ignored
         );
-        assert_eq!(apply_jump_key(&mut typed, &FieldKey::Enter), JumpKey::Submit);
         assert_eq!(
-            apply_jump_key(&mut typed, &FieldKey::Escape),
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Enter),
+            JumpKey::Submit
+        );
+        assert_eq!(
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Escape),
             JumpKey::Close
         );
-        assert_eq!(apply_jump_key(&mut typed, &FieldKey::Backspace), JumpKey::Changed);
+        assert_eq!(
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Backspace),
+            JumpKey::Changed
+        );
         assert_eq!(typed, "1");
-        assert_eq!(apply_jump_key(&mut typed, &FieldKey::Up), JumpKey::Ignored);
-        assert_eq!(apply_jump_key(&mut typed, &FieldKey::Backspace), JumpKey::Changed);
-        assert_eq!(apply_jump_key(&mut typed, &FieldKey::Backspace), JumpKey::Ignored);
+        assert_eq!(
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Up),
+            JumpKey::Ignored
+        );
+        assert_eq!(
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Backspace),
+            JumpKey::Changed
+        );
+        assert_eq!(
+            apply_jump_key(&mut typed, &mut edit, &FieldKey::Backspace),
+            JumpKey::Ignored
+        );
+    }
+
+    #[test]
+    fn the_zoom_menu_lists_the_fit_rules_then_the_percentages() {
+        let options = zoom_options();
+        assert_eq!(
+            options,
+            vec![
+                ZoomOption::Fit(ReaderFit::Page),
+                ZoomOption::Fit(ReaderFit::Width),
+                ZoomOption::Fit(ReaderFit::Auto),
+                ZoomOption::Percent(50.0),
+                ZoomOption::Percent(70.0),
+                ZoomOption::Percent(85.0),
+                ZoomOption::Percent(100.0),
+                ZoomOption::Percent(125.0),
+                ZoomOption::Percent(150.0),
+                ZoomOption::Percent(175.0),
+                ZoomOption::Percent(200.0),
+                ZoomOption::Percent(300.0),
+                ZoomOption::Percent(400.0),
+            ]
+        );
+        // The divider above the percentages takes one row of the menu's box.
+        assert_eq!(zoom_row(0), 0);
+        assert_eq!(zoom_row(2), 2);
+        assert_eq!(zoom_row(3), 4);
+        assert_eq!(zoom_row(12), 13);
     }
 
     #[test]

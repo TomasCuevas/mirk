@@ -18,13 +18,13 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, MouseButton, ObjectFit, SharedString, Window, div, img,
+    AnyElement, App, Entity, FocusHandle, MouseButton, ObjectFit, SharedString, Window, div, img,
     prelude::*, px, svg,
 };
 use mirk_i18n::Translate;
 use mirk_ui_model::window::WindowLayout;
 
-use crate::text_input::{self, FieldKeyAction};
+use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
 
 const ICON_MINIMIZE: &[u8] = include_bytes!("../assets/icons/minimize.svg");
@@ -92,16 +92,26 @@ pub struct ReaderChrome<'a> {
     pub asking: bool,
     /// What the reader typed in the page field.
     pub typed: &'a str,
+    /// The page field's caret and selection (T15).
+    pub typed_edit: &'a FieldState,
+    /// The page field's text-input adapter (T15).
+    pub jump_input: &'a Entity<FieldInput>,
     /// The page field's focus handle.
     pub jump_focus: &'a FocusHandle,
+    /// Whether the page field holds focus, as the reader's window reports it.
+    pub jump_focused: bool,
     /// The reader's own view controls, or `None` when they are the footer's (the narrow modes).
     pub view_controls: Option<AnyElement>,
     /// The way out: back to the screen the document was opened from.
     pub on_back: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Opens the page field.
     pub on_jump_open: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Focuses the open page field without clearing what is typed.
+    pub on_jump_focus: Rc<dyn Fn(&mut Window, &mut App)>,
     /// One keystroke in the page field.
     pub on_jump_key: FieldKeyAction,
+    /// One pointer gesture in the page field (T15).
+    pub on_jump_pointer: FieldPointerAction,
 }
 
 /// The bar itself. `maximized` is whether the window really is in the wide arrangement: the restore
@@ -288,36 +298,34 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
     }
 
     let chip_or_field: AnyElement = if reader.asking {
+        let jump_label = t.get("reader.jump");
         let jump_key = reader.on_jump_key.clone();
-        let field = div()
-            .id("reader-jump")
-            .track_focus(reader.jump_focus)
-            .flex()
-            .items_center()
-            .flex_none()
-            .w(px(56.0))
-            .h(px(26.0))
-            .px(px(6.0))
-            .border_1()
-            .border_color(theme::line_strong())
-            .rounded(theme::r_xs())
-            .bg(theme::surface_1())
-            .text_size(px(12.0))
-            .text_color(theme::fg())
-            .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_key_down(move |event, window, cx| {
+        let field = text_input::render_field(
+            SharedString::from("reader-jump"),
+            reader.typed,
+            reader.typed_edit,
+            reader.jump_input,
+            None,
+            SharedString::from(jump_label.clone()),
+            reader.jump_focus,
+            reader.jump_focused,
+            text_input::FieldLook::Compact,
+            reader.on_jump_focus.clone(),
+            Rc::new(move |key: text_input::FieldKey, window: &mut Window, cx: &mut App| {
+                // The page field is the reader's while it is open: the pages under it must not
+                // also page on the same key.
                 cx.stop_propagation();
-                jump_key(text_input::field_key(event), window, cx);
-            })
-            .child(SharedString::from(reader.typed.to_string()));
+                jump_key(key, window, cx);
+            }),
+            reader.on_jump_pointer.clone(),
+        );
         let mut ask = div().flex().flex_none().items_center().gap(px(6.0));
         if !compact {
             ask = ask.child(
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::fg_muted())
-                    .child(SharedString::from(t.get("reader.jump"))),
+                    .child(SharedString::from(jump_label)),
             );
         }
         ask.child(field).into_any_element()

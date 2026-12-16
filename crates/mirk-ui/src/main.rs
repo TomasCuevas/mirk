@@ -15,6 +15,7 @@ mod library_screen;
 mod modal;
 mod navbar;
 mod packaging;
+mod popover;
 mod reader;
 mod reconcile;
 mod settings_app_screen;
@@ -46,10 +47,10 @@ use mirk_app::commands;
 use mirk_app::shell::{self, ShellActions};
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
-    current_unix_seconds, library_authors, FailureReason, LibraryEntry, SortKey,
+    current_unix_seconds, library_authors, FailureReason, LibraryEntry, SORT_KEYS, SortKey,
     LIBRARY_REFRESH_MS,
 };
-use mirk_library_model::suggestions::SuggestionSort;
+use mirk_library_model::suggestions::{SUGGESTION_SORTS, SuggestionSort};
 use mirk_store::Store;
 use mirk_ui_model::screens::{Screen, SettingsSection, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
@@ -62,7 +63,10 @@ use crate::library_screen::{LibraryActions, LibraryState, SelectKind, WindowActi
 use crate::reconcile::ReconcileDebounce;
 use crate::state::AppState;
 use crate::suggestions_screen::{SuggestionsActions, SuggestionsState};
-use crate::text_input::{FieldKey, FieldKeyAction};
+use crate::popover::PopoverKey;
+use crate::text_input::{
+    FieldImeOp, FieldKey, FieldKeyAction, FieldLink, FieldPointer, FieldPointerAction, FieldSnapshot,
+};
 use crate::tray::{Tray, TrayEvent};
 
 /// How often the tray's clicks are collected for the window (T12).
@@ -123,6 +127,15 @@ pub struct Shell {
     _reconcile_task: Task<()>,
     /// The folder watch and the ingestion loop, running until the quit hook stops them (T16).
     services: services::Services,
+}
+
+/// One choice an open Biblioteca selector can land on with Enter (T15).
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum SelectChoice {
+    /// One author's name, or "all".
+    Author(String),
+    /// One order the listing can take.
+    Sort(SortKey),
 }
 
 /// What the update worker sends back to the window while it runs (T12B).
@@ -284,6 +297,51 @@ impl Shell {
             }
         });
 
+        // T15: each screen's text fields reach the shell's own state through these links, so the
+        // platform's text-input adapter (IME) edits the one copy of the text the screen owns.
+        let weak = cx.weak_entity();
+        let library_link = field_link(
+            &weak,
+            |shell| FieldSnapshot {
+                text: shell.library.controls.query.clone(),
+                edit: shell.library.search_edit.clone(),
+            },
+            |shell, op| {
+                let library_screen::LibraryState {
+                    controls,
+                    search_edit,
+                    ..
+                } = &mut shell.library;
+                search_edit.apply_ime(&mut controls.query, op);
+            },
+        );
+        let suggestions_link = field_link(
+            &weak,
+            |shell| FieldSnapshot {
+                text: shell.suggestions.controls.query.clone(),
+                edit: shell.suggestions.search_edit.clone(),
+            },
+            |shell, op| {
+                let SuggestionsState {
+                    controls,
+                    search_edit,
+                    ..
+                } = &mut shell.suggestions;
+                search_edit.apply_ime(&mut controls.query, op);
+            },
+        );
+        let folder_link = field_link(
+            &weak,
+            |shell| FieldSnapshot {
+                text: shell.settings_library.folder.clone(),
+                edit: shell.settings_library.folder_edit.clone(),
+            },
+            |shell, op| {
+                let state = &mut shell.settings_library;
+                state.folder_edit.apply_ime(&mut state.folder, op);
+            },
+        );
+
         Self {
             state,
             pending_update: None,
@@ -291,9 +349,9 @@ impl Shell {
             carousel_scrollers: home_screen::CarouselScrollers::new(),
             data_directory,
             covers,
-            library: LibraryState::new(cx),
-            suggestions: SuggestionsState::new(cx),
-            settings_library: settings_library_screen::SettingsLibraryState::new(cx),
+            library: LibraryState::new(cx, library_link),
+            suggestions: SuggestionsState::new(cx, suggestions_link),
+            settings_library: settings_library_screen::SettingsLibraryState::new(cx, folder_link),
             editor: None,
             screen_scroller: ScrollHandle::new(),
             reader: None,
@@ -769,6 +827,96 @@ impl Shell {
         }
     }
 
+    /// Applies one keystroke to Biblioteca's open selector: the arrows walk its options, Enter
+    /// chooses the highlighted one and Escape closes it choosing nothing (T15).
+    fn library_select_key(&mut self, key: PopoverKey, cx: &mut Context<Self>) {
+        let Some(kind) = self.library.open_select else {
+            return;
+        };
+        let choices: Vec<SelectChoice> = match kind {
+            SelectKind::Author => {
+                library_screen::author_values(&self.state.entries, self.state.locale.as_str())
+                    .into_iter()
+                    .map(SelectChoice::Author)
+                    .collect()
+            }
+            SelectKind::Sort => SORT_KEYS
+                .iter()
+                .copied()
+                .map(SelectChoice::Sort)
+                .collect(),
+        };
+        match key {
+            PopoverKey::Up | PopoverKey::Down => {
+                let highlight =
+                    popover::step(self.library.select_highlight, choices.len(), key);
+                self.library.select_highlight = highlight;
+                if let Some(index) = highlight {
+                    self.library.select_scroll.scroll_to_item(index);
+                }
+            }
+            PopoverKey::Enter => {
+                if let Some(choice) = self
+                    .library
+                    .select_highlight
+                    .and_then(|index| choices.get(index).cloned())
+                {
+                    match choice {
+                        SelectChoice::Author(author) => {
+                            self.library.controls.author_choice = author;
+                        }
+                        SelectChoice::Sort(sort) => self.library.controls.sort = sort,
+                    }
+                }
+                self.library.open_select = None;
+                self.library.select_highlight = None;
+            }
+            PopoverKey::Escape => {
+                self.library.open_select = None;
+                self.library.select_highlight = None;
+            }
+            PopoverKey::None => {}
+        }
+        cx.notify();
+    }
+
+    /// Applies one keystroke to Sugerencias' open order selector (T15).
+    fn suggestions_sort_key(&mut self, key: PopoverKey, cx: &mut Context<Self>) {
+        if !self.suggestions.sort_open {
+            return;
+        }
+        match key {
+            PopoverKey::Up | PopoverKey::Down => {
+                let highlight = popover::step(
+                    self.suggestions.sort_highlight,
+                    SUGGESTION_SORTS.len(),
+                    key,
+                );
+                self.suggestions.sort_highlight = highlight;
+                if let Some(index) = highlight {
+                    self.suggestions.sort_scroll.scroll_to_item(index);
+                }
+            }
+            PopoverKey::Enter => {
+                if let Some(sort) = self
+                    .suggestions
+                    .sort_highlight
+                    .and_then(|index| SUGGESTION_SORTS.get(index).copied())
+                {
+                    self.suggestions.controls.sort = sort;
+                }
+                self.suggestions.sort_open = false;
+                self.suggestions.sort_highlight = None;
+            }
+            PopoverKey::Escape => {
+                self.suggestions.sort_open = false;
+                self.suggestions.sort_highlight = None;
+            }
+            PopoverKey::None => {}
+        }
+        cx.notify();
+    }
+
     /// The screen area over the current route, wiring its actions to this shell.
     fn screen_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.t();
@@ -799,8 +947,10 @@ impl Shell {
             let weak = weak.clone();
             move |entry: &LibraryEntry, window: &mut Window, cx: &mut App| {
                 let entry = entry.clone();
+                let weak = weak.clone();
                 weak.update(cx, |shell, cx| {
-                    let editor = Editor::open(&shell.state.entries, &entry, cx);
+                    let links = editor_links(&weak);
+                    let editor = Editor::open(&shell.state.entries, &entry, cx, links);
                     window.focus(&editor.modal_focus, cx);
                     shell.library.open_select = None;
                     shell.editor = Some(editor);
@@ -907,20 +1057,52 @@ impl Shell {
                             let handle = shell.library.search_focus.clone();
                             window.focus(&handle, cx);
                             shell.library.open_select = None;
+                            shell.library.select_highlight = None;
                         }),
-                        search_key: field_key_action(&weak, |shell, key, _window, _cx| {
-                            text_input::apply_field_key(&mut shell.library.controls.query, &key);
+                        search_key: field_key_action(&weak, |shell, key, _window, cx| {
+                            let LibraryState {
+                                controls,
+                                search_edit,
+                                ..
+                            } = &mut shell.library;
+                            if !text_input::handle_clipboard_key(
+                                &mut controls.query,
+                                search_edit,
+                                &key,
+                                cx,
+                            ) {
+                                text_input::apply_field_key(&mut controls.query, search_edit, &key);
+                            }
                         }),
+                        search_pointer: field_pointer_action(&weak, |shell, pointer, _window, _cx| {
+                            let LibraryState {
+                                controls,
+                                search_edit,
+                                ..
+                            } = &mut shell.library;
+                            search_edit.pointer(&controls.query, &pointer);
+                        }),
+                        select_key: {
+                            let weak = weak.clone();
+                            Rc::new(move |key: PopoverKey, _window: &mut Window, cx: &mut App| {
+                                weak.update(cx, |shell, cx| {
+                                    shell.library_select_key(key, cx);
+                                })
+                                .ok();
+                            })
+                        },
                         toggle_select: {
                             let weak = weak.clone();
-                            Rc::new(move |kind: SelectKind, _window: &mut Window, cx: &mut App| {
+                            Rc::new(move |kind: SelectKind, window: &mut Window, cx: &mut App| {
                                 weak.update(cx, |shell, cx| {
+                                    shell.library.select_highlight = None;
+                                    let opening = shell.library.open_select != Some(kind);
                                     shell.library.open_select =
-                                        if shell.library.open_select == Some(kind) {
-                                            None
-                                        } else {
-                                            Some(kind)
-                                        };
+                                        if opening { Some(kind) } else { None };
+                                    if opening {
+                                        let handle = shell.library.select_focus.clone();
+                                        window.focus(&handle, cx);
+                                    }
                                     cx.notify();
                                 })
                                 .ok();
@@ -933,6 +1115,7 @@ impl Shell {
                                 weak.update(cx, |shell, cx| {
                                     shell.library.controls.author_choice = author;
                                     shell.library.open_select = None;
+                                    shell.library.select_highlight = None;
                                     cx.notify();
                                 })
                                 .ok();
@@ -944,6 +1127,7 @@ impl Shell {
                                 weak.update(cx, |shell, cx| {
                                     shell.library.controls.sort = sort;
                                     shell.library.open_select = None;
+                                    shell.library.select_highlight = None;
                                     cx.notify();
                                 })
                                 .ok();
@@ -1019,15 +1203,48 @@ impl Shell {
                             let handle = shell.suggestions.search_focus.clone();
                             window.focus(&handle, cx);
                             shell.suggestions.sort_open = false;
+                            shell.suggestions.sort_highlight = None;
                         }),
-                        search_key: field_key_action(&weak, |shell, key, _window, _cx| {
-                            text_input::apply_field_key(
-                                &mut shell.suggestions.controls.query,
+                        search_key: field_key_action(&weak, |shell, key, _window, cx| {
+                            let SuggestionsState {
+                                controls,
+                                search_edit,
+                                ..
+                            } = &mut shell.suggestions;
+                            if !text_input::handle_clipboard_key(
+                                &mut controls.query,
+                                search_edit,
                                 &key,
-                            );
+                                cx,
+                            ) {
+                                text_input::apply_field_key(&mut controls.query, search_edit, &key);
+                            }
                         }),
-                        toggle_sort: window_action(&weak, |shell, _window, _cx| {
-                            shell.suggestions.sort_open = !shell.suggestions.sort_open;
+                        search_pointer: field_pointer_action(&weak, |shell, pointer, _window, _cx| {
+                            let SuggestionsState {
+                                controls,
+                                search_edit,
+                                ..
+                            } = &mut shell.suggestions;
+                            search_edit.pointer(&controls.query, &pointer);
+                        }),
+                        sort_key: {
+                            let weak = weak.clone();
+                            Rc::new(move |key: PopoverKey, _window: &mut Window, cx: &mut App| {
+                                weak.update(cx, |shell, cx| {
+                                    shell.suggestions_sort_key(key, cx);
+                                })
+                                .ok();
+                            })
+                        },
+                        toggle_sort: window_action(&weak, |shell, window, cx| {
+                            shell.suggestions.sort_highlight = None;
+                            let opening = !shell.suggestions.sort_open;
+                            shell.suggestions.sort_open = opening;
+                            if opening {
+                                let handle = shell.suggestions.sort_focus.clone();
+                                window.focus(&handle, cx);
+                            }
                         }),
                         choose_sort: {
                             let weak = weak.clone();
@@ -1036,6 +1253,7 @@ impl Shell {
                                     weak.update(cx, |shell, cx| {
                                         shell.suggestions.controls.sort = sort;
                                         shell.suggestions.sort_open = false;
+                                        shell.suggestions.sort_highlight = None;
                                         cx.notify();
                                     })
                                     .ok();
@@ -1082,6 +1300,7 @@ impl Shell {
                                         // The manual route is the one control the sub-screen owns, so
                                         // it opens afresh on every visit as the web component did.
                                         shell.settings_library.folder.clear();
+                                        shell.settings_library.folder_edit.reset();
                                         shell.settings_library.manual_open = false;
                                     }
                                     shell.state.navigate(View::Settings(section));
@@ -1279,6 +1498,25 @@ impl Shell {
         self.state.open_document(entry.clone());
         let focus = cx.focus_handle();
         let jump_focus = cx.focus_handle();
+        let weak = cx.entity().downgrade();
+        let jump_link = field_link(
+            &weak,
+            |shell| {
+                shell
+                    .reader
+                    .as_ref()
+                    .map(|reader| FieldSnapshot {
+                        text: reader.typed.clone(),
+                        edit: reader.typed_edit.clone(),
+                    })
+                    .unwrap_or_default()
+            },
+            |shell, op| {
+                if let Some(reader) = shell.reader.as_mut() {
+                    reader.typed_edit.apply_ime(&mut reader.typed, op);
+                }
+            },
+        );
         let root_focus = focus.clone();
         let jump_blur = cx.on_blur(&jump_focus, window, move |shell, window, cx| {
             if let Some(reader) = shell.reader.as_mut() {
@@ -1297,6 +1535,8 @@ impl Shell {
             focus.clone(),
             jump_focus,
             jump_blur,
+            cx,
+            jump_link,
         );
         reader.cover_path = cover_path;
         let generation = reader.generation;
@@ -1579,12 +1819,38 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
                 .ok();
             })
         },
-        zoom_toggle: window_action(weak, |shell, _window, _cx| {
+        zoom_toggle: window_action(weak, |shell, window, cx| {
             shell.reader_interact();
+            let opening = shell.reader.as_ref().is_some_and(|reader| !reader.zooming);
             if let Some(reader) = shell.reader.as_mut() {
                 reader.toggle_zoom_menu();
+                if opening {
+                    let handle = reader.zoom_focus.clone();
+                    window.focus(&handle, cx);
+                }
             }
         }),
+        zoom_key: {
+            let weak = weak.clone();
+            Rc::new(move |key: PopoverKey, window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
+                    let mut closed = false;
+                    if let Some(reader) = shell.reader.as_mut() {
+                        reader.zoom_key(key);
+                        closed = !reader.zooming;
+                    }
+                    if closed {
+                        if let Some(reader) = shell.reader.as_ref() {
+                            let handle = reader.focus.clone();
+                            window.focus(&handle, cx);
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
         choose_fit: {
             let weak = weak.clone();
             Rc::new(move |fit: ReaderFit, _window: &mut Window, cx: &mut App| {
@@ -1663,10 +1929,35 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
                 .ok();
             })
         },
+        jump_focus: {
+            let weak = weak.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.reader_interact();
+                    if let Some(reader) = shell.reader.as_ref() {
+                        let handle = reader.jump_focus.clone();
+                        window.focus(&handle, cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        },
         jump_key: field_key_action(weak, |shell, key, window, cx| {
             shell.reader_interact();
             let closed = match shell.reader.as_mut() {
-                Some(reader) => reader.jump_field_key(&key),
+                Some(reader) => {
+                    if text_input::handle_clipboard_key(
+                        &mut reader.typed,
+                        &mut reader.typed_edit,
+                        &key,
+                        cx,
+                    ) {
+                        false
+                    } else {
+                        reader.jump_field_key(&key)
+                    }
+                }
                 None => false,
             };
             if closed {
@@ -1674,6 +1965,11 @@ fn reader_actions(weak: &WeakEntity<Shell>) -> reader::ReaderActions {
                     let handle = reader.focus.clone();
                     window.focus(&handle, cx);
                 }
+            }
+        }),
+        jump_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
+            if let Some(reader) = shell.reader.as_mut() {
+                reader.typed_edit.pointer(&reader.typed, &pointer);
             }
         }),
         key: {
@@ -1741,6 +2037,116 @@ fn window_action(
         })
         .ok();
     })
+}
+
+/// Wraps a change to the shell's state as one field's pointer handler (T15).
+fn field_pointer_action(
+    weak: &WeakEntity<Shell>,
+    change: impl Fn(&mut Shell, FieldPointer, &mut Window, &mut Context<Shell>) + 'static,
+) -> FieldPointerAction {
+    let weak = weak.clone();
+    Rc::new(move |pointer: FieldPointer, window: &mut Window, cx: &mut App| {
+        weak.update(cx, |shell, cx| {
+            change(shell, pointer, window, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+}
+
+/// Builds the two callbacks one field's text-input adapter uses to reach the shell's own state (T15).
+///
+/// The screen keeps the only copy of the text; the adapter reads it and hands back each edit the
+/// platform's text input asks for (commits and compositions), which the shell then applies through
+/// the field's own [`FieldState`] rule.
+fn field_link(
+    weak: &WeakEntity<Shell>,
+    read: impl Fn(&Shell) -> FieldSnapshot + 'static,
+    apply: impl Fn(&mut Shell, &FieldImeOp) + 'static,
+) -> FieldLink {
+    let weak_read = weak.clone();
+    let weak_apply = weak.clone();
+    FieldLink {
+        read: Rc::new(move |cx: &App| {
+            weak_read
+                .read_with(cx, |shell, _| read(shell))
+                .unwrap_or_default()
+        }),
+        apply: Rc::new(move |op: FieldImeOp, cx: &mut App| {
+            weak_apply
+                .update(cx, |shell, cx| {
+                    apply(shell, &op);
+                    cx.notify();
+                })
+                .ok();
+        }),
+    }
+}
+
+/// How the document editor's three fields reach the shell's drafts (T15).
+fn editor_links(weak: &WeakEntity<Shell>) -> document_editor::EditorLinks {
+    document_editor::EditorLinks {
+        title: field_link(
+            weak,
+            |shell| {
+                shell
+                    .editor
+                    .as_ref()
+                    .map(|editor| FieldSnapshot {
+                        text: editor.state.draft.clone(),
+                        edit: editor.state.draft_edit.clone(),
+                    })
+                    .unwrap_or_default()
+            },
+            |shell, op| {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor.state.draft_edit.apply_ime(&mut editor.state.draft, op);
+                }
+            },
+        ),
+        author: field_link(
+            weak,
+            |shell| {
+                shell
+                    .editor
+                    .as_ref()
+                    .map(|editor| FieldSnapshot {
+                        text: editor.state.author_input.clone(),
+                        edit: editor.state.author_edit.clone(),
+                    })
+                    .unwrap_or_default()
+            },
+            |shell, op| {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor
+                        .state
+                        .author_edit
+                        .apply_ime(&mut editor.state.author_input, op);
+                }
+            },
+        ),
+        page: field_link(
+            weak,
+            |shell| {
+                shell
+                    .editor
+                    .as_ref()
+                    .map(|editor| FieldSnapshot {
+                        text: editor.state.cover_page_draft.clone(),
+                        edit: editor.state.cover_page_edit.clone(),
+                    })
+                    .unwrap_or_default()
+            },
+            |shell, op| {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor
+                        .state
+                        .cover_page_edit
+                        .apply_ime(&mut editor.state.cover_page_draft, op);
+                }
+            },
+        ),
+    }
 }
 
 /// Wraps a change to the shell's state as a text field's keystroke handler.
@@ -1867,6 +2273,10 @@ fn settings_library_actions(
                             let current = shell.settings_library.folder.clone();
                             shell.settings_library.folder =
                                 settings_library_screen::folder_after_choice(&current, picked);
+                            shell
+                                .settings_library
+                                .folder_edit
+                                .jump_to_end(&shell.settings_library.folder);
                             cx.notify();
                         })
                         .ok();
@@ -1884,10 +2294,28 @@ fn settings_library_actions(
             window.focus(&handle, cx);
         }),
         folder_key: field_key_action(weak, |shell, key, window, cx| {
-            text_input::apply_field_key(&mut shell.settings_library.folder, &key);
+            {
+                let state = &mut shell.settings_library;
+                if !text_input::handle_clipboard_key(
+                    &mut state.folder,
+                    &mut state.folder_edit,
+                    &key,
+                    cx,
+                ) {
+                    text_input::apply_field_key(
+                        &mut state.folder,
+                        &mut state.folder_edit,
+                        &key,
+                    );
+                }
+            }
             if key == FieldKey::Enter {
                 run_scan(shell, window, cx);
             }
+        }),
+        folder_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
+            let state = &mut shell.settings_library;
+            state.folder_edit.pointer(&state.folder, &pointer);
         }),
     }
 }
@@ -2119,12 +2547,25 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
         }),
         title_key: field_key_action(weak, move |shell, key, _window, cx| {
             if let Some(editor) = shell.editor.as_mut() {
-                editor.state.title_key(&key);
+                if !text_input::handle_clipboard_key(
+                    &mut editor.state.draft,
+                    &mut editor.state.draft_edit,
+                    &key,
+                    cx,
+                ) {
+                    editor.state.title_key(&key);
+                }
             }
             if key == FieldKey::Enter {
                 let t = shell.t();
                 save_editor_title(shell, &t);
                 cx.notify();
+            }
+        }),
+        title_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                let state = &mut editor.state;
+                state.draft_edit.pointer(&state.draft, &pointer);
             }
         }),
         save_title: window_action(weak, move |shell, _window, cx| {
@@ -2162,10 +2603,23 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
                 window.focus(&handle, cx);
             }
         }),
-        author_key: field_key_action(weak, |shell, key, _window, _cx| {
+        author_key: field_key_action(weak, |shell, key, _window, cx| {
             let known = library_authors(&shell.state.entries, shell.state.locale.as_str());
             if let Some(editor) = shell.editor.as_mut() {
-                editor.state.author_key(&key, &known);
+                if !text_input::handle_clipboard_key(
+                    &mut editor.state.author_input,
+                    &mut editor.state.author_edit,
+                    &key,
+                    cx,
+                ) {
+                    editor.author_key(&key, &known);
+                }
+            }
+        }),
+        author_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                let state = &mut editor.state;
+                state.author_edit.pointer(&state.author_input, &pointer);
             }
         }),
         pick_author: text_action(weak, |shell, name, _window, _cx| {
@@ -2186,12 +2640,25 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
         }),
         page_key: field_key_action(weak, move |shell, key, _window, cx| {
             if let Some(editor) = shell.editor.as_mut() {
-                editor.state.page_key(&key);
+                if !text_input::handle_clipboard_key(
+                    &mut editor.state.cover_page_draft,
+                    &mut editor.state.cover_page_edit,
+                    &key,
+                    cx,
+                ) {
+                    editor.state.page_key(&key);
+                }
             }
             if key == FieldKey::Enter {
                 let t = shell.t();
                 save_editor_cover_page(shell, &t);
                 cx.notify();
+            }
+        }),
+        page_pointer: field_pointer_action(weak, |shell, pointer, _window, _cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                let state = &mut editor.state;
+                state.cover_page_edit.pointer(&state.cover_page_draft, &pointer);
             }
         }),
         save_page: window_action(weak, move |shell, _window, cx| {
@@ -2344,11 +2811,16 @@ impl Render for Shell {
                             layout: self.state.window_layout,
                             asking: reader.asking,
                             typed: &reader.typed,
+                            typed_edit: &reader.typed_edit,
+                            jump_input: &reader.typed_input,
                             jump_focus: &reader.jump_focus,
+                            jump_focused: reader.jump_focus.is_focused(window),
                             view_controls,
                             on_back: actions.close.clone(),
                             on_jump_open: actions.jump_open.clone(),
+                            on_jump_focus: actions.jump_focus.clone(),
                             on_jump_key: actions.jump_key.clone(),
+                            on_jump_pointer: actions.jump_pointer.clone(),
                         }),
                     ));
                 }

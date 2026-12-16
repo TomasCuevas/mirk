@@ -9,8 +9,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, FocusHandle, IntoElement, ObjectFit, SharedString, Window,
-    anchored, deferred, div, img, point, prelude::*, px, relative, svg,
+    AnchoredPositionMode, AnyElement, App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle,
+    SharedString, Window, anchored, deferred, div, img, point, prelude::*, px, relative, svg,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
@@ -28,7 +28,8 @@ use crate::book_card::{self, CardAction};
 use crate::book_grid;
 use crate::covers::CoverCache;
 use crate::navbar::SIDEBAR_WIDTH;
-use crate::text_input::{self, FieldKeyAction};
+use crate::popover::{self, PopoverKey};
+use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
 
 const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
@@ -236,6 +237,13 @@ pub fn select_menu_width(layout: WindowLayout, window_width: Option<f64>) -> f32
     width.max(0.0)
 }
 
+/// The authors the selector offers, by index: "all" first, then every author the cards show (R39/S2).
+pub fn author_values(entries: &[LibraryEntry], locale: &str) -> Vec<String> {
+    let mut values = vec![ALL_AUTHORS.to_string()];
+    values.extend(filter_authors(entries, locale));
+    values
+}
+
 /// The controls the screen is holding, with the search field's focus and whichever selector is open.
 pub struct LibraryState {
     /// The reader's filter, order and page.
@@ -244,22 +252,41 @@ pub struct LibraryState {
     pub open_select: Option<SelectKind>,
     /// The search field's focus handle.
     pub search_focus: FocusHandle,
+    /// The search field's caret and selection (T15).
+    pub search_edit: FieldState,
+    /// The search field's text-input adapter (T15).
+    pub search_input: Entity<FieldInput>,
+    /// The option the open selector's arrows are on (T15).
+    pub select_highlight: Option<usize>,
+    /// The open selector's own focus handle, so its arrows and Escape reach it (T15).
+    pub select_focus: FocusHandle,
+    /// Keeps the open selector's highlighted option scrolled into view (T15).
+    pub select_scroll: ScrollHandle,
 }
 
 impl LibraryState {
     /// The screen as it opens, with a focus handle for its search field.
-    pub fn new(cx: &App) -> Self {
+    pub fn new(cx: &mut App, link: text_input::FieldLink) -> Self {
+        let search_focus = cx.focus_handle();
+        let search_input = cx.new(|_| FieldInput::new(link, search_focus.clone()));
         Self {
             controls: LibraryControls::new(),
             open_select: None,
-            search_focus: cx.focus_handle(),
+            search_focus,
+            search_edit: FieldState::new(),
+            search_input,
+            select_highlight: None,
+            select_focus: cx.focus_handle(),
+            select_scroll: ScrollHandle::new(),
         }
     }
 
     /// Returns the screen's controls to how they open, closed selector included.
     pub fn reset(&mut self) {
         self.controls.reset();
+        self.search_edit.reset();
         self.open_select = None;
+        self.select_highlight = None;
     }
 }
 
@@ -277,6 +304,10 @@ pub struct LibraryActions {
     pub search_focus: WindowAction,
     /// One keystroke in the search field.
     pub search_key: FieldKeyAction,
+    /// One pointer gesture in the search field.
+    pub search_pointer: FieldPointerAction,
+    /// One keystroke in whichever selector's option list is open.
+    pub select_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
     /// Toggles one selector's option list.
     pub toggle_select: Rc<dyn Fn(SelectKind, &mut Window, &mut App)>,
     /// Chooses one author from the selector, or "all".
@@ -503,12 +534,16 @@ fn controls_row(
     let search = text_input::render_field(
         SharedString::from("library-search"),
         &state.controls.query,
+        &state.search_edit,
+        &state.search_input,
         Some(&placeholder),
         SharedString::from(filter_label.clone()),
         &state.search_focus,
         state.search_focus.is_focused(window),
+        text_input::FieldLook::Standard,
         actions.search_focus.clone(),
         actions.search_key.clone(),
+        actions.search_pointer.clone(),
     );
     let mut search_label = div()
         .flex()
@@ -526,15 +561,18 @@ fn controls_row(
         search_label.flex_basis(relative(1.0)).flex_grow_0()
     };
 
-    let authors = state.controls.authors(entries, locale);
     let chosen = state.controls.chosen_author(entries, locale);
-    let mut author_options = vec![(
-        ALL_AUTHORS.to_string(),
-        t.get("library.authorAll"),
-    )];
-    for author in &authors {
-        author_options.push((author.clone(), author.clone()));
-    }
+    let author_options: Vec<(String, String)> = author_values(entries, locale)
+        .into_iter()
+        .map(|value| {
+            let label = if value == ALL_AUTHORS {
+                t.get("library.authorAll")
+            } else {
+                value.clone()
+            };
+            (value, label)
+        })
+        .collect();
     let author_label = if chosen.is_empty() {
         t.get("library.authorAll")
     } else {
@@ -542,15 +580,24 @@ fn controls_row(
     };
     let toggle_author = actions.toggle_select.clone();
     let choose_author = actions.choose_author.clone();
+    let author_open = state.open_select == Some(SelectKind::Author);
     let author_field = selector(
         "library-author",
         t.get("library.authorLabel"),
         author_label,
         author_options,
-        state.open_select == Some(SelectKind::Author),
+        author_open,
+        if author_open {
+            state.select_highlight
+        } else {
+            None
+        },
+        &state.select_focus,
+        &state.select_scroll,
         menu_width,
         root,
         Rc::new(move |window, cx| toggle_author(SelectKind::Author, window, cx)),
+        actions.select_key.clone(),
         choose_author,
     );
 
@@ -565,15 +612,24 @@ fn controls_row(
         .collect();
     let toggle_sort = actions.toggle_select.clone();
     let choose_sort = actions.choose_sort.clone();
+    let sort_open = state.open_select == Some(SelectKind::Sort);
     let sort_field = selector(
         "library-sort",
         t.get("library.sortLabel"),
         t.get(&format!("library.sort.{}", state.controls.sort.as_str())),
         sort_options,
-        state.open_select == Some(SelectKind::Sort),
+        sort_open,
+        if sort_open {
+            state.select_highlight
+        } else {
+            None
+        },
+        &state.select_focus,
+        &state.select_scroll,
         menu_width,
         root,
         Rc::new(move |window, cx| toggle_sort(SelectKind::Sort, window, cx)),
+        actions.select_key.clone(),
         Rc::new(move |value: &str, window, cx| {
             if let Some(key) = SORT_KEYS.iter().copied().find(|key| key.as_str() == value) {
                 choose_sort(key, window, cx);
@@ -620,19 +676,25 @@ pub(crate) fn field_label(text: String) -> impl IntoElement {
 ///
 /// Shared with the suggestions screen, whose order selector is the same control.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn selector(
     id_prefix: &str,
     label: String,
     current_label: String,
     options: Vec<(String, String)>,
     open: bool,
+    highlight: Option<usize>,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
     menu_width: f32,
     root: f32,
     on_toggle: WindowAction,
+    on_key: Rc<dyn Fn(PopoverKey, &mut Window, &mut App)>,
     on_choose: Rc<dyn Fn(&str, &mut Window, &mut App)>,
 ) -> AnyElement {
-    let field = div()
+    let mut field = div()
         .id(SharedString::from(format!("{id_prefix}-field")))
+        .track_focus(focus)
         .flex()
         .flex_row()
         .items_center()
@@ -654,6 +716,7 @@ pub(crate) fn selector(
         .cursor_pointer()
         .hover(|style| style.border_color(theme::line_strong()))
         .aria_label(SharedString::from(label.clone()))
+        .aria_expanded(open)
         .on_click(move |_event, window, cx| on_toggle(window, cx))
         .child(
             div()
@@ -669,6 +732,17 @@ pub(crate) fn selector(
                 .child(svg().data(ICON_CARET).size(px(12.0))),
         );
 
+    if open {
+        let on_key = on_key.clone();
+        field = field.on_key_down(move |event, window, cx| {
+            let key = popover::popover_key(event);
+            if key != PopoverKey::None {
+                cx.stop_propagation();
+                on_key(key, window, cx);
+            }
+        });
+    }
+
     let mut holder = div()
         .relative()
         .w_full()
@@ -683,6 +757,9 @@ pub(crate) fn selector(
             .gap(px(1.6))
             .p(px(3.2))
             .w(px(menu_width))
+            .max_h(px(240.0))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
             .border_1()
             .border_color(theme::glass_border())
             .rounded(theme::r_md())
@@ -692,19 +769,23 @@ pub(crate) fn selector(
         for (index, (value, option_label)) in options.into_iter().enumerate() {
             let choose = on_choose.clone();
             let chosen_value = value.clone();
-            menu = menu.child(
-                div()
-                    .id(SharedString::from(format!("{id_prefix}-option-{index}")))
-                    .px(px(8.8))
-                    .py(px(5.6))
-                    .rounded(theme::r_xs())
-                    .text_size(theme::text_sm())
-                    .text_color(theme::fg())
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::menu_row_hover()))
-                    .on_click(move |_event, window, cx| choose(&chosen_value, window, cx))
-                    .child(SharedString::from(option_label)),
-            );
+            let is_highlighted = highlight == Some(index);
+            let mut row = div()
+                .id(SharedString::from(format!("{id_prefix}-option-{index}")))
+                .px(px(8.8))
+                .py(px(5.6))
+                .rounded(theme::r_xs())
+                .text_size(theme::text_sm())
+                .text_color(theme::fg())
+                .cursor_pointer()
+                .aria_selected(is_highlighted)
+                .hover(|style| style.bg(theme::menu_row_hover()))
+                .on_click(move |_event, window, cx| choose(&chosen_value, window, cx))
+                .child(SharedString::from(option_label));
+            if is_highlighted {
+                row = row.bg(theme::menu_row_hover());
+            }
+            menu = menu.child(row);
         }
         holder = holder.child(deferred(
             anchored()
