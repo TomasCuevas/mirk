@@ -13,10 +13,12 @@ mod category_screen;
 mod covers;
 mod dialogs;
 mod document_editor;
+mod folder_scan;
 mod home_screen;
 mod library_screen;
 mod modal;
 mod navbar;
+mod onboarding;
 mod packaging;
 mod platform;
 mod popover;
@@ -117,6 +119,10 @@ pub struct Shell {
     _refresh_task: Task<()>,
     /// The layout reconcile loop, kept alive with the window.
     _reconcile_task: Task<()>,
+    /// The first-run onboarding flow while it owns the window, or `None` once done or skipped.
+    onboarding: Option<onboarding::Onboarding>,
+    /// The reusable background folder scan service (T7).
+    folder_scan: folder_scan::FolderScan,
 }
 
 /// One choice an open Biblioteca selector can land on with Enter (T15).
@@ -247,6 +253,14 @@ impl Shell {
             .and_then(|path| path.parent().map(Path::to_path_buf));
         let covers = CoverCache::new(data_directory.as_deref().map(commands::covers_directory));
 
+        // S10: only a usable store whose gate says Show owns the window with onboarding.
+        let onboarding = if store.is_some() && state.store_error.is_none() && !state.onboarding_done
+        {
+            Some(onboarding::Onboarding::new())
+        } else {
+            None
+        };
+
         // T11's named gap: closing the application with a document open never passed through
         // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
         // with the process. GPUI runs the app-quit hooks before tearing the window down. The platform
@@ -323,6 +337,8 @@ impl Shell {
             reader_timer_deadline: None,
             _refresh_task: refresh,
             _reconcile_task: reconcile_task,
+            onboarding,
+            folder_scan: folder_scan::FolderScan::new(),
         }
     }
 
@@ -741,6 +757,190 @@ impl Shell {
 
     fn t(&self) -> Translate {
         self.state.locale.translate()
+    }
+
+    /// Applies the native folder picker's answer to the onboarding flow (T7).
+    ///
+    /// A cancel keeps the current path and step; a real choice sets the path and moves to step 2
+    /// (or replaces the path on step 2).
+    fn onboarding_folder_picked(&mut self, picked: Result<Option<String>, String>) {
+        if let Err(error) = &picked {
+            eprintln!("the folder chooser could not be opened: {error}");
+        }
+        let Ok(Some(path)) = picked else {
+            return;
+        };
+        if let Some(flow) = self.onboarding.as_mut() {
+            flow.state.choose_folder(&path);
+        }
+    }
+
+    /// Starts the onboarding scan on a worker thread and forwards its completion back to the UI.
+    fn start_onboarding_scan(&mut self, cx: &mut Context<Self>) {
+        if self.folder_scan.is_running() {
+            return;
+        }
+        let Some(flow) = self.onboarding.as_mut() else {
+            return;
+        };
+        if !flow.state.start_scan() {
+            return;
+        }
+        let Some(path) = flow.state.path().map(str::to_string) else {
+            flow.state.cancel_scan();
+            return;
+        };
+        let preexisting: Vec<i64> = self
+            .store
+            .as_ref()
+            .and_then(|store| store.folders().ok())
+            .map(|folders| folders.into_iter().map(|folder| folder.id).collect())
+            .unwrap_or_default();
+        match self.folder_scan.start(path.clone()) {
+            Ok(pending) => {
+                let generation = pending.generation;
+                let receiver = pending.receiver;
+                let weak = cx.entity().downgrade();
+                cx.spawn(async move |_this, cx| {
+                    let completion = loop {
+                        match receiver.try_recv() {
+                            Ok(completion) => break completion,
+                            Err(mpsc::TryRecvError::Empty) => {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(50))
+                                    .await;
+                            }
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                break folder_scan::ScanCompletion::Failed {
+                                    path: path.clone(),
+                                    reason: "the scan worker stopped without an answer".to_string(),
+                                    reason_code: "unknown".to_string(),
+                                };
+                            }
+                        }
+                    };
+                    let event = folder_scan::ScanEvent {
+                        generation,
+                        completion,
+                    };
+                    weak.update(cx, |shell, cx| {
+                        shell.onboarding_scan_settled(event, preexisting);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            Err(error) => {
+                eprintln!("the onboarding scan could not start: {error}");
+                if let Some(flow) = self.onboarding.as_mut() {
+                    flow.state.scan_failed("unknown");
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// Cancels the running onboarding scan, returning to step 2 with the same path immediately.
+    fn cancel_onboarding_scan(&mut self, cx: &mut Context<Self>) {
+        self.folder_scan.cancel();
+        if let Some(flow) = self.onboarding.as_mut() {
+            flow.state.cancel_scan();
+        }
+        cx.notify();
+    }
+
+    /// Settles a background scan on the UI thread, ignoring a late cancelled generation.
+    fn onboarding_scan_settled(&mut self, event: folder_scan::ScanEvent, preexisting: Vec<i64>) {
+        let accepted = self.folder_scan.accept(event.generation);
+        if !accepted || self.onboarding.is_none() {
+            // A cancelled scan that persisted a new folder is rolled back; a pre-existing folder is
+            // never touched.
+            if let folder_scan::ScanCompletion::Finished {
+                root,
+                discovered,
+                path,
+                ..
+            } = &event.completion
+            {
+                if *discovered > 0 {
+                    self.rollback_onboarding_folder(root, &preexisting, path);
+                }
+            }
+            return;
+        }
+        match event.completion {
+            folder_scan::ScanCompletion::Cancelled { .. } => {
+                if let Some(flow) = self.onboarding.as_mut() {
+                    flow.state.cancel_scan();
+                }
+            }
+            folder_scan::ScanCompletion::Failed {
+                reason,
+                reason_code,
+                ..
+            } => {
+                eprintln!("the folder could not be scanned: {reason}");
+                if let Some(flow) = self.onboarding.as_mut() {
+                    flow.state.scan_failed(&reason_code);
+                }
+            }
+            folder_scan::ScanCompletion::Finished { discovered, .. } => {
+                if let Some(flow) = self.onboarding.as_mut() {
+                    flow.state.scan_finished(discovered);
+                }
+                if discovered > 0 {
+                    if let Some(store) = self.store.as_ref() {
+                        self.state.load_library(store);
+                        self.state.load_folders(store);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes the watched folder a cancelled onboarding scan created, leaving any pre-existing
+    /// folder alone.
+    fn rollback_onboarding_folder(&mut self, root: &str, preexisting: &[i64], path: &str) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let folders = match store.folders() {
+            Ok(folders) => folders,
+            Err(error) => {
+                eprintln!("the cancelled scan's folders could not be read: {error}");
+                return;
+            }
+        };
+        let Some(id) = folder_scan::newly_recorded_folder(&folders, preexisting, root) else {
+            return;
+        };
+        match commands::remove_folder(store, id) {
+            Ok(_) => {
+                eprintln!("the cancelled scan of {path} was rolled back");
+                self.state.load_library(store);
+                self.state.load_folders(store);
+            }
+            Err(error) => {
+                eprintln!("the cancelled scan's folder could not be rolled back: {error}")
+            }
+        }
+    }
+
+    /// Marks onboarding done and lands Biblioteca (empty after skip, populated after completion).
+    fn leave_onboarding_for_library(&mut self, cx: &mut Context<Self>) {
+        let saved = self.state.finish_onboarding(self.store.as_ref());
+        if !saved {
+            eprintln!("onboarding could not be persisted; leaving it for this session anyway");
+        }
+        self.onboarding = None;
+        self.folder_scan.cancel();
+        self.select_screen(Screen::Library);
+        if let Some(store) = self.store.as_ref() {
+            self.state.load_library(store);
+            self.state.load_folders(store);
+        }
+        cx.notify();
     }
 
     /// Routes to one of the navbar's screens.
@@ -1777,6 +1977,43 @@ fn text_action(
     })
 }
 
+/// What the onboarding flow's controls do in the shell (T7).
+fn onboarding_actions(weak: &WeakEntity<Shell>) -> onboarding::OnboardingActions {
+    onboarding::OnboardingActions {
+        choose_folder: {
+            let weak = weak.clone();
+            Rc::new(move |_window: &mut Window, cx: &mut App| {
+                weak.update(cx, |_shell, cx| {
+                    let executor = cx.background_executor().clone();
+                    cx.spawn(async move |this, cx| {
+                        let picked = executor.spawn(async move { dialogs::pick_folder() }).await;
+                        this.update(cx, |shell, cx| {
+                            shell.onboarding_folder_picked(picked);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })
+                .ok();
+            })
+        },
+        skip: window_action(weak, |shell, _window, cx| {
+            shell.leave_onboarding_for_library(cx)
+        }),
+        back: window_action(weak, |shell, _window, _cx| {
+            if let Some(flow) = shell.onboarding.as_mut() {
+                flow.state.back_to_welcome();
+            }
+        }),
+        scan: window_action(weak, |shell, _window, cx| shell.start_onboarding_scan(cx)),
+        cancel_scan: window_action(weak, |shell, _window, cx| shell.cancel_onboarding_scan(cx)),
+        open_library: window_action(weak, |shell, _window, cx| {
+            shell.leave_onboarding_for_library(cx)
+        }),
+    }
+}
+
 /// What Ajustes → Biblioteca's controls do in the shell.
 fn settings_library_actions(
     weak: &WeakEntity<Shell>,
@@ -2384,7 +2621,18 @@ impl Render for Shell {
             .font_family(theme::FONT_SANS)
             .text_size(theme::text_base());
 
-        if self.reader.is_some() {
+        if let Some(flow) = self.onboarding.as_ref() {
+            // S10: onboarding owns the whole window with its own top row — no rail, no normal bar.
+            let actions = onboarding_actions(&weak);
+            root = root.child(onboarding::render(
+                &flow.state,
+                self.state.window_width,
+                t,
+                &actions,
+                &bar_actions,
+                maximized,
+            ));
+        } else if self.reader.is_some() {
             let actions = reader_actions(&weak);
             if let Some(reader) = self.reader.as_ref() {
                 // S8: concentration draws no chrome at all, beginning with the strip that carries the

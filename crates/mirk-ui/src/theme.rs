@@ -35,6 +35,11 @@ pub fn brand_mid_soft() -> Rgba {
     rgba(0xc47aa822)
 }
 
+/// The halo the brand mark catches on the onboarding boards.
+pub fn brand_glow() -> Rgba {
+    rgba(0xe6a3c959)
+}
+
 /// Unfilled surfaces are translucent whites, so whatever is behind them — the aurora, a cover — shows
 /// through.
 pub fn canvas() -> Rgba {
@@ -171,6 +176,16 @@ pub fn menu_shadow() -> Vec<BoxShadow> {
 
 pub fn modal_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(30.0), rgba(0x04020a8c).into()).blur_radius(px(80.0))]
+}
+
+/// The drop under the three onboarding cover illustrations (board 04).
+pub fn onboarding_cover_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.0), px(14.0), rgba(0x04020a8c).into()).blur_radius(px(28.0))]
+}
+
+/// The soft halo behind the onboarding brand mark.
+pub fn brand_mark_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.0), px(0.0), brand_glow().into()).blur_radius(px(26.0))]
 }
 
 /// A lavender-tinted white reads as an edge on this field; 13% is a deliberate border.

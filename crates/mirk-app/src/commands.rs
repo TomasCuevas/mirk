@@ -939,6 +939,96 @@ fn scan_path_inner(
     Ok(view)
 }
 
+/// Scans `folder` into `store` for the onboarding flow, never recording a folder with no PDF.
+///
+/// Difference from [`scan_path`]: the folder is discovered first, and when it holds no PDF the empty
+/// report is returned without writing a watched-folder row or touching existing library rows. A
+/// positive scan persists through the same scanner count/persist path and records the canonical
+/// folder. `cancelled` is checked before discovery and before any write; when it returns true the
+/// scan answers `Ok(None)` and changes nothing.
+pub fn scan_path_if_any_pdf(
+    store: &Store,
+    identity: &dyn FileIdentity,
+    folder: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<ScanReportView>, ReasonView> {
+    scan_path_if_any_pdf_inner(store, identity, folder, cancelled).map_err(|error| {
+        let reason_code = mirk_scan::error_reason_code(&error);
+        ReasonView::from_mirk(error, reason_code)
+    })
+}
+
+/// [`scan_path_if_any_pdf`]'s body, with the error still in its core shape.
+fn scan_path_if_any_pdf_inner(
+    store: &Store,
+    identity: &dyn FileIdentity,
+    folder: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<ScanReportView>, MirkError> {
+    if cancelled() {
+        return Ok(None);
+    }
+    let root = folder.canonicalize()?;
+    if let Some(covering) = covering_folder(&store.folders()?, &root) {
+        return Err(MirkError::PathCoveredByWatchedFolder {
+            path: display_path(&root),
+            covering: display_path(&covering.path),
+        });
+    }
+
+    let scanner = Scanner::new(store, identity);
+    let discovery = scanner.discover(&root)?;
+    if cancelled() {
+        return Ok(None);
+    }
+    if discovery.pdfs.is_empty() {
+        // No PDF: report the empty discovery and write nothing — no watched folder, no documents.
+        let report = ScanReport {
+            root: discovery.root,
+            discovered: Vec::new(),
+            counted: Vec::new(),
+            skipped: discovery.skipped,
+            failures: discovery.failures,
+        };
+        return Ok(Some(ScanReportView::from(report)));
+    }
+
+    let outcome = scanner.count_and_persist(&discovery.pdfs)?;
+    store.record_folder(&discovery.root, true)?;
+    let mut failures = discovery.failures;
+    failures.extend(outcome.failures);
+    let report = ScanReport {
+        root: discovery.root,
+        discovered: discovery.pdfs,
+        counted: outcome.counted,
+        skipped: discovery.skipped,
+        failures,
+    };
+    let view = ScanReportView::from(report);
+    for failure in &view.failures {
+        eprintln!(
+            "scan failure [{}] {}: {}",
+            failure.reason_code, failure.path, failure.reason
+        );
+    }
+    Ok(Some(view))
+}
+
+/// The `settings` key that records first-run onboarding as completed or skipped (S10).
+pub const ONBOARDING_SETTING: &str = "onboarding_done";
+
+/// Whether onboarding was recorded as done. `None` means the setting was never written.
+pub fn get_onboarding_done(store: &Store) -> Result<Option<bool>, MirkError> {
+    Ok(store
+        .get_setting(ONBOARDING_SETTING)?
+        .map(|value| value == "true"))
+}
+
+/// Records onboarding as completed or skipped.
+pub fn set_onboarding_done(store: &Store) -> Result<(), MirkError> {
+    store.set_setting(ONBOARDING_SETTING, "true")
+}
+
 /// The progress providers this build knows, with their declared capability and live availability.
 pub fn provider_registry() -> Vec<ProviderView> {
     mirk_platform::progress_providers()
@@ -2917,5 +3007,104 @@ mod tests {
             document_cover(&store, 999, Path::new("/data/mirk")).expect("no document, no cover"),
             None
         );
+    }
+
+    // --- S10/T7: onboarding persistence and zero-PDF scans never record a folder ---------------
+
+    fn fixtures_folder() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/mirk-scan/tests/fixtures")
+    }
+
+    #[test]
+    fn the_onboarding_setting_round_trips_and_starts_unset() {
+        let store = in_memory_store();
+        assert_eq!(get_onboarding_done(&store).expect("read"), None);
+        set_onboarding_done(&store).expect("write");
+        assert_eq!(get_onboarding_done(&store).expect("read"), Some(true));
+        assert_eq!(
+            store.get_setting(ONBOARDING_SETTING).expect("raw setting"),
+            Some("true".to_string())
+        );
+    }
+
+    #[test]
+    fn a_folder_with_no_pdf_is_reported_empty_and_never_recorded() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let dir = TempDir::new("onboarding-empty-scan");
+
+        let report = scan_path_if_any_pdf(&store, identity.as_ref(), &dir.path, &|| false)
+            .expect("an empty folder is a successful empty scan")
+            .expect("not cancelled");
+
+        assert!(report.discovered.is_empty());
+        assert!(report.counted.is_empty());
+        assert!(
+            store.folders().expect("list folders").is_empty(),
+            "a zero-PDF scan must never record a watched folder"
+        );
+        assert_eq!(store.document_count().expect("document count"), 0);
+        assert!(library_entries(&store).expect("list").is_empty());
+    }
+
+    #[test]
+    fn a_positive_onboarding_scan_records_the_folder_and_populates_the_library() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+
+        let report = scan_path_if_any_pdf(&store, identity.as_ref(), &fixtures_folder(), &|| false)
+            .expect("scan the fixtures")
+            .expect("not cancelled");
+
+        assert_eq!(report.discovered.len(), 2);
+        assert_eq!(report.counted.len(), 2);
+        assert_eq!(store.folders().expect("list folders").len(), 1);
+        let entries = library_entries(&store).expect("list");
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.pages.is_some()));
+    }
+
+    #[test]
+    fn an_empty_onboarding_scan_leaves_an_existing_library_untouched() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        scan_path(&store, identity.as_ref(), &fixtures_folder()).expect("scan the fixtures");
+        let folders_before = store.folders().expect("folders");
+        let entries_before = library_entries(&store).expect("entries");
+
+        let dir = TempDir::new("onboarding-empty-scan-existing");
+        let report = scan_path_if_any_pdf(&store, identity.as_ref(), &dir.path, &|| false)
+            .expect("empty scan")
+            .expect("not cancelled");
+
+        assert!(report.discovered.is_empty());
+        assert_eq!(store.folders().expect("folders"), folders_before);
+        assert_eq!(library_entries(&store).expect("entries"), entries_before);
+    }
+
+    #[test]
+    fn a_cancelled_onboarding_scan_writes_nothing() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let answer = scan_path_if_any_pdf(&store, identity.as_ref(), &fixtures_folder(), &|| true)
+            .expect("cancelling is not an error");
+
+        assert_eq!(answer, None);
+        assert!(store.folders().expect("list folders").is_empty());
+        assert_eq!(store.document_count().expect("document count"), 0);
+    }
+
+    #[test]
+    fn a_missing_onboarding_folder_is_labelled_and_records_nothing() {
+        let store = in_memory_store();
+        let identity = mirk_platform::backends().file_identity;
+        let dir = TempDir::new("onboarding-missing-scan");
+        let gone = dir.path.join("gone");
+
+        let failure = scan_path_if_any_pdf(&store, identity.as_ref(), &gone, &|| false)
+            .expect_err("a missing folder is an error");
+        assert_eq!(failure.reason_code, "folder-missing");
+        assert!(store.folders().expect("list folders").is_empty());
+        assert_eq!(store.document_count().expect("document count"), 0);
     }
 }
