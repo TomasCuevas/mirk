@@ -119,18 +119,8 @@ pub fn page_failure_scrim() -> Rgba {
     rgba(0x0a0714e6)
 }
 
-/// The reading-progress fill, horizontal (the footer's meter): the brand running into its mid-pink
-/// (`ReaderScreen.svelte` `.meter i`).
-pub fn progress_fill() -> Background {
-    linear_gradient(
-        90.0,
-        linear_color_stop(brand(), 0.0),
-        linear_color_stop(brand_mid(), 1.0),
-    )
-}
-
-/// The reading-progress fill, vertical (the gutter's rail): the same pair running down the rail
-/// (`ReaderScreen.svelte` `.rail i`).
+/// The reading-progress fill, vertical (the gutter's rail): the brand running into its mid-pink
+/// down the rail (`ReaderScreen.svelte` `.rail i`).
 pub fn rail_fill() -> Background {
     linear_gradient(
         180.0,

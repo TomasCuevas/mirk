@@ -74,11 +74,12 @@ use crate::text_input::{
 };
 use crate::theme;
 
-/// The four-corner glyph that both enters concentration and leaves it (`ReaderScreen.svelte`).
+/// The four-corner glyph that enters concentration.
 const ICON_CONCENTRATE: &[u8] = include_bytes!("../assets/icons/concentrate.svg");
 
-/// How long the way out of concentration stays visible without pointer movement.
-const PILL_STILL_MS: u64 = 2000;
+/// What the zoom control shows in the V2 top row; its current value and meaning live in the aria
+/// label and the open menu.
+pub const ZOOM_CONTROL_TEXT: &str = "Aa";
 
 /// One flick of an inertial trackpad must not turn three pages.
 const TURN_COOLDOWN_MS: u64 = 180;
@@ -98,17 +99,29 @@ const FITS: [ReaderFit; 3] = [ReaderFit::Page, ReaderFit::Width, ReaderFit::Auto
 /// defect in the page (`PageRenderSet`: cancellation is not failure).
 const CANCELLED_PAGE: &str = "the page is no longer wanted";
 
-/// The reading column's maximum width (`ReaderScreen.svelte` `.frame` `--measure`).
-const MEASURE: f64 = 1020.0;
+/// The white sheet's maximum width in the V2 windowed reader (artboard 05).
+const SHEET_MAX_WINDOWED: f64 = 530.0;
 
-/// The frame's widest measure when no gutter is drawn (`ReaderScreen.svelte` `.frame`).
-const FRAME_MEASURE: f64 = 1180.0;
+/// The white sheet's maximum width in the maximized reader (artboard 06).
+const SHEET_MAX_MAXIMIZED: f64 = 640.0;
 
-/// The reader's footer height (`ReaderScreen.svelte` `.foot`), shown while not concentrating.
-const FOOTER_HEIGHT: f64 = 38.0;
+/// The white sheet's maximum width while concentrating (artboard 07).
+const SHEET_MAX_CONCENTRATION: f64 = 660.0;
 
-/// The width of the gutter column: 56 px in the four-per-row mode, 88 px in full screen.
-const GUTTER_AUTO: f64 = 88.0;
+/// The reader's horizontal padding in the windowed and maximized states.
+const READER_PADDING: f64 = 20.0;
+
+/// The reader's horizontal padding while concentrating.
+const CONCENTRATION_PADDING: f64 = 24.0;
+
+/// The width of the vertical progress gutter, drawn at every reading width.
+const GUTTER_WIDTH: f64 = 28.0;
+
+/// The gap between the sheet and the gutter beside it.
+const GUTTER_GAP: f64 = 26.0;
+
+/// The concentration progress ring's radius inside its 28 px box.
+const CONCENTRATION_RING_RADIUS: f64 = 12.0;
 
 /// The bar's height, which the reader's screen sits under (`window_bar::BAR_HEIGHT`).
 const WINDOW_BAR_HEIGHT: f64 = crate::window_bar::BAR_HEIGHT as f64;
@@ -137,28 +150,28 @@ pub enum ReaderKey {
 /// tested without a window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ReadingArea {
-    /// Width of the reading column: the box the sheet centres in and the width the fit rules measure.
+    /// Width of the reading column: the white sheet's width and the width the fit rules measure.
     pub column_width: f64,
-    /// Height of the scrolling box (the screen below the bar and above the footer).
+    /// Height of the scrolling box (the screen below the bar, with no footer).
     pub body_height: f64,
-    /// The gutter column's width: 0 when no gutter is drawn, 88 px in full screen.
+    /// The gutter column's width: 28 px while reading, 0 while concentrating.
     pub gutter: f64,
-    /// The column's leading margin: 20 px, or 0 beside the gutter (the gutter column is glued to the paper).
-    pub pad_start: f64,
+    /// The gutter column's left edge, from the screen's own left edge.
+    pub gutter_left: f64,
     /// The reading column's left edge, from the screen's own left edge.
     pub column_left: f64,
     /// Whether the mode is the maximized wide mode.
     pub wide: bool,
-    /// Whether the vertical gutter is drawn: wide mode, and not concentrating.
+    /// Whether the vertical gutter is drawn: always while reading, never while concentrating.
     pub show_gutter: bool,
 }
 
 /// Computes the reading area for one window size, mode and concentration state.
 ///
-/// Mirrors `ReaderScreen.svelte`'s CSS: the screen fills the column under the 44 px bar, carries a 1 px
-/// border and a 38 px footer unless concentrating, the field is capped at the 1020 px measure, and the
-/// column loses the board's 20 px leading and trailing margins — except the leading one beside the
-/// gutter, where the margin IS the gutter's column.
+/// The V2 reader has no footer and no border around a glass card: the white sheet is capped at 530 px
+/// in the windowed reader, 640 px maximized and 660 px while concentrating, and the 28 px gutter sits
+/// 26 px to its right at every reading width. The sheet and gutter group is centred inside the
+/// reader's horizontal padding; a narrow window shrinks the sheet so the gutter stays inside it.
 pub fn reading_area(
     window_width: f64,
     window_height: f64,
@@ -170,37 +183,35 @@ pub fn reading_area(
     } else {
         WINDOW_BAR_HEIGHT
     };
-    let screen_height = (window_height - bar).max(0.0);
-    let border = if concentrating { 0.0 } else { 1.0 };
-    let footer = if concentrating { 0.0 } else { FOOTER_HEIGHT };
-    let inner_width = (window_width - 2.0 * border).max(0.0);
-    let body_height = (screen_height - 2.0 * border - footer).max(0.0);
+    let body_height = (window_height - bar).max(0.0);
 
     let wide = reader_wide_mode(layout);
-    let show_gutter = wide && !concentrating;
-    let gutter = if show_gutter { GUTTER_AUTO } else { 0.0 };
-    let pad_start = if gutter > 0.0 { 0.0 } else { 20.0 };
-    let usable = (inner_width - gutter).max(0.0);
-    let field_width = usable.min(MEASURE);
-    let frame_max = if gutter > 0.0 {
-        gutter + MEASURE
+    let show_gutter = !concentrating;
+    let gutter = if show_gutter { GUTTER_WIDTH } else { 0.0 };
+    let gap = if show_gutter { GUTTER_GAP } else { 0.0 };
+    let padding = if concentrating {
+        CONCENTRATION_PADDING
     } else {
-        FRAME_MEASURE
+        READER_PADDING
     };
-    let frame_left = border + ((inner_width - frame_max).max(0.0)) / 2.0;
-    let center_offset = ((usable - field_width) / 2.0).max(0.0);
-    let column_left = if gutter > 0.0 {
-        frame_left + gutter
+    let sheet_max = if concentrating {
+        SHEET_MAX_CONCENTRATION
+    } else if wide {
+        SHEET_MAX_MAXIMIZED
     } else {
-        border + center_offset + pad_start
+        SHEET_MAX_WINDOWED
     };
-    let column_width = (field_width - pad_start - 20.0).max(0.0);
+    let inner_width = (window_width - 2.0 * padding).max(0.0);
+    let group_width = (sheet_max + gap + gutter).min(inner_width);
+    let column_width = (group_width - gap - gutter).max(0.0);
+    let column_left = padding + (inner_width - group_width).max(0.0) / 2.0;
+    let gutter_left = column_left + column_width + gap;
 
     ReadingArea {
         column_width,
         body_height,
         gutter,
-        pad_start,
+        gutter_left,
         column_left,
         wide,
         show_gutter,
@@ -1358,9 +1369,6 @@ pub struct Reader {
     pub jump_to_page: Option<u32>,
     /// Concentration: no chrome at all and the window in real fullscreen (S8).
     pub concentrating: bool,
-    /// Whether the way out of concentration is showing.
-    pub pill_visible: bool,
-    pill_deadline: Instant,
     /// The fit rule the control names when no percentage pins the zoom.
     pub fit_mode: ReaderFit,
     /// The percentage the reader pinned, or `None` while a fit rule is in force.
@@ -1458,8 +1466,6 @@ impl Reader {
             current_page: initial_page,
             jump_to_page: None,
             concentrating: false,
-            pill_visible: true,
-            pill_deadline: Instant::now(),
             fit_mode,
             pinned,
             zooming: false,
@@ -1920,42 +1926,16 @@ impl Reader {
         }
     }
 
-    /// Enters concentration: the chrome leaves and the way out shows itself first.
+    /// Enters concentration: the chrome leaves and the bottom exit hint and progress ring stand in.
     pub fn enter_concentration(&mut self) {
         self.concentrating = true;
-        self.pill_visible = true;
         self.zooming = false;
         self.asking = false;
-        self.pill_deadline = Instant::now() + Duration::from_millis(PILL_STILL_MS);
     }
 
     /// Leaves concentration.
     pub fn leave_concentration(&mut self) {
         self.concentrating = false;
-        self.pill_visible = true;
-    }
-
-    /// The pointer moved in concentration: reveal the way out and restart its stillness. Answers whether
-    /// the pill had to appear.
-    pub fn reveal_pill(&mut self) -> bool {
-        if !self.concentrating {
-            return false;
-        }
-        self.pill_deadline = Instant::now() + Duration::from_millis(PILL_STILL_MS);
-        if self.pill_visible {
-            return false;
-        }
-        self.pill_visible = true;
-        true
-    }
-
-    /// The stillness elapsed: hide the way out. Answers whether anything changed.
-    pub fn hide_pill_if_still(&mut self) -> bool {
-        if !self.concentrating || !self.pill_visible || Instant::now() < self.pill_deadline {
-            return false;
-        }
-        self.pill_visible = false;
-        true
     }
 
     /// Answers one reader key, leaving Escape to the shell (it may have to leave fullscreen).
@@ -2084,9 +2064,14 @@ impl Reader {
     }
 }
 
-/// The zoom label the bar and the footer's button both state.
+/// The zoom label the zoom control states in its accessible name.
 pub fn zoom_button_label(reader: &Reader, t: &Translate) -> String {
     zoom_label(reader.pinned, reader.fit_mode, t)
+}
+
+/// The accessible name of the `Aa` zoom control: the localized control name and the zoom in force.
+pub fn zoom_control_aria_label(current: &str, t: &Translate) -> String {
+    format!("{}: {current}", t.get("reader.zoom"))
 }
 
 /// What the reader's controls do in the shell, as closures over the shell entity.
@@ -2107,8 +2092,6 @@ pub struct ReaderActions {
     pub concentrate: WindowAction,
     /// Leaves concentration (and real fullscreen).
     pub leave_concentration: WindowAction,
-    /// The pointer moved: reveal the way out of concentration.
-    pub pointer_moved: WindowAction,
     /// Opens the bar's page field and focuses it.
     pub jump_open: WindowAction,
     /// Focuses the open page field without clearing what is typed (T15).
@@ -2131,7 +2114,6 @@ pub struct ReaderActions {
 pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElement {
     let concentrating = reader.concentrating;
     let key_action = actions.key.clone();
-    let pointer_action = actions.pointer_moved.clone();
     let interact_mouse = actions.interact.clone();
     let interact_key = actions.interact.clone();
 
@@ -2144,15 +2126,7 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
         .flex_1()
         .min_h_0()
         .w_full()
-        .when(concentrating, |screen| screen.bg(transparent_black()))
-        .when(!concentrating, |screen| {
-            screen
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::line())
-        })
-        .when(concentrating, |screen| screen.rounded(px(0.0)))
-        .when(!concentrating, |screen| screen.rounded(theme::r_lg()))
+        .bg(theme::canvas())
         .capture_any_mouse_down(move |_event, window, cx| {
             interact_mouse(window, cx);
         })
@@ -2163,9 +2137,6 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
             if let Some(key) = reader_key(event) {
                 key_action(key, window, cx);
             }
-        })
-        .on_mouse_move(move |_event, window, cx| {
-            pointer_action(window, cx);
         });
 
     match &reader.phase {
@@ -2188,7 +2159,10 @@ pub fn render(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElem
     }
 
     if concentrating {
-        root = root.child(concentration_pill(reader, t, actions));
+        root = root.child(concentration_exit_hint(t, actions));
+        if let Some(percent) = percent_read(reader.current_page, reader.total) {
+            root = root.child(concentration_ring(percent, &t));
+        }
     }
     root.into_any_element()
 }
@@ -2226,56 +2200,22 @@ fn state_box(message: String, fallback: Option<(String, WindowAction)>) -> AnyEl
     block.into_any_element()
 }
 
-/// The loaded document: the page stack, its gutter and the footer.
+/// The loaded document: the page stack and its vertical progress gutter, with no footer.
 fn render_ready(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElement {
     let Some(doc) = reader.doc.as_ref() else {
         return state_box(t.get("reader.opening"), None);
     };
     let area = reader.area;
-    let auto_mode = reader.window_layout == WindowLayout::Auto;
-    let concentrating = reader.concentrating;
     let percent = percent_read(reader.current_page, reader.total);
 
     let mut body = div().relative().flex_1().min_h_0().w_full();
     if let Some(layout) = doc.layout.as_ref() {
         body = body.child(scroller(reader, doc, layout, actions));
-        if area.show_gutter && !concentrating {
-            body = body.child(gutter(reader, area, auto_mode, percent));
+        if area.show_gutter {
+            body = body.child(gutter(reader, area, percent, &t));
         }
     }
-
-    let mut children: Vec<AnyElement> = vec![body.into_any_element()];
-
-    if !concentrating {
-        let mut foot = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::space_3())
-            .h(px(FOOTER_HEIGHT as f32))
-            .px(px(14.0))
-            .border_t_1()
-            .border_color(theme::line())
-            .text_size(theme::text_xs())
-            .text_color(theme::fg_muted());
-        if !area.wide {
-            foot = foot.child(view_controls(reader, t, false, actions));
-        }
-        if let Some(percent) = percent {
-            foot = foot.child(progress_meter(percent, auto_mode));
-        }
-        children.push(foot.into_any_element());
-    }
-
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .children(children)
-        .into_any_element()
+    body.into_any_element()
 }
 
 /// The scrolling surface: a stack as tall as the layout, with a slot for each page in the window.
@@ -2428,120 +2368,57 @@ fn page_slot(
     slot.into_any_element()
 }
 
-/// The vertical gutter: the page number, the rail and the document's length.
-fn gutter(reader: &Reader, area: ReadingArea, auto_mode: bool, percent: Option<u32>) -> AnyElement {
-    let rail_height = if auto_mode { 300.0 } else { 180.0 };
-    let filled = ((percent.unwrap_or(0) as f64 / 100.0) * rail_height).max(0.0) as f32;
-    let page_size = if auto_mode { 18.0 } else { 15.0 };
-    let total_size = if auto_mode { 13.0 } else { 12.0 };
-
-    let mut total = div()
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .text_size(px(total_size as f32))
-        .text_color(if auto_mode {
-            theme::fg()
-        } else {
-            theme::fg_muted()
-        });
-    match reader.total {
-        Some(total_pages) => {
-            total = total.child(SharedString::from(total_pages.to_string()));
-            if auto_mode {
-                total = total.child(
-                    div()
-                        .text_size(px(8.0))
-                        .text_color(theme::fg_muted())
-                        .child("PÁGINAS"),
-                );
-            }
-        }
-        None => {
-            total = total.child("—");
-        }
-    }
+/// The vertical gutter at every reading width: current page on top, the filled rail, total at the
+/// bottom. No wide-only sizes or extra wording.
+fn gutter(reader: &Reader, area: ReadingArea, percent: Option<u32>, t: &Translate) -> AnyElement {
+    let fraction = percent.unwrap_or(0).min(100) as f32 / 100.0;
+    let progress_label = match percent {
+        Some(percent) => format!("{}: {percent} %", t.get("library.sort.progress")),
+        None => t.get("library.sort.progress"),
+    };
+    let total = reader
+        .total
+        .map(|total_pages| total_pages.to_string())
+        .unwrap_or_else(|| "—".to_string());
 
     div()
+        .id("reader-gutter")
         .absolute()
         .top(px(0.0))
         .bottom(px(0.0))
-        .left(px((area.column_left.max(area.gutter) - area.gutter) as f32))
+        .left(px(area.gutter_left as f32))
         .w(px(area.gutter as f32))
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
-        .gap(px(if auto_mode { 22.0 } else { 12.0 }))
+        .gap(px(8.0))
+        .pt(px(6.0))
+        .pb(px(4.0))
+        .text_size(px(11.0))
+        .text_color(theme::fg_muted())
+        .aria_label(SharedString::from(progress_label))
+        .child(SharedString::from((reader.current_page + 1).to_string()))
         .child(
             div()
-                .font_family(theme::FONT_DISPLAY)
-                .text_size(px(page_size as f32))
-                .text_color(theme::fg())
-                .child(SharedString::from((reader.current_page + 1).to_string())),
-        )
-        .child(
-            div()
-                .relative()
-                .w(px(if auto_mode { 5.0 } else { 4.0 }))
-                .h(px(rail_height as f32))
+                .w(px(2.0))
+                .flex_1()
+                .min_h(px(0.0))
                 .rounded(px(2.0))
                 .bg(theme::track())
                 .overflow_hidden()
                 .child(
                     div()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .h(px(filled))
+                        .w_full()
+                        .h(gpui::relative(fraction))
                         .bg(theme::rail_fill()),
                 ),
         )
-        .child(total)
+        .child(SharedString::from(total))
         .into_any_element()
 }
 
-/// The footer's read-progress meter (`ReaderScreen.svelte` `.progress`).
-fn progress_meter(percent: u32, auto_mode: bool) -> AnyElement {
-    let width = if auto_mode { 120.0 } else { 100.0 };
-    let height = if auto_mode { 4.0 } else { 3.0 };
-    let fill = ((percent as f32 / 100.0) * width).max(0.0);
-    div()
-        .id("reader-progress")
-        .ml_auto()
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .aria_label(SharedString::from(format!("{percent} % del libro leído")))
-        .child(
-            div()
-                .w(px(width))
-                .h(px(height))
-                .rounded(px(2.0))
-                .bg(theme::track())
-                .overflow_hidden()
-                .child(div().h_full().w(px(fill)).bg(theme::progress_fill())),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(theme::fg())
-                .child(SharedString::from(format!("{percent} %"))),
-        )
-        .into_any_element()
-}
-
-/// The view's controls: the zoom menu and the way into concentration.
-///
-/// One piece of markup with one set of handlers, drawn in the window's bar in the wide modes and in the
-/// footer in the narrow ones (S17); `in_bar` decides where the menu opens from.
-pub fn view_controls(
-    reader: &Reader,
-    t: Translate,
-    in_bar: bool,
-    actions: &ReaderActions,
-) -> AnyElement {
+/// The view's controls in the top row: the `Aa` zoom menu and the way into concentration.
+pub fn view_controls(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElement {
     let label = zoom_button_label(reader, &t);
     let toggle = actions.zoom_toggle.clone();
     let mut zoom_button = div()
@@ -2549,31 +2426,19 @@ pub fn view_controls(
         .track_focus(&reader.zoom_focus)
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .h(px(26.0))
+        .justify_center()
+        .h(px(28.0))
         .px(px(9.0))
-        .border_1()
-        .border_color(theme::line_strong())
         .rounded(theme::r_sm())
-        .bg(theme::surface_1())
-        .text_size(px(12.0))
-        .text_color(theme::fg())
+        .text_size(px(13.0))
+        .text_color(theme::fg_muted())
         .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_2()))
-        .aria_label(SharedString::from(format!(
-            "{}: {label}",
-            t.get("reader.zoom")
-        )))
+        .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+        .aria_label(SharedString::from(zoom_control_aria_label(&label, &t)))
         .aria_expanded(reader.zooming)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_event, window, cx| toggle(window, cx))
-        .child(SharedString::from(label))
-        .child(
-            div()
-                .text_size(px(8.0))
-                .text_color(theme::fg_muted())
-                .child("▾"),
-        );
+        .child(SharedString::from(ZOOM_CONTROL_TEXT));
     if reader.zooming {
         let zoom_key = actions.zoom_key.clone();
         zoom_button = zoom_button.on_key_down(move |event, window, cx| {
@@ -2672,20 +2537,11 @@ pub fn view_controls(
             }
             menu = menu.child(row);
         }
-        let overlay = if in_bar {
-            anchored()
-                .position_mode(gpui::AnchoredPositionMode::Local)
-                .position(point(px(0.0), px(4.0)))
-                .snap_to_window_with_margin(px(8.0))
-                .child(menu)
-        } else {
-            anchored()
-                .position_mode(gpui::AnchoredPositionMode::Local)
-                .anchor(gpui::Anchor::BottomLeft)
-                .position(point(px(0.0), px(-6.0)))
-                .snap_to_window_with_margin(px(8.0))
-                .child(menu)
-        };
+        let overlay = anchored()
+            .position_mode(gpui::AnchoredPositionMode::Local)
+            .position(point(px(0.0), px(4.0)))
+            .snap_to_window_with_margin(px(8.0))
+            .child(menu);
         zoom = zoom.child(deferred(overlay));
     }
 
@@ -2693,7 +2549,7 @@ pub fn view_controls(
     div()
         .flex()
         .items_center()
-        .gap(theme::space_2())
+        .gap(px(2.0))
         .child(zoom)
         .child(
             div()
@@ -2707,7 +2563,7 @@ pub fn view_controls(
                 .text_color(theme::fg_muted())
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
-                .aria_label(SharedString::from(t.get("reader.concentrate")))
+                .aria_label(SharedString::from(t.get("reader.concentration")))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_event, window, cx| concentrate(window, cx))
                 .child(
@@ -2723,81 +2579,69 @@ pub fn view_controls(
         .into_any_element()
 }
 
-/// The way out of concentration: a pill at the top centre, revealed by pointer movement.
-fn concentration_pill(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyElement {
-    let leave = actions.leave_concentration.clone();
-    let pill = if reader.pill_visible {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .h(px(34.0))
-            .pl(theme::space_3())
-            .pr(px(6.0))
-            .border_1()
-            .border_color(theme::glass_border())
-            .rounded(theme::r_full())
-            .bg(theme::canvas())
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.0),
-                px(10.0),
-                gpui::rgba(0x00000073).into(),
-            )
-            .blur_radius(px(30.0))])
-            .text_size(px(12.0))
-            .text_color(theme::fg_muted())
-            .occlude()
-            .child(SharedString::from(t.get("reader.concentration")))
-            .child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .border_1()
-                    .border_color(theme::line_strong())
-                    .rounded(px(4.0))
-                    .bg(theme::surface_1())
-                    .text_size(px(10.0))
-                    .text_color(theme::fg())
-                    .child("Esc"),
-            )
-            .child(
-                div()
-                    .id("reader-leave-concentration")
-                    .group("reader-leave-icon")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(24.0))
-                    .rounded_full()
-                    .text_color(theme::fg_muted())
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
-                    .aria_label(SharedString::from(t.get("reader.exitConcentration")))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_event, window, cx| leave(window, cx))
-                    .child(
-                        svg()
-                            .data(ICON_CONCENTRATE)
-                            .size(px(14.0))
-                            .text_color(theme::fg_muted())
-                            .group_hover("reader-leave-icon", |style| {
-                                style.text_color(theme::fg())
-                            }),
-                    ),
-            )
-    } else {
-        div()
-    };
+/// The circular progress ring's filled and total stroke lengths for `percent`.
+pub fn progress_ring_dashes(percent: u32) -> (f64, f64) {
+    let total = 2.0 * std::f64::consts::PI * CONCENTRATION_RING_RADIUS;
+    let filled = total * percent.min(100) as f64 / 100.0;
+    (filled, total)
+}
 
+/// The 28 px concentration progress ring as SVG, filled to the real reading percentage.
+pub fn progress_ring_svg(percent: u32) -> String {
+    let (filled, total) = progress_ring_dashes(percent);
+    let rest = (total - filled).max(0.0);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11" fill="#0a0714"/><circle cx="14" cy="14" r="12" fill="none" stroke="#ffffff1c" stroke-width="2"/><circle cx="14" cy="14" r="12" fill="none" stroke="#c47aa8" stroke-width="2" stroke-linecap="round" stroke-dasharray="{filled:.2} {rest:.2}" transform="rotate(-90 14 14)"/></svg>"##
+    )
+}
+
+/// The subtle bottom-centre exit hint while concentrating; Escape (and a click) still leaves.
+fn concentration_exit_hint(t: Translate, actions: &ReaderActions) -> AnyElement {
+    let leave = actions.leave_concentration.clone();
     div()
         .absolute()
-        .top(px(16.0))
+        .bottom(px(18.0))
         .left(px(0.0))
         .right(px(0.0))
         .flex()
         .justify_center()
-        .when(!reader.pill_visible, |holder| holder.opacity(0.0))
-        .child(pill)
+        .child(
+            div()
+                .id("reader-leave-concentration")
+                .flex()
+                .items_center()
+                .h(px(28.0))
+                .px(px(12.0))
+                .border_1()
+                .border_color(theme::glass_border())
+                .rounded(theme::r_full())
+                .bg(theme::glass())
+                .text_size(px(11.0))
+                .text_color(theme::fg_muted())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+                .aria_label(SharedString::from(t.get("reader.exitConcentration")))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_event, window, cx| leave(window, cx))
+                .child(SharedString::from(t.get("reader.exitHint"))),
+        )
+        .into_any_element()
+}
+
+/// The small bottom-right circular ring showing the real reading percentage.
+fn concentration_ring(percent: u32, t: &Translate) -> AnyElement {
+    let data = progress_ring_svg(percent);
+    div()
+        .id("reader-concentration-progress")
+        .absolute()
+        .right(px(26.0))
+        .bottom(px(22.0))
+        .size(px(28.0))
+        .aria_label(SharedString::from(format!(
+            "{}: {percent} %",
+            t.get("library.sort.progress")
+        )))
+        .child(svg().data(data.as_bytes()).size(px(28.0)))
         .into_any_element()
 }
 
@@ -2819,40 +2663,91 @@ mod tests {
     }
 
     #[test]
-    fn the_reading_area_draws_the_gutter_only_in_the_maximized_mode() {
-        // Windowed three columns: no gutter, 20 px leading margin, the whole width less both margins.
-        let narrow = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
-        assert_eq!(narrow.gutter, 0.0);
-        assert_eq!(narrow.pad_start, 20.0);
-        assert!(!narrow.show_gutter);
-        assert_eq!(narrow.column_left, 21.0);
-        assert_eq!(narrow.column_width, 634.0 - 2.0 - 20.0 - 20.0);
-        // The scroller is the screen less the bar, borders and footer.
-        assert_eq!(narrow.body_height, 844.0 - 44.0 - 2.0 - 38.0);
+    fn the_reading_area_draws_the_gutter_at_every_width_with_a_530_px_sheet_and_no_footer() {
+        // Windowed three columns: the 28 px gutter is always drawn beside the 530 px sheet, with no
+        // footer and no border around the whole reader.
+        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
+        assert!(!windowed.wide);
+        assert!(windowed.show_gutter);
+        assert_eq!(windowed.gutter, 28.0);
+        assert_eq!(windowed.column_width, 530.0);
+        assert_eq!(windowed.column_left, 25.0);
+        assert_eq!(windowed.gutter_left, 25.0 + 530.0 + 26.0);
+        // The scroller is the screen less the 44 px bar, and nothing else.
+        assert_eq!(windowed.body_height, 844.0 - 44.0);
     }
 
     #[test]
-    fn the_auto_mode_draws_an_88_px_gutter_glued_to_the_paper() {
+    fn the_maximized_reader_uses_a_640_px_sheet_with_the_28_px_gutter_beside_it() {
         let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false);
         assert!(wide.wide && wide.show_gutter);
-        assert_eq!(wide.gutter, 88.0);
-        assert_eq!(wide.pad_start, 0.0);
-        // inner 1198; usable 1110; field capped at 1020, centred; column is the field less the trailing 20.
-        assert_eq!(wide.column_width, 1000.0);
-        // frame is 88 + 1020 wide, centred: left = 1 + (1198 - 1108) / 2 + 88.
-        assert_eq!(wide.column_left, 1.0 + 45.0 + 88.0);
+        assert_eq!(wide.gutter, 28.0);
+        assert_eq!(wide.column_width, 640.0);
+        // inner 1160; the 640 + 26 + 28 group is centred: left = 20 + (1160 - 694) / 2.
+        assert_eq!(wide.column_left, 20.0 + 233.0);
+        assert_eq!(wide.gutter_left, 20.0 + 233.0 + 640.0 + 26.0);
+        assert_eq!(wide.body_height, 844.0 - 44.0);
     }
 
     #[test]
-    fn concentration_removes_the_bar_the_footer_the_border_and_the_gutter() {
+    fn a_narrow_window_shrinks_the_sheet_to_keep_the_gutter_inside_the_padding() {
+        let narrow = reading_area(430.0, 844.0, WindowLayout::Columns3, false);
+        assert!(narrow.show_gutter);
+        assert_eq!(narrow.gutter, 28.0);
+        assert_eq!(narrow.column_left, 20.0);
+        // inner 390; sheet = 390 - 26 gap - 28 gutter.
+        assert_eq!(narrow.column_width, 336.0);
+    }
+
+    #[test]
+    fn concentration_removes_the_bar_the_footer_the_gutter_and_centres_a_660_px_sheet() {
         let concentrating = reading_area(1200.0, 844.0, WindowLayout::Auto, true);
         assert_eq!(concentrating.body_height, 844.0);
         assert_eq!(concentrating.gutter, 0.0);
         assert!(!concentrating.show_gutter);
-        assert_eq!(concentrating.pad_start, 20.0);
-        // inner 1200, usable 1200, field capped 1020 centred, column 1020 - 40.
-        assert_eq!(concentrating.column_width, 980.0);
-        assert_eq!(concentrating.column_left, 90.0 + 20.0);
+        // inner 1152; the 660 px sheet is centred: left = 24 + (1152 - 660) / 2.
+        assert_eq!(concentrating.column_width, 660.0);
+        assert_eq!(concentrating.column_left, 24.0 + 246.0);
+    }
+
+    #[test]
+    fn the_concentration_exit_hint_is_localized_in_both_catalogues() {
+        assert_eq!(
+            mirk_i18n::Locale::Es.translate().get("reader.exitHint"),
+            "Esc para salir"
+        );
+        assert_eq!(
+            mirk_i18n::Locale::En.translate().get("reader.exitHint"),
+            "Esc to exit"
+        );
+    }
+
+    #[test]
+    fn the_concentration_ring_follows_the_real_percentage() {
+        let (_, total) = progress_ring_dashes(0);
+        assert!((total - 2.0 * std::f64::consts::PI * 12.0).abs() < 0.001);
+        assert_eq!(progress_ring_dashes(0).0, 0.0);
+        assert!((progress_ring_dashes(50).0 - total / 2.0).abs() < 0.001);
+        assert!((progress_ring_dashes(100).0 - total).abs() < 0.001);
+        assert!((progress_ring_dashes(250).0 - total).abs() < 0.001);
+        let svg = progress_ring_svg(36);
+        assert!(svg.contains("stroke-dasharray"), "{svg}");
+        assert!(svg.contains("#c47aa8"), "{svg}");
+    }
+
+    #[test]
+    fn the_zoom_control_shows_aa_with_the_localized_accessible_name() {
+        let en = mirk_i18n::Locale::En.translate();
+        let es = mirk_i18n::Locale::Es.translate();
+        assert_eq!(ZOOM_CONTROL_TEXT, "Aa");
+        assert_eq!(
+            zoom_control_aria_label("Fit page", &en),
+            "Zoom level: Fit page"
+        );
+        assert_eq!(
+            zoom_control_aria_label("100 %", &es),
+            "Nivel de zoom: 100 %"
+        );
     }
 
     #[test]

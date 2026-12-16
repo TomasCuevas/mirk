@@ -350,24 +350,27 @@ pub fn reader_zoom(supplied: Option<ReaderZoom>) -> ReaderZoom {
     }
 }
 
-/// Whether the reader draws its wide chrome: true only in the maximized state (S6, S8).
+/// Whether the reader uses its maximized presentation — the 640 px sheet and the miniature cover
+/// beside the title: true only in the maximized state (S6, S8). Windowed keeps the 530 px sheet and
+/// draws no cover.
 pub fn reader_wide_mode(layout: WindowLayout) -> bool {
     layout == WindowLayout::Auto
 }
 
-/// What the window bar shows while a reader has the window (S10).
+/// What the window bar shows while a reader has the window (S8, S10).
 ///
-/// The bar is the window's ONE strip: the work's cover, title and author take the wordmark's place there,
-/// beside the page chip. What travels here is the work and where the reader is, reported UP by the
-/// reader rather than held here or in the shell, because the state behind the chip is the reader's own.
+/// The bar is the window's ONE strip: back, the work's cover (maximized only), title and author, the
+/// zoom and concentration controls, the page field, and the three window buttons. No footer exists.
+/// What travels here is the work and where the reader is, reported UP by the reader rather than held
+/// here or in the shell, because the state behind the page field is the reader's own.
 ///
-/// The view's own controls — the zoom menu and the way into concentration — are the bar's in the two
-/// wide modes and the reader's footer in the narrow ones ([`reader_wide_mode`]), so they are not data
-/// of this shape: the reader draws them, and the bar only lends them the strip. The back action and the
-/// page jump are the reader's handlers for the same reason.
+/// The view's own controls — the `Aa` zoom menu and the way into concentration — are drawn by the
+/// reader and lent this strip, so they are not data of this shape. The back action and the page jump
+/// are the reader's handlers for the same reason.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ReaderBar {
-    /// The work's cover as a URL the view can load, or `None` while it is unknown.
+    /// The work's cover as a URL the view can load, or `None` while it is unknown; drawn only when
+    /// [`reader_wide_mode`] is true.
     pub cover: Option<String>,
     /// The work's title, as the listing resolved it.
     pub title: String,
@@ -630,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_wide_reader_chrome_only_in_full_screen() {
+    fn shows_the_reader_cover_and_wide_sheet_only_in_the_maximized_state() {
         assert!(reader_wide_mode(WindowLayout::Auto));
         assert!(!reader_wide_mode(WindowLayout::Columns3));
     }
@@ -745,6 +748,7 @@ mod tests {
             "reader.concentrate",
             "reader.concentration",
             "reader.exitConcentration",
+            "reader.exitHint",
         ];
         for key in keys {
             let (en, es) = listed_in_both(key);

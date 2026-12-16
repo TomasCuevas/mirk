@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 222 keys, English and Spanish key-for-key.
+//! 223 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -19,6 +19,7 @@ pub const KEYS: &[&str] = &[
     "reader.concentrate",
     "reader.concentration",
     "reader.exitConcentration",
+    "reader.exitHint",
     "window.controls",
     "window.minimize",
     "window.maximize",
@@ -245,6 +246,7 @@ pub fn en(key: &str) -> Option<&'static str> {
         "reader.concentrate" => "Read in full screen",
         "reader.concentration" => "Concentration",
         "reader.exitConcentration" => "Leave concentration",
+        "reader.exitHint" => "Esc to exit",
         "window.controls" => "Window controls",
         "window.minimize" => "Minimise",
         "window.maximize" => "Maximise",
@@ -473,6 +475,7 @@ pub fn es(key: &str) -> Option<&'static str> {
         "reader.concentrate" => "Leer en pantalla completa",
         "reader.concentration" => "Concentración",
         "reader.exitConcentration" => "Salir de concentración",
+        "reader.exitHint" => "Esc para salir",
         "window.controls" => "Controles de la ventana",
         "window.minimize" => "Minimizar",
         "window.maximize" => "Maximizar",
