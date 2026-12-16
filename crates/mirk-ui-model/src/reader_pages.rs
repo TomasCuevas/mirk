@@ -99,6 +99,14 @@ pub struct PageWindow {
     /// canvas budget would prefer. `pages` is this set plus the overscan pages the budget still allows, so
     /// the two differ exactly where the window has grown around what is visible.
     pub visible: Vec<u32>,
+    /// The page the reader is on, counted from one, or `None` when the stack has no pages.
+    ///
+    /// It is normally the first page the viewport touches, so a scroll moves the current page when the
+    /// next page enters view. At the stack's own bottom it is the document's last page instead: a reader
+    /// who scrolled to the end has finished the work even when a sliver of the previous page still
+    /// touches the viewport, and progress there must count the total rather than one page short. A work
+    /// short enough to fit the viewport has no bottom to reach from the top, so page one stays current.
+    pub current: Option<u32>,
 }
 
 /// What one page's canvas buffer may be, in device pixels.
@@ -454,6 +462,7 @@ pub fn page_window(
             end: 0,
             pages: Vec::new(),
             visible: Vec::new(),
+            current: None,
         });
     }
 
@@ -531,11 +540,22 @@ pub fn page_window(
         .iter()
         .map(|box_| box_.page)
         .collect();
+    // At the stack's bottom the last page is the one being read even if the viewport still catches the
+    // previous page's last pixels. Half a pixel is the tolerance scroll offsets are compared with, so a
+    // scroller that rounds the bottom offset is still at the end. A stack no taller than the viewport
+    // has no bottom to reach from the top, and keeps the first page current there.
+    let max_top = (layout.height - viewport_height).max(0.0);
+    let current = if max_top > 0.0 && scroll_top >= max_top - 0.5 {
+        boxes.last().map(|box_| box_.page)
+    } else {
+        boxes.get(visible_first).map(|box_| box_.page)
+    };
     Ok(PageWindow {
         start: first,
         end: last + 1,
         pages,
         visible,
+        current,
     })
 }
 
@@ -2416,6 +2436,104 @@ mod tests {
             Ok(window) => window,
             Err(error) => panic!("window failed: {error}"),
         }
+    }
+
+    /// The owner's 33-page A4 work at 85 % in the 634 x 844 window's 760 px reading body.
+    fn a4_33_layout() -> PageLayout {
+        let sizes: Vec<Option<PageSize>> = (0..33)
+            .map(|_| {
+                Some(PageSize {
+                    width: 595.276,
+                    height: 841.89,
+                })
+            })
+            .collect();
+        match page_layout(
+            &sizes,
+            LayoutOptions::new(0.85).with_padding(PAGE_STACK_PADDING),
+        ) {
+            Ok(layout) => layout,
+            Err(error) => panic!("layout failed: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_33_page_a4_document_reports_the_last_page_once_its_end_is_reached() {
+        let document = a4_33_layout();
+        let viewport_height = 760.0;
+        let max_top = (document.height - viewport_height).max(0.0);
+        let at_end = window_of(
+            &document,
+            PageWindowOptions {
+                scroll_top: max_top,
+                viewport_height,
+                overscan: DEFAULT_OVERSCAN,
+                max_pages: DEFAULT_WINDOW_PAGES,
+            },
+        );
+        // The last few pixels of page 32 still touch the viewport at this zoom, but a reader who
+        // scrolled to the end has finished the work: the current page is 33, not 32.
+        assert_eq!(at_end.visible, vec![32, 33]);
+        assert_eq!(at_end.current, Some(33));
+
+        let at_top = window_of(
+            &document,
+            PageWindowOptions {
+                scroll_top: 0.0,
+                viewport_height,
+                overscan: DEFAULT_OVERSCAN,
+                max_pages: DEFAULT_WINDOW_PAGES,
+            },
+        );
+        // The top shows page 1 and the start of page 2, and page 1 is still the page somebody read.
+        assert_eq!(at_top.visible, vec![1, 2]);
+        assert_eq!(at_top.current, Some(1));
+    }
+
+    #[test]
+    fn a_middle_scroll_position_keeps_the_first_visible_page_current() {
+        let document = a4_33_layout();
+        let middle = window_of(
+            &document,
+            PageWindowOptions {
+                scroll_top: document.boxes[15].top,
+                viewport_height: 760.0,
+                overscan: DEFAULT_OVERSCAN,
+                max_pages: DEFAULT_WINDOW_PAGES,
+            },
+        );
+        assert_eq!(middle.visible, vec![16, 17]);
+        assert_eq!(middle.current, Some(16));
+    }
+
+    #[test]
+    fn a_work_short_enough_to_fit_the_viewport_keeps_page_one_current_at_the_top() {
+        let sizes: Vec<Option<PageSize>> = (0..2)
+            .map(|_| {
+                Some(PageSize {
+                    width: 200.0,
+                    height: 200.0,
+                })
+            })
+            .collect();
+        let document = match page_layout(
+            &sizes,
+            LayoutOptions::new(1.0).with_padding(PAGE_STACK_PADDING),
+        ) {
+            Ok(layout) => layout,
+            Err(error) => panic!("layout failed: {error}"),
+        };
+        let window = window_of(
+            &document,
+            PageWindowOptions {
+                scroll_top: 0.0,
+                viewport_height: 760.0,
+                overscan: DEFAULT_OVERSCAN,
+                max_pages: DEFAULT_WINDOW_PAGES,
+            },
+        );
+        assert_eq!(window.visible, vec![1, 2]);
+        assert_eq!(window.current, Some(1));
     }
 
     #[test]

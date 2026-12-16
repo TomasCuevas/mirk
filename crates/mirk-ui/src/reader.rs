@@ -929,7 +929,7 @@ fn system_now_ms() -> i64 {
 ///
 /// - [`opened`](Bookkeeping::opened): the document settled and the first page is on screen; the
 ///   recorder starts and the session takes its first visit.
-/// - [`page_reported`](Bookkeeping::page_reported): the first visible page changed, which the
+/// - [`page_reported`](Bookkeeping::page_reported): the page the reader is on changed, which the
 ///   recorder observes after the quiet period and the session records as a visit and an interaction.
 /// - [`zoom_chosen`](Bookkeeping::zoom_chosen): the reader named a zoom in the control (only a choice
 ///   is written — an untouched zoom writes nothing).
@@ -1001,7 +1001,7 @@ impl Bookkeeping {
         self.session = Some(session);
     }
 
-    /// The first visible page changed.
+    /// The page the reader is on changed.
     pub fn page_reported(&mut self, id: i64, page: u32) {
         if self.id != Some(id) || self.last_page == Some(page) {
             return;
@@ -1741,11 +1741,12 @@ impl Reader {
             .map(<[PageBox]>::to_vec)
             .unwrap_or_default();
 
-        // The first visible page is the page somebody read: report it, never an overscan neighbour.
-        if let Some(first) = plan.visible.first().copied() {
-            if doc.reported != Some(first) {
-                doc.reported = Some(first);
-                *current_page = first.saturating_sub(1);
+        // The model names the page the reader is on: the first visible page, or the last one at the
+        // document's end even when the previous page still shows a sliver above it.
+        if let Some(current) = plan.current {
+            if doc.reported != Some(current) {
+                doc.reported = Some(current);
+                *current_page = current.saturating_sub(1);
                 bookkeeping.page_reported(*id, *current_page);
             }
         }
@@ -2904,6 +2905,7 @@ mod tests {
     fn the_read_percentage_rounds_like_the_screen_did() {
         assert_eq!(percent_read(0, Some(4)), Some(25));
         assert_eq!(percent_read(1, Some(3)), Some(67));
+        assert_eq!(percent_read(32, Some(33)), Some(100));
         assert_eq!(percent_read(9, Some(3)), Some(100));
         assert_eq!(percent_read(2, Some(0)), None);
         assert_eq!(percent_read(2, None), None);
@@ -3122,6 +3124,43 @@ mod tests {
             ]
             .concat(),
         ];
+        assemble_pdf(&objects)
+    }
+
+    /// A flat PDF of `page_count` identical 300 × 400 pages, so a test can exercise a long work
+    /// without a committed fixture.
+    fn page_count_pdf(page_count: u32) -> Vec<u8> {
+        let content: &[u8] = b"q Q";
+        let content_id = 3 + page_count;
+        let kids = (0..page_count)
+            .map(|index| format!("{} 0 R", 3 + index))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {page_count} >>").into_bytes(),
+        ];
+        for _ in 0..page_count {
+            objects.push(
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents {content_id} 0 R >>"
+                )
+                .into_bytes(),
+            );
+        }
+        objects.push(
+            [
+                format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+                content,
+                b"\nendstream",
+            ]
+            .concat(),
+        );
+        assemble_pdf(&objects)
+    }
+
+    /// The one writer for the minimal PDFs tests build: objects, their xref and the trailer.
+    fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
         let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -3584,5 +3623,50 @@ mod tests {
             .reading_sessions_for_document(id)
             .expect("read the sessions");
         assert_eq!(sessions.len(), 1);
+    }
+
+    #[test]
+    fn finishing_a_33_page_work_records_the_last_page_and_its_card_reads_100_percent() {
+        let scratch = Scratch::new("finished-33");
+        let pdf = scratch.0.join("33-pages.pdf");
+        std::fs::write(&pdf, page_count_pdf(33)).expect("write the fixture");
+        let store = Store::open_in_memory().expect("in-memory store");
+        let identity = mirk_platform::backends().file_identity;
+        commands::scan_path(&store, identity.as_ref(), &scratch.0).expect("scan the folder");
+        let id = commands::library_entries(&store)
+            .expect("entries")
+            .into_iter()
+            .next()
+            .expect("the scanned document")
+            .id;
+
+        let (mut book, clock, now) = test_bookkeeping();
+        book.opened(id, 0);
+        book.set_active(true);
+        now.set(now.get() + 5000);
+        // Zero-based page 32 is page 33 of 33: what the reader reports when it reaches the end.
+        book.page_reported(id, 32);
+        clock.advance(1200);
+        book.timeout_elapsed();
+        book.closed(id, 32, ReaderZoom::Fit { rule: ReaderFit::Auto });
+        for write in book.take_writes() {
+            apply_bookkeeping_write(&store, write);
+        }
+
+        let mut state = crate::state::AppState::new();
+        state.refresh_library(&store);
+        let row = state
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .expect("the refreshed row");
+        assert_eq!(row.progress.as_ref().expect("progress recorded").page, 32);
+        let card = mirk_library_model::library::describe_progress_view(
+            row,
+            &mirk_i18n::Locale::Es.translate(),
+        );
+        assert_eq!(card.fraction, 1.0);
+        assert!(card.complete);
+        assert_eq!(card.marker, "100 %");
     }
 }

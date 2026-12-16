@@ -34,6 +34,7 @@ use mirk_ui_model::window::{library_page_size, ReaderFit, WindowLayout, DEFAULT_
 
 use crate::document_editor::Editor;
 use crate::library_screen::SelectKind;
+use crate::reader::ReaderKey;
 use crate::text_input::{self, FieldKey};
 use crate::{editor_links, state, theme, Shell};
 
@@ -502,6 +503,27 @@ impl Capture {
         self.shoot_wide(838.0, 844.0, "15-biblioteca-838.png")?;
         self.shoot_wide(1920.0, 1080.0, "16-biblioteca-pantalla-completa.png")?;
         self.shoot_reader_wide(reader_entry, "17-lector-pantalla-completa.png")?;
+
+        // The 33-page work scrolled to its end at 85 %, where page 32's last pixels still touch
+        // the viewport: the chip, the gutter and the rail must all state page 33 of 33 (T22).
+        if let Some(finished) = entries
+            .iter()
+            .find(|entry| entry.pages == Some(33))
+            .cloned()
+        {
+            self.drive(move |shell, window, cx| {
+                shell.open_reader(finished, window, cx);
+            });
+            self.settle();
+            self.drive(|shell, _, _| {
+                if let Some(reader) = shell.reader.as_mut() {
+                    reader.choose_percent(85.0);
+                    reader.key(ReaderKey::End);
+                }
+            });
+            self.settle();
+            self.shot("18-lector-final.png")?;
+        }
         Ok(())
     }
 
