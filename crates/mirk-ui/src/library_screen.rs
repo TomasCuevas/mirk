@@ -443,28 +443,22 @@ fn controls_row(
         .items_center()
         .gap(px(8.0))
         .flex_1()
-        .min_w(px(180.0))
-        .max_w(px(320.0))
-        .h(px(36.0))
-        .px(px(12.0))
-        .border_1()
+        .min_w(px(160.0))
+        .max_w(px(300.0))
+        .h(px(34.0))
+        .px(px(2.0))
+        .border_b_1()
         .border_color(if focused {
             theme::line_focus()
         } else {
-            theme::line()
+            theme::line_strong()
         })
-        .rounded(theme::r_md())
-        .bg(if focused {
-            theme::surface_2()
+        .text_color(if focused {
+            theme::fg()
         } else {
-            theme::surface_1()
+            theme::fg_muted()
         })
-        .text_color(theme::fg_muted())
-        .hover(|style| {
-            style
-                .bg(theme::surface_2())
-                .border_color(theme::line_strong())
-        })
+        .hover(|style| style.text_color(theme::fg()))
         .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
             focus_search(window, cx);
         })
@@ -489,7 +483,7 @@ fn controls_row(
         })
         .collect();
     let author_label = if chosen.is_empty() {
-        t.get("library.authorAll")
+        t.get("library.authorAny")
     } else {
         chosen.clone()
     };
@@ -557,10 +551,10 @@ fn controls_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .w_full()
         .mt(px(16.0))
-        .h(px(36.0))
+        .h(px(34.0))
         .child(search_field)
         .child(author_field)
         .child(sort_field)
@@ -592,74 +586,56 @@ pub(crate) fn selector(
         .items_center()
         .gap(px(8.0))
         .flex_none()
-        .h(px(36.0))
-        .min_w(px(132.0))
-        .max_w(px(190.0))
-        .pl(px(12.0))
-        .pr(px(8.0))
-        .border_1()
-        .border_color(if open {
-            theme::line_strong()
-        } else {
-            theme::line()
-        })
-        .rounded(theme::r_md())
+        .h(px(34.0))
+        .min_w(px(126.0))
+        .max_w(px(200.0))
+        .pl(px(14.0))
+        .pr(px(11.0))
+        .rounded(theme::r_full())
         .bg(if open {
-            theme::surface_2()
+            theme::surface_3()
         } else {
-            theme::surface_1()
+            theme::surface_2()
         })
         .cursor_pointer()
-        .hover(|style| {
-            style
-                .bg(theme::surface_2())
-                .border_color(theme::line_strong())
-        })
+        .hover(|style| style.bg(theme::surface_3()))
         .aria_label(SharedString::from(label.clone()))
         .aria_expanded(open)
         .on_click(move |_event, window, cx| on_toggle(window, cx))
         .child(
             div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(px(1.0))
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .line_height(px(10.0))
-                        .font_weight(theme::weight_medium())
-                        .text_color(theme::fg_muted())
-                        .child(SharedString::from(label.to_uppercase())),
-                )
-                .child(
-                    div()
-                        .text_size(theme::text_sm())
-                        .line_height(px(15.0))
-                        .font_weight(theme::weight_medium())
-                        .text_color(theme::fg())
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(current_label)),
-                ),
+                .flex_none()
+                .text_size(px(10.0))
+                .line_height(px(10.0))
+                .font_weight(theme::weight_medium())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(label.to_uppercase())),
         )
         .child(
             div()
-                .flex()
                 .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(24.0))
-                .rounded(theme::r_xs())
-                .bg(theme::surface_2())
-                .text_color(theme::fg_muted())
-                .child(
-                    svg()
-                        .data(ICON_CARET)
-                        .size(px(14.0))
-                        .text_color(theme::fg_muted()),
-                ),
+                .w(px(1.0))
+                .h(px(12.0))
+                .bg(theme::line_strong()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(theme::text_sm())
+                .line_height(px(15.0))
+                .font_weight(theme::weight_medium())
+                .text_color(theme::fg())
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(SharedString::from(current_label)),
+        )
+        .child(
+            svg()
+                .data(ICON_CARET)
+                .flex_none()
+                .size(px(14.0))
+                .text_color(theme::fg_muted()),
         );
 
     if open {
