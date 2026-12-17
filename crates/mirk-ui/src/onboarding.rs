@@ -4,7 +4,10 @@
 //! and no rail or normal top bar. Every decision about which step is showing and what it implies
 //! lives in `mirk-ui-model::onboarding`; this module only draws the step and wires the controls.
 
-use gpui::{div, prelude::*, px, relative, svg, AnyElement, MouseButton, SharedString};
+use gpui::{
+    div, prelude::*, px, relative, svg, Animation, AnimationExt, AnyElement, MouseButton,
+    SharedString,
+};
 use mirk_i18n::Translate;
 use mirk_ui_model::onboarding::{OnboardingState, Step, TOTAL_STEPS};
 
@@ -668,6 +671,7 @@ fn scanning_box(state: &OnboardingState, t: Translate) -> impl IntoElement {
         .child(
             div()
                 .id("onboarding-progress")
+                .relative()
                 .w_full()
                 .h(px(3.0))
                 .rounded(theme::r_full())
@@ -678,10 +682,21 @@ fn scanning_box(state: &OnboardingState, t: Translate) -> impl IntoElement {
                 ))
                 .child(
                     div()
-                        .h_full()
+                        .id("onboarding-progress-fill")
+                        .absolute()
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .left(px(0.0))
                         .w(relative(0.34))
                         .rounded(theme::r_full())
-                        .bg(theme::brand_mid()),
+                        .bg(theme::brand_mid())
+                        .with_animation(
+                            "onboarding-scan-progress",
+                            Animation::new(std::time::Duration::from_millis(1400))
+                                .repeat_synced()
+                                .with_easing(gpui::ease_in_out),
+                            |bar, delta| bar.left(relative(delta * 0.66)),
+                        ),
                 ),
         )
         .child(
