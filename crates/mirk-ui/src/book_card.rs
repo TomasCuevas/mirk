@@ -382,8 +382,6 @@ pub fn render(
         .gap(px(8.0))
         .w_full()
         .pt(px(4.0))
-        .border_t_1()
-        .border_color(theme::line())
         .child(facts_left);
 
     if let Some(pages) = entry.pages {
