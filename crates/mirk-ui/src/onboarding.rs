@@ -631,6 +631,29 @@ fn scan_lines(state: &OnboardingState, t: Translate) -> Vec<(String, String)> {
     ]
 }
 
+/// The scanning loader's phase in radians for a normalized 0–1 animation delta.
+fn scan_phase(delta: f32) -> f32 {
+    delta.rem_euclid(1.0) * std::f32::consts::TAU
+}
+
+/// The moving segment's `(left, width)` as fractions of the track.
+///
+/// The segment travels left → right → left on a cosine so its turnaround is seamless (no jump when
+/// `repeat_synced` restarts), while its width breathes slightly. At `delta == 0` it is visible at
+/// the left edge, which is also the static frame under reduced motion.
+fn scan_bar_frame(delta: f32) -> (f32, f32) {
+    let phase = scan_phase(delta);
+    let travel = 0.5 - 0.5 * phase.cos();
+    let width = 0.26 + 0.08 * phase.sin();
+    (travel * (1.0 - width), width)
+}
+
+/// The status dot's opacity: bright at the left edge, softly dimmer at the turnaround, and back,
+/// with no abrupt reset at the loop boundary. `delta == 0` is fully visible for reduced motion.
+fn scan_pulse_opacity(delta: f32) -> f32 {
+    0.4 + 0.6 * (0.5 + 0.5 * scan_phase(delta).cos())
+}
+
 fn scanning_box(state: &OnboardingState, t: Translate) -> impl IntoElement {
     div()
         .flex()
@@ -663,7 +686,12 @@ fn scanning_box(state: &OnboardingState, t: Translate) -> impl IntoElement {
                                 .size(px(7.0))
                                 .rounded_full()
                                 .bg(theme::brand_mid())
-                                .opacity(0.75),
+                                .with_animation(
+                                    "onboarding-scan-pulse",
+                                    Animation::new(std::time::Duration::from_millis(1_200))
+                                        .repeat_synced(),
+                                    |dot, delta| dot.opacity(scan_pulse_opacity(delta)),
+                                ),
                         )
                         .child(SharedString::from(t.get("onboarding.scanning.inProgress"))),
                 ),
@@ -687,15 +715,16 @@ fn scanning_box(state: &OnboardingState, t: Translate) -> impl IntoElement {
                         .top(px(0.0))
                         .bottom(px(0.0))
                         .left(px(0.0))
-                        .w(relative(0.34))
+                        .w(relative(0.26))
                         .rounded(theme::r_full())
                         .bg(theme::brand_mid())
                         .with_animation(
                             "onboarding-scan-progress",
-                            Animation::new(std::time::Duration::from_millis(1400))
-                                .repeat_synced()
-                                .with_easing(gpui::ease_in_out),
-                            |bar, delta| bar.left(relative(delta * 0.66)),
+                            Animation::new(std::time::Duration::from_millis(1_600)).repeat_synced(),
+                            |bar, delta| {
+                                let (left, width) = scan_bar_frame(delta);
+                                bar.left(relative(left)).w(relative(width))
+                            },
                         ),
                 ),
         )
@@ -907,6 +936,30 @@ mod tests {
         assert!(!is_compact(Some(COMPACT_MAX_WIDTH + 1.0)));
         assert!(!is_compact(Some(634.0)));
         assert!(!is_compact(None));
+    }
+
+    #[test]
+    fn the_scan_loader_turns_around_seamlessly_and_stays_visible_at_rest() {
+        let (left, width) = scan_bar_frame(0.0);
+        assert_eq!(left, 0.0);
+        assert!((width - 0.26).abs() < 0.001);
+        assert!((scan_bar_frame(1.0).0 - left).abs() < 0.001);
+        assert!((scan_bar_frame(1.0).1 - width).abs() < 0.001);
+        assert!((scan_pulse_opacity(0.0) - 1.0).abs() < 0.001);
+        assert!((scan_pulse_opacity(1.0) - 1.0).abs() < 0.001);
+        // Quarter period: halfway across, breathing wider; half period: at the right edge.
+        let (left_q, width_q) = scan_bar_frame(0.25);
+        assert!((left_q - 0.33).abs() < 0.001, "{left_q}");
+        assert!((width_q - 0.34).abs() < 0.001, "{width_q}");
+        let (left_h, width_h) = scan_bar_frame(0.5);
+        assert!((left_h + width_h - 1.0).abs() < 0.001);
+        assert!((scan_pulse_opacity(0.5) - 0.4).abs() < 0.001);
+        // The segment never leaves the track at any sampled phase.
+        for step in 0..=100 {
+            let delta = step as f32 / 100.0;
+            let (left, width) = scan_bar_frame(delta);
+            assert!(left >= -0.001 && width > 0.0 && left + width <= 1.001);
+        }
     }
 
     #[test]
