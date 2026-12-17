@@ -229,6 +229,23 @@ impl Shell {
         });
 
         cx.observe_window_bounds(window, |this, window, cx| {
+            let was_maximized = this.state.window_maximized == Some(true);
+            if let Some(chosen) = restore_layout_after_unmaximize(
+                was_maximized,
+                window.is_maximized(),
+                this.state.window_layout,
+            ) {
+                let persisted = match this.store.as_ref() {
+                    Some(store) => this.state.save_window_layout(store, chosen),
+                    None => {
+                        this.state.window_layout = chosen;
+                        true
+                    }
+                };
+                if persisted {
+                    apply_window_layout(window, chosen);
+                }
+            }
             this.state.window_width = Some(window.viewport_size().width.to_f64());
             this.state.window_maximized = Some(window.is_maximized());
             // Where the window really is now, for the tray's Show to reopen there (T24).
@@ -2294,6 +2311,20 @@ fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
     }
 }
 
+/// The layout correction an unmaximize gesture needs immediately, before the debounced loop ticks.
+///
+/// Windows + Down calls the compositor directly, so the window reports its restored bounds first
+/// and the stored `Auto` layout follows up to two seconds later. Switching in that same bounds
+/// callback prevents the maximized arrangement from painting once at the restored width.
+fn restore_layout_after_unmaximize(
+    was_maximized: bool,
+    is_maximized: bool,
+    layout: WindowLayout,
+) -> Option<WindowLayout> {
+    (was_maximized && !is_maximized && layout == WindowLayout::Auto)
+        .then_some(WindowLayout::Columns3)
+}
+
 /// The interface model's layout as `mirk_app::layout`'s own enum.
 fn app_layout(layout: WindowLayout) -> mirk_app::layout::WindowLayout {
     match layout {
@@ -3123,5 +3154,28 @@ mod tests {
         untouched.author_input = "   ".to_string();
         let (_, chips) = prepare_editor_save(&mut untouched, &t).expect("save payload");
         assert_eq!(chips, vec!["Ursula K. Le Guin"]);
+    }
+
+    #[test]
+    fn unmaximizing_restores_the_windowed_layout_before_the_debounced_tick() {
+        assert_eq!(
+            restore_layout_after_unmaximize(true, false, WindowLayout::Auto),
+            Some(WindowLayout::Columns3)
+        );
+        assert_eq!(
+            restore_layout_after_unmaximize(true, false, WindowLayout::Columns3),
+            None,
+            "an already windowed layout needs no correction"
+        );
+        assert_eq!(
+            restore_layout_after_unmaximize(true, true, WindowLayout::Auto),
+            None,
+            "a resize that is still maximized stays in the maximized layout"
+        );
+        assert_eq!(
+            restore_layout_after_unmaximize(false, false, WindowLayout::Auto),
+            None,
+            "only the transition from maximized to restored switches immediately"
+        );
     }
 }
