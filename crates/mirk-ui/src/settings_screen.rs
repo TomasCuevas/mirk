@@ -157,7 +157,7 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
             .flex_col()
             .items_center()
             .w_full()
-            .pt(px(16.0))
+            .pt(px(56.0))
             .child(
                 div()
                     .flex()
@@ -165,7 +165,7 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                     .items_start()
                     .w_full()
                     .max_w(px(1072.0))
-                    .gap(px(42.0))
+                    .gap(px(64.0))
                     .child(mast)
                     .child(
                         div()
@@ -175,7 +175,7 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                             .min_w(px(0.0))
                             .border_l_1()
                             .border_color(theme::line_strong())
-                            .pl(px(41.0))
+                            .pl(px(63.0))
                             .child(library_section)
                             .child(app_section),
                     ),
