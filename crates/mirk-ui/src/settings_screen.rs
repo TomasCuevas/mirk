@@ -123,14 +123,20 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                 &t,
                 library_actions.choose_folder.clone(),
                 Some(22.0),
+                true,
             ))
             .child(
-                div().mt(px(28.0)).w_full().max_w(px(340.0)).child(
-                    theme::illustration(HERO_LARGE)
-                        .w(px(340.0))
-                        .h(px(208.25))
-                        .object_fit(gpui::ObjectFit::Contain),
-                ),
+                div()
+                    .mt(px(28.0))
+                    .w_full()
+                    .max_w(px(340.0))
+                    .self_center()
+                    .child(
+                        theme::illustration(HERO_LARGE)
+                            .w(px(340.0))
+                            .h(px(208.25))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    ),
             )
             .child(
                 div()
@@ -159,7 +165,7 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                     .items_start()
                     .w_full()
                     .max_w(px(1072.0))
-                    .gap(px(84.0))
+                    .gap(px(42.0))
                     .child(mast)
                     .child(
                         div()
@@ -167,6 +173,9 @@ pub fn render(view: SettingsScreenView<'_>) -> AnyElement {
                             .flex_col()
                             .flex_1()
                             .min_w(px(0.0))
+                            .border_l_1()
+                            .border_color(theme::line_strong())
+                            .pl(px(41.0))
                             .child(library_section)
                             .child(app_section),
                     ),
