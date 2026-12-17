@@ -18,6 +18,19 @@ use std::sync::Arc;
 use mirk_app::commands;
 use mirk_store::WatchedFolder;
 
+/// The minimum time the onboarding scan screen stays visible after the scan starts (S10).
+///
+/// A tiny folder finishes in a few milliseconds; holding the scanning step for 2.4 s lets the reader
+/// see what is happening before the result replaces it. The scan itself is not delayed — only the
+/// UI's transition to Ready / No PDFs.
+pub const ONBOARDING_SCAN_MIN_VISIBLE: std::time::Duration =
+    std::time::Duration::from_millis(2_400);
+
+/// How much longer the scanning screen must remain after `elapsed` has passed since the scan started.
+pub fn onboarding_scan_hold(elapsed: std::time::Duration) -> std::time::Duration {
+    ONBOARDING_SCAN_MIN_VISIBLE.saturating_sub(elapsed)
+}
+
 /// The generation that tags one background scan.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Generation(pub u64);
@@ -264,6 +277,23 @@ mod tests {
         assert!(!service.is_running());
         assert_eq!(service.active_path, None);
         assert!(!service.accept(generation));
+    }
+
+    #[test]
+    fn the_onboarding_scan_screen_has_a_minimum_visible_time() {
+        use std::time::Duration;
+        assert_eq!(
+            onboarding_scan_hold(Duration::from_millis(100)),
+            Duration::from_millis(2_300)
+        );
+        assert_eq!(
+            onboarding_scan_hold(Duration::from_millis(2_400)),
+            Duration::ZERO
+        );
+        assert_eq!(
+            onboarding_scan_hold(Duration::from_millis(4_000)),
+            Duration::ZERO
+        );
     }
 
     #[test]
