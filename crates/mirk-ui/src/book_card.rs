@@ -97,6 +97,21 @@ fn corner_cut() -> impl IntoElement {
     )
 }
 
+/// The hairline around a cover, painted as an inner layer so the corner wedge can cover the cut
+/// edge after it. A frame border on the outer box paints above children and leaves a rounded outline
+/// over the notch instead of a real cut.
+fn cover_border() -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
+        .rounded(theme::r_md())
+        .border_1()
+        .border_color(theme::line())
+}
+
 /// The cover frame a card and the Inicio hero draw (S7): the 9/11 sheet with a dog-ear corner cut.
 ///
 /// The 9/11 box belongs to the frame, not the `img`: GPUI's image element replaces an `Auto` height
@@ -110,10 +125,9 @@ pub fn cover_frame(entry: &LibraryEntry, t: &Translate, covers: &CoverCache) -> 
             .aspect_ratio(9.0 / 11.0)
             .overflow_hidden()
             .rounded(theme::r_md())
-            .border_1()
-            .border_color(theme::line())
             .bg(theme::surface_1())
             .child(img(path).size_full().object_fit(ObjectFit::Cover))
+            .child(cover_border())
             .child(corner_cut())
             .into_any_element(),
         None => div()
@@ -123,14 +137,14 @@ pub fn cover_frame(entry: &LibraryEntry, t: &Translate, covers: &CoverCache) -> 
             .justify_center()
             .w_full()
             .aspect_ratio(9.0 / 11.0)
-            .border_1()
-            .border_color(theme::line())
+            .overflow_hidden()
             .rounded(theme::r_md())
             .bg(theme::surface_1())
             .text_center()
             .text_size(theme::text_xs())
             .text_color(theme::fg_subtle())
             .child(SharedString::from(t.get("card.cover")))
+            .child(cover_border())
             .child(corner_cut())
             .into_any_element(),
     }

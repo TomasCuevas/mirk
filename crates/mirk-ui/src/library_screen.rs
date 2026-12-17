@@ -34,6 +34,8 @@ use crate::theme;
 const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
 const ICON_NEXT: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
 const ICON_CARET: &[u8] = include_bytes!("../assets/icons/chevron_down.svg");
+const ICON_USER: &[u8] = include_bytes!("../assets/icons/user.svg");
+const ICON_SORT: &[u8] = include_bytes!("../assets/icons/sort.svg");
 const ICON_CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
 const ICON_SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
 
@@ -493,6 +495,7 @@ fn controls_row(
     let author_field = selector(
         "library-author",
         t.get("library.authorLabel"),
+        ICON_USER,
         author_label,
         &chosen,
         author_options,
@@ -525,6 +528,7 @@ fn controls_row(
     let sort_field = selector(
         "library-sort",
         t.get("library.sortLabel"),
+        ICON_SORT,
         t.get(&format!("library.sort.{}", state.controls.sort.as_str())),
         state.controls.sort.as_str(),
         sort_options,
@@ -551,7 +555,7 @@ fn controls_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(14.0))
         .w_full()
         .mt(px(16.0))
         .h(px(34.0))
@@ -566,6 +570,7 @@ fn controls_row(
 pub(crate) fn selector(
     id_prefix: &str,
     label: String,
+    icon: &'static [u8],
     current_label: String,
     selected_value: &str,
     options: Vec<(String, String)>,
@@ -588,20 +593,30 @@ pub(crate) fn selector(
         .flex_none()
         .h(px(34.0))
         .min_w(px(126.0))
-        .max_w(px(200.0))
-        .pl(px(14.0))
-        .pr(px(11.0))
-        .rounded(theme::r_full())
-        .bg(if open {
-            theme::surface_3()
+        .max_w(px(210.0))
+        .px(px(2.0))
+        .border_b_1()
+        .border_color(if open {
+            theme::line_focus()
         } else {
-            theme::surface_2()
+            theme::line_strong()
         })
         .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_3()))
+        .hover(|style| {
+            style
+                .border_color(theme::line_focus())
+                .text_color(theme::fg())
+        })
         .aria_label(SharedString::from(label.clone()))
         .aria_expanded(open)
         .on_click(move |_event, window, cx| on_toggle(window, cx))
+        .child(
+            svg()
+                .data(icon)
+                .flex_none()
+                .size(px(16.0))
+                .text_color(theme::fg_muted()),
+        )
         .child(
             div()
                 .flex_none()
