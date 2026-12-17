@@ -1,6 +1,7 @@
 {
   "title": "Mirk v2 — pantallas",
   "brief": "Rediseño completo de Inicio, Biblioteca, Lector, Ajustes y estados. Se mantienen tipografías y paleta; se cambia el lenguaje de iconos, la estructura de cada pantalla y se eliminan los modos de 2, 3 y 4 por fila: solo ventana (3 por fila) o maximizado. La navegación pasa a un riel fijo a la izquierda presente en todos los tamaños; una sola fila superior con hairline reemplaza la barra de vidrio; el vidrio queda solo para lo que flota (diálogo, aviso, popover). Los controles de ventana son tres y en orden: minimizar, maximizar o restaurar, y cerrar en la bandeja. Cerrar en la bandeja oculta la ventana en la bandeja del sistema; no cierra la aplicación. Las cards muestran el progreso solo en porcentaje y las carpetas siempre incluyen subcarpetas.",
+  "feature": "odd/tasks/mirk-v2.md",
   "artboards": [
     {
       "file": "01-inicio-windowed.html",
@@ -61,7 +62,7 @@
     {
       "file": "09-ajustes-maximized.html",
       "title": "Ajustes · maximizado",
-      "tradeoff": "Dos columnas: carpeta ilustrada y acceso para agregar otra a la izquierda; biblioteca y preferencias a la derecha.",
+      "tradeoff": "Una línea vertical separa la columna de carpetas de las preferencias. Agregar carpeta ocupa todo el ancho de la izquierda.",
       "width": 1440,
       "height": 900
     },
@@ -71,6 +72,13 @@
       "tradeoff": "Galería editorial de estados contextuales: confirmación, errores en línea, escaneo indeterminado, avisos junto a su contexto y actualizaciones; las carpetas siempre incluyen subcarpetas.",
       "width": 1280,
       "height": 1460
+    },
+    {
+      "file": "11-editor-documento.html",
+      "title": "Editor de documento",
+      "tradeoff": "Ficha de la obra sobre la biblioteca: portada grande junto al título y los autores, elección entre página e imagen y una sola fila de acciones al pie.",
+      "width": 634,
+      "height": 844
     }
   ]
 }
