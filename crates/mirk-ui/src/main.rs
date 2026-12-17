@@ -784,6 +784,7 @@ impl Shell {
             .and_then(|store| store.folders().ok())
             .map(|folders| folders.into_iter().map(|folder| folder.id).collect())
             .unwrap_or_default();
+        let scan_started = Instant::now();
         match self.folder_scan.start(path.clone()) {
             Ok(pending) => {
                 let generation = pending.generation;
@@ -807,6 +808,12 @@ impl Shell {
                             }
                         }
                     };
+                    // A tiny folder finishes at once; keep the scanning step visible long enough
+                    // for the reader to see what is happening before the result replaces it.
+                    let hold = folder_scan::onboarding_scan_hold(scan_started.elapsed());
+                    if !hold.is_zero() {
+                        cx.background_executor().timer(hold).await;
+                    }
                     let event = folder_scan::ScanEvent {
                         generation,
                         completion,
