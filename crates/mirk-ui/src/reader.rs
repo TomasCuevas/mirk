@@ -2218,6 +2218,15 @@ fn render_ready(reader: &Reader, t: Translate, actions: &ReaderActions) -> AnyEl
     body.into_any_element()
 }
 
+/// The stack's left offset inside the clipped reading column.
+///
+/// Narrower sheets centre in the column; a sheet wider than the column (a 100 % page wider than the
+/// 530 px windowed sheet) centres too, with both overflow sides clipped by the column rather than
+/// spilling over the progress gutter.
+pub fn stack_left_in_column(column_width: f64, layout_width: f64) -> f64 {
+    (column_width - layout_width) / 2.0
+}
+
 /// The scrolling surface: a stack as tall as the layout, with a slot for each page in the window.
 fn scroller(
     reader: &Reader,
@@ -2226,7 +2235,7 @@ fn scroller(
     actions: &ReaderActions,
 ) -> AnyElement {
     let area = reader.area;
-    let stack_left = area.column_left + ((area.column_width - layout.width).max(0.0) / 2.0);
+    let stack_left = stack_left_in_column(area.column_width, layout.width);
 
     let mut stack = div()
         .relative()
@@ -2243,12 +2252,14 @@ fn scroller(
         .map(|plan| position_label(&plan.visible, doc.session.num_pages()))
         .unwrap_or_else(|| "No pages".to_string());
 
+    // The scroller ends at the reading column, before the gutter: a page wider than the sheet is
+    // clipped inside the column instead of painting under the progress rail.
     let mut surface = div()
         .id("reader-scroller")
         .absolute()
         .top(px(0.0))
-        .left(px(0.0))
-        .right(px(0.0))
+        .left(px(area.column_left as f32))
+        .w(px(area.column_width.max(0.0) as f32))
         .bottom(px(0.0));
     surface = if manual_scroll_allowed(reader.fitted_rule()) {
         surface.overflow_y_scroll()
@@ -2279,7 +2290,7 @@ fn page_slot(
         .id(SharedString::from(format!("reader-page-{}", box_.page)))
         .absolute()
         .top(px(box_.top.max(0.0) as f32))
-        .left(px(left.max(0.0) as f32))
+        .left(px(left as f32))
         .w(px(box_.width.max(0.0) as f32))
         .h(px(box_.height.max(0.0) as f32))
         .overflow_hidden()
@@ -2708,6 +2719,25 @@ mod tests {
         // inner 1152; the 660 px sheet is centred: left = 24 + (1152 - 660) / 2.
         assert_eq!(concentrating.column_width, 660.0);
         assert_eq!(concentrating.column_left, 24.0 + 246.0);
+    }
+
+    #[test]
+    fn the_page_scroller_is_clipped_to_the_reading_column_before_the_gutter() {
+        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
+        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false);
+        for area in [windowed, wide] {
+            assert!(area.column_left >= 0.0);
+            assert!(
+                area.column_left + area.column_width <= area.gutter_left,
+                "the reading column must end before the gutter starts"
+            );
+            // A page wider than the sheet stays centred and is clipped by the column, never in the
+            // gutter (windowed sheet 530 px, an A4 page at 100 % is about 612 px).
+            let overwide = stack_left_in_column(area.column_width, area.column_width + 120.0);
+            assert_eq!(overwide, -60.0);
+        }
+        // A narrow page remains centred in the column.
+        assert_eq!(stack_left_in_column(530.0, 400.0), 65.0);
     }
 
     #[test]
