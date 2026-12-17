@@ -19,14 +19,14 @@
     {
       "file": "03-biblioteca-windowed.html",
       "title": "Biblioteca · ventana",
-      "tradeoff": "Tres columnas fijas; el título y el resumen de obras encabezan la pantalla, y debajo van la búsqueda y dos selectores con campo, etiqueta, valor y chevron; una sola paginación.",
+      "tradeoff": "Tres columnas fijas; bajo el título y el resumen viven la búsqueda con línea inferior y dos selectores en pastilla suave con etiqueta, valor y chevron; una sola paginación.",
       "width": 634,
       "height": 844
     },
     {
       "file": "04-biblioteca-maximized.html",
       "title": "Biblioteca · maximizado",
-      "tradeoff": "Auto-fill de siete columnas; bajo el título y su resumen viven la búsqueda y los selectores con superficie y chevron; una sola paginación.",
+      "tradeoff": "Auto-fill de siete columnas; el título y su resumen encabezan la pantalla, y debajo van la búsqueda con línea inferior, los filtros en pastilla y una sola paginación.",
       "width": 1440,
       "height": 900
     },

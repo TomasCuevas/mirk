@@ -24,6 +24,8 @@ use crate::theme;
 
 const ICON_FOLDER: &[u8] = include_bytes!("../assets/icons/folder.svg");
 const ICON_PENCIL: &[u8] = include_bytes!("../assets/icons/pencil.svg");
+/// The dog-ear wedge cut from the cover's top-right corner, matching the V2 boards' `clip-path`.
+const CORNER_CUT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="14" height="14"><path d="M0 0H14V14Z" fill="currentColor"/></svg>"##;
 
 /// What a card's action does with the document it belongs to.
 pub type CardAction = Rc<dyn Fn(&LibraryEntry, &mut Window, &mut App)>;
@@ -84,7 +86,18 @@ pub fn cover_file_name(entry: &LibraryEntry) -> Option<String> {
     }
 }
 
-/// The rounded cover frame a card and the Inicio hero draw (S7: rounded, no chamfer clip).
+/// The diagonal cut at the cover's top-right corner (boards 01–04): a canvas-coloured wedge over
+/// the cover frame, since GPUI has no CSS `clip-path`.
+fn corner_cut() -> impl IntoElement {
+    div().absolute().top(px(0.0)).right(px(0.0)).child(
+        svg()
+            .data(CORNER_CUT)
+            .size(px(14.0))
+            .text_color(theme::canvas()),
+    )
+}
+
+/// The cover frame a card and the Inicio hero draw (S7): the 9/11 sheet with a dog-ear corner cut.
 ///
 /// The 9/11 box belongs to the frame, not the `img`: GPUI's image element replaces an `Auto` height
 /// with the image's own pixel height, which made the card as tall as the cover file and cropped the
@@ -92,6 +105,7 @@ pub fn cover_file_name(entry: &LibraryEntry) -> Option<String> {
 pub fn cover_frame(entry: &LibraryEntry, t: &Translate, covers: &CoverCache) -> AnyElement {
     match covers.path(entry) {
         Some(path) => div()
+            .relative()
             .w_full()
             .aspect_ratio(9.0 / 11.0)
             .overflow_hidden()
@@ -100,8 +114,10 @@ pub fn cover_frame(entry: &LibraryEntry, t: &Translate, covers: &CoverCache) -> 
             .border_color(theme::line())
             .bg(theme::surface_1())
             .child(img(path).size_full().object_fit(ObjectFit::Cover))
+            .child(corner_cut())
             .into_any_element(),
         None => div()
+            .relative()
             .flex()
             .items_center()
             .justify_center()
@@ -115,6 +131,7 @@ pub fn cover_frame(entry: &LibraryEntry, t: &Translate, covers: &CoverCache) -> 
             .text_size(theme::text_xs())
             .text_color(theme::fg_subtle())
             .child(SharedString::from(t.get("card.cover")))
+            .child(corner_cut())
             .into_any_element(),
     }
 }
