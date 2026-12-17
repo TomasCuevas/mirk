@@ -8,7 +8,7 @@
 use gpui::{div, prelude::*, px};
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
-use mirk_ui_model::window::{grid_card_minimum, grid_columns, screen_padding, WindowLayout};
+use mirk_ui_model::window::{screen_padding, WindowLayout};
 
 use crate::book_card::{self, CardActions};
 use crate::covers::CoverCache;
@@ -26,23 +26,15 @@ pub struct GridGeometry {
 ///
 /// The board's measure: the window minus the permanent rail and the screen's own side padding
 /// ([`screen_padding`]), with a 16 px column gap windowed and 20 px maximized (boards 03 and 04).
-/// The windowed layout names its three columns; the maximized one fills against the model's own card
-/// minimum.
+/// Windowed always draws three columns and maximized always draws seven, so the 9- and 14-document
+/// page sizes fill complete rows instead of leaving a short last row on wide displays.
 fn row_geometry(layout: WindowLayout, window_width: Option<f64>) -> (f32, usize, f32) {
     let width = window_width.unwrap_or(634.0).max(0.0) as f32;
     let padding = screen_padding(layout) as f32;
     let available = (width - crate::theme::RAIL_WIDTH - 2.0 * padding).max(0.0);
-    let gap = match layout {
-        WindowLayout::Columns3 => 16.0,
-        WindowLayout::Auto => 20.0,
-    };
-    let columns = match grid_columns(layout) {
-        "3" => 3,
-        _ => {
-            let minimum = grid_card_minimum(layout) as f32;
-            let fit = ((available + gap) / (minimum + gap)).floor();
-            fit.max(1.0) as usize
-        }
+    let (gap, columns) = match layout {
+        WindowLayout::Columns3 => (16.0, 3),
+        WindowLayout::Auto => (20.0, 7),
     };
     (available, columns, gap)
 }
@@ -137,12 +129,13 @@ pub fn render_row(
 mod tests {
     use super::*;
     #[test]
-    fn honours_the_windowed_three_column_count_and_auto_fills_seven_at_1440() {
+    fn honours_the_windowed_three_column_count_and_fixes_seven_when_maximized() {
         assert_eq!(
             grid_geometry(WindowLayout::Columns3, Some(634.0)).columns,
             3
         );
         assert_eq!(grid_geometry(WindowLayout::Auto, Some(1440.0)).columns, 7);
+        assert_eq!(grid_geometry(WindowLayout::Auto, Some(1920.0)).columns, 7);
     }
 
     #[test]
@@ -164,8 +157,9 @@ mod tests {
     }
 
     #[test]
-    fn at_least_one_column_fits_when_the_window_is_unmeasured_or_tiny() {
-        assert_eq!(grid_geometry(WindowLayout::Columns3, None).columns, 3);
-        assert!(grid_geometry(WindowLayout::Auto, Some(200.0)).columns >= 1);
+    fn a_wide_row_still_has_seven_columns_so_two_pages_fill_complete_rows() {
+        let wide = grid_geometry(WindowLayout::Auto, Some(1920.0));
+        assert_eq!(wide.columns, 7);
+        assert!(wide.card_width > 200.0);
     }
 }
