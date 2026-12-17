@@ -2544,6 +2544,11 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
                 editor.state.pick_author(name);
             }
         }),
+        dismiss_suggestions: window_action(weak, |shell, _window, _cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.dismiss_suggestions();
+            }
+        }),
         remove_author: text_action(weak, |shell, name, _window, _cx| {
             if let Some(editor) = shell.editor.as_mut() {
                 editor.state.remove_author(name);

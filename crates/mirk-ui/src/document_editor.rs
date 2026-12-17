@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use gpui::{
     anchored, deferred, div, img, point, prelude::*, px, svg, AnchoredPositionMode, AnyElement,
-    App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle, SharedString, Window,
+    App, Entity, FocusHandle, IntoElement, MouseButton, ObjectFit, ScrollHandle, SharedString,
+    Window,
 };
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
@@ -244,6 +245,11 @@ impl EditorState {
         self.saved_chips = self.author_chips.clone();
         // Guardar keeps the editor open, but the author suggestions were a typing affordance,
         // never a result of saving.
+        self.dismiss_suggestions();
+    }
+
+    /// Closes the author suggestions while leaving the typed name and the editor untouched.
+    pub fn dismiss_suggestions(&mut self) {
         self.suggestions_open = false;
         self.highlighted = -1;
     }
@@ -416,6 +422,8 @@ pub struct EditorActions {
     pub author_pointer: FieldPointerAction,
     /// Adds one offered name from the list.
     pub pick_author: StrAction,
+    /// Closes the author suggestions after a click outside the author field.
+    pub dismiss_suggestions: WindowAction,
     /// Removes one chip.
     pub remove_author: StrAction,
     /// Focuses the cover page field.
@@ -687,7 +695,13 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
     .text_size(theme::text_sm());
     authors_field = authors_field.child(author_field);
 
-    let mut combobox = div().relative().w_full().child(authors_field);
+    let mut combobox = div()
+        .relative()
+        .w_full()
+        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation()
+        })
+        .child(authors_field);
     let choices = state.choices(known_authors);
     if state.suggestions_open && !choices.is_empty() && !state.restore_open {
         let mut list = div()
@@ -1038,11 +1052,15 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         .w_full()
         .overflow_y_scroll()
         .child(sheet);
+    let dismiss_suggestions = actions.dismiss_suggestions.clone();
     let content = div()
         .flex()
         .flex_col()
         .w_full()
         .max_h(content_max_height)
+        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+            dismiss_suggestions(window, cx);
+        })
         .child(header)
         .child(body)
         .child(footer);
@@ -1650,6 +1668,21 @@ mod tests {
 
         assert!(!state.suggestions_open);
         assert_eq!(state.highlighted, -1);
+    }
+
+    #[test]
+    fn clicking_outside_closes_the_author_selector_but_keeps_the_typed_name() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        state.author_input = "Ada Lovelace".to_string();
+        state.suggestions_open = true;
+        state.highlighted = 1;
+
+        state.dismiss_suggestions();
+
+        assert!(!state.suggestions_open);
+        assert_eq!(state.highlighted, -1);
+        assert_eq!(state.author_input, "Ada Lovelace");
     }
 
     #[test]
