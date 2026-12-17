@@ -19,14 +19,14 @@
     {
       "file": "03-biblioteca-windowed.html",
       "title": "Biblioteca · ventana",
-      "tradeoff": "Tres columnas fijas, búsqueda en la fila superior, progreso solo en porcentaje y un solo pie de paginación.",
+      "tradeoff": "Tres columnas fijas; el título y el resumen de obras encabezan la pantalla, y debajo van la búsqueda y dos selectores con campo, etiqueta, valor y chevron; una sola paginación.",
       "width": 634,
       "height": 844
     },
     {
       "file": "04-biblioteca-maximized.html",
       "title": "Biblioteca · maximizado",
-      "tradeoff": "Auto-fill de siete columnas con progreso solo en porcentaje; se va el hero y el riel duplicado del modo fullscreen anterior.",
+      "tradeoff": "Auto-fill de siete columnas; bajo el título y su resumen viven la búsqueda y los selectores con superficie y chevron; una sola paginación.",
       "width": 1440,
       "height": 900
     },

@@ -296,6 +296,8 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
     let mut screen = div().flex().flex_col().w_full();
 
     if body == LibraryBody::Content {
+        let now = current_unix_seconds();
+        screen = screen.child(head_row(&t, Some(library_lede(entries, now, &t))));
         screen = screen.child(controls_row(
             state,
             entries,
@@ -306,8 +308,6 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
             actions,
             window,
         ));
-        let now = current_unix_seconds();
-        screen = screen.child(head_row(&t, Some(library_lede(entries, now, &t))));
     } else {
         screen = screen.child(head_row(&t, None));
     }
@@ -397,8 +397,8 @@ fn state_line(text: String, is_error: bool) -> impl IntoElement {
         .child(SharedString::from(text))
 }
 
-/// The V2 hairline controls row: the search field with its magnifier and the quiet author/order
-/// buttons with chevrons (boards 03 and 04).
+/// The V2 Library controls row, below the heading and counts: a bordered search field with its
+/// magnifier and two surface selectors carrying a small label, the current value and a chevron.
 #[allow(clippy::too_many_arguments)]
 fn controls_row(
     state: &LibraryState,
@@ -430,27 +430,44 @@ fn controls_row(
     )
     .flex_1()
     .min_w(px(0.0))
-    .h(px(32.0))
-    .px(px(2.0))
+    .h(px(34.0))
+    .px(px(0.0))
     .border_0()
-    .border_b_1()
-    .border_color(if focused {
-        theme::line_focus()
-    } else {
-        theme::line_strong()
-    })
     .rounded(px(0.0))
     .bg(gpui::transparent_black());
 
+    let focus_search = actions.search_focus.clone();
     let search_field = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(8.0))
         .flex_1()
-        .min_w(px(0.0))
-        .max_w(px(300.0))
+        .min_w(px(180.0))
+        .max_w(px(320.0))
+        .h(px(36.0))
+        .px(px(12.0))
+        .border_1()
+        .border_color(if focused {
+            theme::line_focus()
+        } else {
+            theme::line()
+        })
+        .rounded(theme::r_md())
+        .bg(if focused {
+            theme::surface_2()
+        } else {
+            theme::surface_1()
+        })
         .text_color(theme::fg_muted())
+        .hover(|style| {
+            style
+                .bg(theme::surface_2())
+                .border_color(theme::line_strong())
+        })
+        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+            focus_search(window, cx);
+        })
         .child(
             svg()
                 .data(ICON_SEARCH)
@@ -472,7 +489,7 @@ fn controls_row(
         })
         .collect();
     let author_label = if chosen.is_empty() {
-        t.get("library.authorLabel")
+        t.get("library.authorAll")
     } else {
         chosen.clone()
     };
@@ -536,12 +553,14 @@ fn controls_row(
     );
 
     div()
+        .id("library-controls")
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(10.0))
         .w_full()
-        .h(px(44.0))
+        .mt(px(16.0))
+        .h(px(36.0))
         .child(search_field)
         .child(author_field)
         .child(sort_field)
@@ -571,32 +590,76 @@ pub(crate) fn selector(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(2.0))
+        .gap(px(8.0))
         .flex_none()
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(theme::r_sm())
-        .text_size(theme::text_sm())
-        .text_color(if open { theme::fg() } else { theme::fg_muted() })
+        .h(px(36.0))
+        .min_w(px(132.0))
+        .max_w(px(190.0))
+        .pl(px(12.0))
+        .pr(px(8.0))
+        .border_1()
+        .border_color(if open {
+            theme::line_strong()
+        } else {
+            theme::line()
+        })
+        .rounded(theme::r_md())
+        .bg(if open {
+            theme::surface_2()
+        } else {
+            theme::surface_1()
+        })
         .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+        .hover(|style| {
+            style
+                .bg(theme::surface_2())
+                .border_color(theme::line_strong())
+        })
         .aria_label(SharedString::from(label.clone()))
         .aria_expanded(open)
         .on_click(move |_event, window, cx| on_toggle(window, cx))
         .child(
             div()
+                .flex()
+                .flex_col()
+                .flex_1()
                 .min_w(px(0.0))
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(SharedString::from(current_label)),
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .line_height(px(10.0))
+                        .font_weight(theme::weight_medium())
+                        .text_color(theme::fg_muted())
+                        .child(SharedString::from(label.to_uppercase())),
+                )
+                .child(
+                    div()
+                        .text_size(theme::text_sm())
+                        .line_height(px(15.0))
+                        .font_weight(theme::weight_medium())
+                        .text_color(theme::fg())
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(SharedString::from(current_label)),
+                ),
         )
         .child(
-            div().flex_none().text_color(theme::fg_muted()).child(
-                svg()
-                    .data(ICON_CARET)
-                    .size(px(14.0))
-                    .text_color(theme::fg_muted()),
-            ),
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(24.0))
+                .rounded(theme::r_xs())
+                .bg(theme::surface_2())
+                .text_color(theme::fg_muted())
+                .child(
+                    svg()
+                        .data(ICON_CARET)
+                        .size(px(14.0))
+                        .text_color(theme::fg_muted()),
+                ),
         );
 
     if open {
@@ -610,7 +673,7 @@ pub(crate) fn selector(
         });
     }
 
-    let mut holder = div().relative().min_w(px(0.0)).child(field);
+    let mut holder = div().relative().flex_none().min_w(px(0.0)).child(field);
 
     if open {
         let mut menu = div()
