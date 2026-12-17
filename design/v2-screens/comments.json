@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "1rxu3528",
+      "file": "04-biblioteca-maximized.html",
+      "selector": "body > div > main > div:nth-of-type(4) > article:nth-of-type(1) > div",
+      "excerpt": "36 % 174 págs.",
+      "comment": "No me gusta que esta seccion tenga el borde superior, quitalo aqui y en todas las cards y luego aplicalo en la aplicacion",
+      "createdAt": "2026-12-17T15:20:09.387Z",
+      "status": "resolved",
+      "sentAt": "2026-12-17T15:20:09.409Z",
+      "resolvedAt": "2026-12-17T15:21:44.295Z",
+      "resolution": "Quité el borde superior de la fila de datos en las cards del artboard 04 y en el componente global de cards de la app."
+    }
+  ]
+}
