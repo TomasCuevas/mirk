@@ -230,7 +230,7 @@ impl Shell {
 
         cx.observe_window_bounds(window, |this, window, cx| {
             let was_maximized = this.state.window_maximized == Some(true);
-            if let Some(chosen) = restore_layout_after_unmaximize(
+            if let Some(chosen) = layout_after_window_gesture(
                 was_maximized,
                 window.is_maximized(),
                 this.state.window_layout,
@@ -2311,18 +2311,22 @@ fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
     }
 }
 
-/// The layout correction an unmaximize gesture needs immediately, before the debounced loop ticks.
+/// The layout correction a compositor maximize or restore gesture needs immediately.
 ///
-/// Windows + Down calls the compositor directly, so the window reports its restored bounds first
-/// and the stored `Auto` layout follows up to two seconds later. Switching in that same bounds
-/// callback prevents the maximized arrangement from painting once at the restored width.
-fn restore_layout_after_unmaximize(
+/// Windows + Up/Down talks to the window manager directly, so the window reports its new bounds
+/// first and the stored layout would otherwise follow on a later debounced tick. Handling both
+/// directions in that same bounds callback prevents the opposite arrangement from painting once at
+/// the new size.
+fn layout_after_window_gesture(
     was_maximized: bool,
     is_maximized: bool,
     layout: WindowLayout,
 ) -> Option<WindowLayout> {
-    (was_maximized && !is_maximized && layout == WindowLayout::Auto)
-        .then_some(WindowLayout::Columns3)
+    match (was_maximized, is_maximized, layout) {
+        (true, false, WindowLayout::Auto) => Some(WindowLayout::Columns3),
+        (false, true, WindowLayout::Columns3) => Some(WindowLayout::Auto),
+        _ => None,
+    }
 }
 
 /// The interface model's layout as `mirk_app::layout`'s own enum.
@@ -3157,25 +3161,34 @@ mod tests {
     }
 
     #[test]
-    fn unmaximizing_restores_the_windowed_layout_before_the_debounced_tick() {
+    fn window_shortcuts_switch_both_layout_directions_before_the_debounced_tick() {
         assert_eq!(
-            restore_layout_after_unmaximize(true, false, WindowLayout::Auto),
+            layout_after_window_gesture(true, false, WindowLayout::Auto),
             Some(WindowLayout::Columns3)
         );
         assert_eq!(
-            restore_layout_after_unmaximize(true, false, WindowLayout::Columns3),
+            layout_after_window_gesture(false, true, WindowLayout::Columns3),
+            Some(WindowLayout::Auto)
+        );
+        assert_eq!(
+            layout_after_window_gesture(true, false, WindowLayout::Columns3),
             None,
             "an already windowed layout needs no correction"
         );
         assert_eq!(
-            restore_layout_after_unmaximize(true, true, WindowLayout::Auto),
+            layout_after_window_gesture(false, true, WindowLayout::Auto),
+            None,
+            "an already maximized layout needs no correction"
+        );
+        assert_eq!(
+            layout_after_window_gesture(true, true, WindowLayout::Auto),
             None,
             "a resize that is still maximized stays in the maximized layout"
         );
         assert_eq!(
-            restore_layout_after_unmaximize(false, false, WindowLayout::Auto),
+            layout_after_window_gesture(false, false, WindowLayout::Auto),
             None,
-            "only the transition from maximized to restored switches immediately"
+            "a resize that is still restored does nothing"
         );
     }
 }
