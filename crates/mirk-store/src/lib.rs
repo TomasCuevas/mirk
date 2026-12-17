@@ -371,10 +371,11 @@ ALTER TABLE documents ADD COLUMN cover_image TEXT;
 ///
 /// A twin of V5's `user_title`, with one deliberate difference that lives at the WRITE boundary rather
 /// than here: the title refuses a blank because a document must have a title, while an author has a
-/// legitimate empty state — *no author of my own* — and clearing the reader's value restores the
-/// document's own author. Exactly like `user_title`, `NULL` means only "the reader has not set one",
-/// and the value never overwrites `documents.author`, so a rescan cannot rename an author a person
-/// chose and the document's own author is never destroyed.
+/// legitimate empty state — *no author of my own* — and clearing the reader's value hides the
+/// document's own author behind an explicit clear instead of erasing it. Exactly like `user_title`,
+/// `NULL` means only "the reader has not set one", and the value never overwrites `documents.author`,
+/// so a rescan cannot rename an author a person chose and the document's own author is never
+/// destroyed.
 ///
 /// Added as a migration rather than by editing an earlier schema, because all of them are **frozen**:
 /// a database an earlier build already created reports their versions, and editing the text would
@@ -931,6 +932,8 @@ struct FolderRemovalPlan {
     folder: WatchedFolder,
     /// `(documents.id, documents.path)`, sorted by path.
     documents: Vec<(i64, String)>,
+    /// The author-cleared setting keys of the documents that leave, so no reused identity inherits them.
+    cleared_author_keys: Vec<String>,
     kept: Vec<String>,
 }
 
@@ -957,24 +960,26 @@ impl FolderRemovalPlan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthorEdit<'a> {
     /// The action decided the author, as the one name the shipped interface can still write: the name,
-    /// or none for *no author of my own*, which is a legitimate action that falls back to the
-    /// document's own author.
+    /// or none for *no author of my own*, which marks the list explicitly cleared so deleting the last
+    /// author leaves no displayed author instead of falling back to the document's own author.
     ///
     /// A blank name means the same as none, because an author field the reader emptied is them saying
-    /// they have no author of their own — not a person named by spaces. This is the one-author spelling
+    /// they have no author of my own — not a person named by spaces. This is the one-author spelling
     /// of [`AuthorEdit::DecidedList`] and it means exactly a zero- or one-entry list; it stays because
     /// the IPC command and its web side still speak in one author (R42's interface half is a later
     /// unit), and a one-element list has to behave exactly like the old single author.
     Decided(Option<&'a str>),
     /// The action decided the authors, as the reader's ordered list (R42/S5).
     ///
-    /// An **empty** list is *no author of my own*: it is a decision, and it falls back to the
-    /// document's own author rather than meaning "said nothing" — that is
-    /// [`AuthorEdit::Untouched`]. Entries are trimmed and deduplicated case-insensitively in the order
-    /// given; an entry that is only whitespace is refused rather than stored as `""` (R42/S2), because
-    /// a blank chip is a mistake and `NULL` already means "not set".
+    /// An **empty** list is *no author of my own*: it is a decision, and it is recorded as an explicit
+    /// clear so no author is displayed rather than the document's own author coming back. That is
+    /// different from "said nothing", which is [`AuthorEdit::Untouched`]. Entries are trimmed and
+    /// deduplicated case-insensitively in the order given; an entry that is only whitespace is refused
+    /// rather than stored as `""` (R42/S2), because a blank chip is a mistake and `NULL` already means
+    /// "not set".
     DecidedList(&'a [&'a str]),
-    /// The action said nothing about the authors, so the reader's list stays exactly as it is.
+    /// The action said nothing about the authors, so the reader's list and explicit-clear state stay
+    /// exactly as they are.
     Untouched,
 }
 
@@ -1057,6 +1062,77 @@ fn normalize_user_authors<'a>(names: &[&'a str]) -> Result<Vec<&'a str>, MirkErr
         }
     }
     Ok(kept)
+}
+
+/// The `settings.key` prefix for a document's explicit author-cleared mark.
+const AUTHORS_CLEARED_KEY_PREFIX: &str = "authors-cleared:";
+
+/// The stable `settings.key` for one document's explicit author-cleared mark.
+///
+/// The row id is deliberately not used: SQLite reuses a deleted row's id. A known portable identity
+/// is stable across path moves, and an identity-less document falls back to a hash of its path.
+fn authors_cleared_key(
+    path: &str,
+    kind: Option<&str>,
+    volume: Option<&str>,
+    index: Option<&str>,
+    hash: Option<&str>,
+) -> String {
+    match kind {
+        None => format!(
+            "{AUTHORS_CLEARED_KEY_PREFIX}path:{:016x}",
+            fnv1a_64(path.as_bytes())
+        ),
+        Some(kind) => format!(
+            "{AUTHORS_CLEARED_KEY_PREFIX}identity:{kind}:{}:{}:{}",
+            volume.unwrap_or(""),
+            index.unwrap_or(""),
+            hash.unwrap_or("")
+        ),
+    }
+}
+
+/// The stable setting key for a decoded document's identity and path.
+fn authors_cleared_key_for_document(
+    path: &Path,
+    identity: Option<&FileId>,
+) -> Result<String, MirkError> {
+    let path = path_to_string(path)?;
+    Ok(match identity {
+        Some(identity) => {
+            let (kind, volume, index, hash) = encode_identity(identity);
+            authors_cleared_key(
+                &path,
+                Some(kind),
+                volume.as_deref(),
+                index.as_deref(),
+                hash.as_deref(),
+            )
+        }
+        None => authors_cleared_key(&path, None, None, None, None),
+    })
+}
+
+/// Writes or removes a document's explicit author-cleared mark, on a transaction or connection.
+fn set_authors_cleared_mark(
+    connection: &Connection,
+    key: &str,
+    cleared: bool,
+) -> Result<(), MirkError> {
+    if cleared {
+        connection
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, '1') \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key],
+            )
+            .map_err(storage_error)?;
+    } else {
+        connection
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])
+            .map_err(storage_error)?;
+    }
+    Ok(())
 }
 
 /// A SQLite connection to `mirk`'s database.
@@ -1381,6 +1457,29 @@ impl Store {
 
         match existing {
             Some(id) => {
+                let old_key = self
+                    .connection
+                    .query_row(
+                        "SELECT path, file_id_kind, volume_id, file_index, content_hash \
+                         FROM documents WHERE id = ?1",
+                        params![id],
+                        |row| {
+                            let path: String = row.get(0)?;
+                            let kind: Option<String> = row.get(1)?;
+                            let volume: Option<String> = row.get(2)?;
+                            let index: Option<String> = row.get(3)?;
+                            let hash: Option<String> = row.get(4)?;
+                            Ok(authors_cleared_key(
+                                &path,
+                                kind.as_deref(),
+                                volume.as_deref(),
+                                index.as_deref(),
+                                hash.as_deref(),
+                            ))
+                        },
+                    )
+                    .optional()
+                    .map_err(storage_error)?;
                 self.connection
                     .execute(
                         "UPDATE documents SET \
@@ -1407,6 +1506,26 @@ impl Store {
                         ],
                     )
                     .map_err(storage_error)?;
+                if let Some(old_key) = old_key {
+                    let new_key = match &document.identity {
+                        Some(identity) => {
+                            let (kind, volume, index, hash) = encode_identity(identity);
+                            authors_cleared_key(
+                                &path,
+                                Some(kind),
+                                volume.as_deref(),
+                                index.as_deref(),
+                                hash.as_deref(),
+                            )
+                        }
+                        None => old_key.clone(),
+                    };
+                    if new_key != old_key {
+                        let cleared = self.get_setting(&old_key)?.is_some();
+                        set_authors_cleared_mark(&self.connection, &new_key, cleared)?;
+                        set_authors_cleared_mark(&self.connection, &old_key, false)?;
+                    }
+                }
                 Ok(id)
             }
             None => {
@@ -1430,7 +1549,22 @@ impl Store {
                         ],
                     )
                     .map_err(storage_error)?;
-                Ok(self.connection.last_insert_rowid())
+                let id = self.connection.last_insert_rowid();
+                let new_key = match &document.identity {
+                    Some(identity) => {
+                        let (kind, volume, index, hash) = encode_identity(identity);
+                        authors_cleared_key(
+                            &path,
+                            Some(kind),
+                            volume.as_deref(),
+                            index.as_deref(),
+                            hash.as_deref(),
+                        )
+                    }
+                    None => authors_cleared_key(&path, None, None, None, None),
+                };
+                set_authors_cleared_mark(&self.connection, &new_key, false)?;
+                Ok(id)
             }
         }
     }
@@ -1452,7 +1586,9 @@ impl Store {
     /// the authors, while Restore decides the title and nothing else, and `AuthorEdit::Untouched` is how
     /// this write is told to leave the reader's list alone instead of that decision being inferred from
     /// a missing statement. `AuthorEdit::DecidedList(&[])` is the reader saying *no author of my own*,
-    /// which is a decision and not a silence, so it clears the list rather than keeping it.
+    /// which is a decision and not a silence: it clears the list and records the explicit clear so the
+    /// document's embedded author does not reappear. A non-empty list removes that mark and displays
+    /// the reader's names instead.
     ///
     /// The list is normalised once ([`normalize_user_authors`]) and then written as the reader's order:
     /// `position` is the index in that list, and each name is upserted into `authors` **once**, so two
@@ -1461,7 +1597,8 @@ impl Store {
     ///
     /// Nothing here touches the document's own title or `documents.author`. Both reader's facts are
     /// separate from the file's, and [`Store::upsert_document`] never writes them, so a rescan cannot
-    /// rename a document a person named.
+    /// rename a document a person named. The explicit author-clear mark lives in `settings` under a
+    /// stable document identity, not the row id, and `forget_folder` removes it with the document.
     ///
     /// **What this cannot express**: an action that changed the authors and said nothing about the
     /// title. Nothing in the application has one — Save decides both and Restore decides the title —
@@ -1474,16 +1611,21 @@ impl Store {
         author: AuthorEdit<'_>,
     ) -> Result<(), MirkError> {
         let title = normalize_user_title(title)?;
-        // `None` is "this action said nothing about the authors"; `Some(list)` is a decision, and an
-        // empty list inside it is the legitimate *no author of my own*.
-        let authors: Option<Vec<&str>> = match author {
+        // `None` is "this action said nothing about the authors"; `Some((list, cleared))` is a
+        // decision, and an empty list inside it is the legitimate *no author of my own*, recorded as
+        // an explicit clear so the document's embedded author never comes back on its own.
+        let authors: Option<(Vec<&str>, bool)> = match author {
             AuthorEdit::Untouched => None,
-            AuthorEdit::Decided(single) => Some(
-                normalize_user_author(single)
-                    .into_iter()
-                    .collect::<Vec<&str>>(),
-            ),
-            AuthorEdit::DecidedList(list) => Some(normalize_user_authors(list)?),
+            AuthorEdit::Decided(single) => {
+                let normalized: Vec<&str> = normalize_user_author(single).into_iter().collect();
+                let cleared = normalized.is_empty();
+                Some((normalized, cleared))
+            }
+            AuthorEdit::DecidedList(list) => {
+                let normalized = normalize_user_authors(list)?;
+                let cleared = normalized.is_empty();
+                Some((normalized, cleared))
+            }
         };
 
         // One transaction around every statement, which is the whole point: a later write failing drops
@@ -1506,7 +1648,37 @@ impl Store {
             )));
         }
 
-        if let Some(authors) = authors {
+        if let Some((authors, cleared)) = authors {
+            let (path, file_id_kind, volume_id, file_index, content_hash): (
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            ) = transaction
+                .query_row(
+                    "SELECT path, file_id_kind, volume_id, file_index, content_hash \
+                     FROM documents WHERE id = ?1",
+                    params![id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .map_err(storage_error)?;
+            let cleared_key = authors_cleared_key(
+                &path,
+                file_id_kind.as_deref(),
+                volume_id.as_deref(),
+                file_index.as_deref(),
+                content_hash.as_deref(),
+            );
+
             // The list is replaced, not merged: the reader's list is what they said it is, and a name
             // they removed must not survive as an orphan row nobody reads.
             transaction
@@ -1525,6 +1697,7 @@ impl Store {
                     )
                     .map_err(storage_error)?;
             }
+            set_authors_cleared_mark(&transaction, &cleared_key, cleared)?;
         }
 
         transaction.commit().map_err(storage_error)?;
@@ -1698,6 +1871,16 @@ impl Store {
         let cover_page = cover_page.map(u32::try_from).transpose().map_err(|_| {
             MirkError::Storage("stored cover page is not a valid page number".into())
         })?;
+        let authors_explicitly_cleared = {
+            let key = authors_cleared_key(
+                &path,
+                kind.as_deref(),
+                volume.as_deref(),
+                index.as_deref(),
+                hash.as_deref(),
+            );
+            self.get_setting(&key)?.is_some()
+        };
 
         Ok(Some(DocumentRecord {
             id,
@@ -1709,6 +1892,7 @@ impl Store {
                 author,
                 user_title,
                 authors: self.reader_authors()?.remove(&id).unwrap_or_default(),
+                authors_explicitly_cleared,
                 cover_page,
                 cover_image,
             },
@@ -1750,6 +1934,23 @@ impl Store {
             by_document.entry(doc_id).or_default().push(name);
         }
         Ok(by_document)
+    }
+
+    /// Every document's explicit author-cleared setting key, read in one query.
+    fn cleared_author_keys(&self) -> Result<HashSet<String>, MirkError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT key FROM settings WHERE key GLOB ?1")
+            .map_err(storage_error)?;
+        let pattern = format!("{AUTHORS_CLEARED_KEY_PREFIX}*");
+        let rows = statement
+            .query_map(params![pattern], |row| row.get::<_, String>(0))
+            .map_err(storage_error)?;
+        let mut keys = HashSet::new();
+        for row in rows {
+            keys.insert(row.map_err(storage_error)?);
+        }
+        Ok(keys)
     }
 
     /// Records a reading position with its provenance and returns the new row id.
@@ -2290,6 +2491,11 @@ impl Store {
             .connection
             .unchecked_transaction()
             .map_err(storage_error)?;
+        for key in &plan.cleared_author_keys {
+            transaction
+                .execute("DELETE FROM settings WHERE key = ?1", params![key])
+                .map_err(storage_error)?;
+        }
         for (document_id, _) in &plan.documents {
             transaction
                 .execute("DELETE FROM documents WHERE id = ?1", params![document_id])
@@ -2320,6 +2526,7 @@ impl Store {
             .collect();
 
         let mut documents = Vec::new();
+        let mut cleared_author_keys = Vec::new();
         let mut kept = Vec::new();
         for entry in self.library()? {
             let document_id = entry.document.id;
@@ -2330,6 +2537,10 @@ impl Store {
             if covering_folder(&remaining, Path::new(&document_path)).is_some() {
                 kept.push(document_path);
             } else {
+                cleared_author_keys.push(authors_cleared_key_for_document(
+                    &entry.document.document.path,
+                    entry.document.document.identity.as_ref(),
+                )?);
                 documents.push((document_id, document_path));
             }
         }
@@ -2340,6 +2551,7 @@ impl Store {
         Ok(Some(FolderRemovalPlan {
             folder,
             documents,
+            cleared_author_keys,
             kept,
         }))
     }
@@ -2429,6 +2641,7 @@ impl Store {
         // One read for every document's list, shared with `document_by_id` and
         // `find_document_by_identity` so all three cannot disagree about who wrote a document.
         let mut reader_authors = self.reader_authors()?;
+        let cleared_author_keys = self.cleared_author_keys()?;
 
         let mut entries = Vec::new();
         for row in rows {
@@ -2473,23 +2686,35 @@ impl Store {
                 None => (None, None),
             };
 
+            let authors_explicitly_cleared = {
+                let key = authors_cleared_key(
+                    &path,
+                    kind.as_deref(),
+                    volume.as_deref(),
+                    index.as_deref(),
+                    hash.as_deref(),
+                );
+                cleared_author_keys.contains(&key)
+            };
+            let document = decode_document(
+                path,
+                kind,
+                volume,
+                index,
+                hash,
+                pages,
+                title,
+                author,
+                user_title,
+                reader_authors.remove(&id).unwrap_or_default(),
+                authors_explicitly_cleared,
+                cover_page,
+                cover_image,
+            )?;
             entries.push(LibraryEntry {
                 document: DocumentRecord {
                     id,
-                    document: decode_document(
-                        path,
-                        kind,
-                        volume,
-                        index,
-                        hash,
-                        pages,
-                        title,
-                        author,
-                        user_title,
-                        reader_authors.remove(&id).unwrap_or_default(),
-                        cover_page,
-                        cover_image,
-                    )?,
+                    document,
                     cover_source: decode_cover_source(cover_source),
                 },
                 progress,
@@ -2554,6 +2779,16 @@ impl Store {
             cover_source,
         ) = row.map_err(storage_error)?;
 
+        let authors_explicitly_cleared = {
+            let key = authors_cleared_key(
+                &path,
+                kind.as_deref(),
+                volume.as_deref(),
+                index.as_deref(),
+                hash.as_deref(),
+            );
+            self.get_setting(&key)?.is_some()
+        };
         let document = decode_document(
             path,
             kind,
@@ -2565,6 +2800,7 @@ impl Store {
             author,
             user_title,
             self.reader_authors()?.remove(&id).unwrap_or_default(),
+            authors_explicitly_cleared,
             cover_page,
             cover_image,
         )?;
@@ -3889,6 +4125,7 @@ fn decode_document(
     author: Option<String>,
     user_title: Option<String>,
     authors: Vec<String>,
+    authors_explicitly_cleared: bool,
     cover_page: Option<i64>,
     cover_image: Option<String>,
 ) -> Result<Document, MirkError> {
@@ -3915,6 +4152,7 @@ fn decode_document(
         author,
         user_title,
         authors,
+        authors_explicitly_cleared,
         cover_page,
         cover_image,
     })
@@ -4038,6 +4276,26 @@ fn invalid_input(
         value: value.to_string(),
         expected: expected.to_string(),
     }
+}
+
+/// The cached page-cover file name for a document, shared by the UI and the cover command.
+///
+/// The row id alone is not a stable document identity: SQLite may reuse an id after a watched folder
+/// is forgotten, and a cached page cover named only by id would then show another document's cover.
+/// The path's FNV-1a hash travels beside the id and page so two documents that reuse an id never
+/// share a cache file, while the reader's chosen page still selects its own file.
+pub fn page_cover_file_name(id: i64, path: &str, page: u32) -> String {
+    format!("{id}-{:016x}-p{page}.png", fnv1a_64(path.as_bytes()))
+}
+
+/// The stable FNV-1a 64-bit hash of a path's bytes.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 /// The one seam the migration-race tests have, compiled into test builds only.
@@ -6162,6 +6420,24 @@ mod tests {
 
         holder.execute_batch("ROLLBACK").expect("release the lock");
         Store::open_reported(&path).expect("the database opens once the writer is gone");
+    }
+
+    #[test]
+    fn the_same_id_and_page_for_different_paths_never_share_a_cover_file() {
+        let first = page_cover_file_name(7, "/library/first.pdf", 2);
+        let second = page_cover_file_name(7, "/library/second.pdf", 2);
+        assert_ne!(first, second);
+        assert_ne!(first, "7-p2.png");
+        assert_ne!(second, "7-p2.png");
+    }
+
+    #[test]
+    fn the_cover_file_keeps_the_id_page_and_path_hash_deterministic() {
+        let same = page_cover_file_name(42, "/library/book.pdf", 0);
+        assert_eq!(same, page_cover_file_name(42, "/library/book.pdf", 0));
+        assert_ne!(same, page_cover_file_name(42, "/library/book.pdf", 1));
+        assert!(same.starts_with("42-"));
+        assert!(same.ends_with("-p0.png"));
     }
 
     /// Creating the data directory is this application's own write, and a full or read-only disk

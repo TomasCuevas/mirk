@@ -21,8 +21,8 @@ use mirk_core::{
 };
 use mirk_scan::{cover_for, CoverOutcome, ScanReport, Scanner};
 use mirk_store::{
-    covering_folder, AuthorEdit, DocumentRecord, FolderRemoval, LibraryEntry, PageVisit,
-    ReadingSession, Store, WatchedFolder,
+    covering_folder, page_cover_file_name, AuthorEdit, DocumentRecord, FolderRemoval, LibraryEntry,
+    PageVisit, ReadingSession, Store, WatchedFolder,
 };
 use serde::Serialize;
 
@@ -76,8 +76,8 @@ pub struct LibraryEntryView {
     /// The reader's own title, or `null` when they have not set one (`userTitle` over IPC).
     pub user_title: Option<String>,
     /// The authors to show, resolved by the core (R42/S4): the reader's ordered list when it has any
-    /// entry, otherwise the document's embedded author as a single entry, otherwise empty (`authors`
-    /// over IPC).
+    /// entry, otherwise empty when the reader explicitly cleared every chip, otherwise the document's
+    /// embedded author as a single entry, otherwise empty (`authors` over IPC).
     ///
     /// The precedence is **not** decided here: [`Document::display_authors`] is the one place it
     /// lives, so the card, the filter and the search cannot disagree about who wrote a document. The
@@ -521,12 +521,13 @@ pub fn reader_record_session(
 /// caller cannot disagree about what a blank title means.
 ///
 /// `authors` is the reader's ordered **list** (R42/S5), and the shape carries the same distinction the
-/// store keeps: `None` means this action said nothing about the authors — Restore decides the title and
-/// nothing else — while `Some(vec![])` is *no author of my own*, a decision that clears the reader's
-/// list so the document's own author shows again. `Some(vec![..])` is the reader's list, trimmed,
-/// blank-free and deduplicated in the order given by the store, in one write with the title. The
-/// one-author spelling ([`AuthorEdit::Decided`]) stays available in the store, but the IPC shape this
-/// build speaks is a list, because the interface must be able to send several names.
+/// store keeps: `None` means this action said nothing about the authors — Restore or a title-only save
+/// decides the title and nothing else — while `Some(vec![])` is *no author of my own*, a decision that
+/// clears the reader's list so no author is displayed instead of falling back to the document's own
+/// author. `Some(vec![..])` is the reader's list, trimmed, blank-free and deduplicated in the order
+/// given by the store, in one write with the title. The one-author spelling
+/// ([`AuthorEdit::Decided`]) stays available in the store, but the IPC shape this build speaks is a
+/// list, because the interface must be able to send several names.
 ///
 /// Nothing here touches the document's own title or author: both reader's facts are separate, and a
 /// document can always be restored to what the file itself carries. `documents.author` is never split
@@ -687,16 +688,15 @@ pub fn covers_directory(data_directory: &Path) -> PathBuf {
     data_directory.join("covers")
 }
 
-/// The cached cover file for one page of the document with `id`.
+/// The cached cover file for one page of the document with `id` at `document`.
 ///
-/// Named by the document's row id AND the page, and that second half is the point (R32). A cover is
-/// cached on disk and served from that file forever, so a name without the page would keep serving
-/// the old page after the reader chose another one — a stale cover presented as the current one.
-/// Carrying the page means a changed choice simply asks for a different file: the cache is never
-/// invalidated, it is outgrown, and the old file stops being reachable rather than becoming wrong.
-/// The row id still anchors the cover to a document (a document that moves keeps its row).
-fn cover_file(covers_directory: &Path, id: i64, page: u32) -> PathBuf {
-    covers_directory.join(format!("{id}-p{page}.png"))
+/// Named by the document's row id, its path hash AND the page, and both extra parts matter:
+/// - The page means a changed choice asks for a different file instead of serving a stale cover.
+/// - The path hash means a reused row id after a folder is forgotten cannot inherit another
+///   document's cached cover. The UI's `book_card::cover_file_name` uses the same shared
+///   [`mirk_store::page_cover_file_name`] helper, so both names always agree.
+fn cover_file(covers_directory: &Path, id: i64, page: u32, document: &Path) -> PathBuf {
+    covers_directory.join(page_cover_file_name(id, &document.to_string_lossy(), page))
 }
 
 /// A document's cover as a data URL, or `None` when it cannot be shown (R32).
@@ -778,7 +778,7 @@ fn cover_from_page(
     page: u32,
     document: &Path,
 ) -> Result<Option<String>, MirkError> {
-    let cover_path = cover_file(covers, id, page);
+    let cover_path = cover_file(covers, id, page, document);
 
     let pdfium = mirk_scan::bind_pdfium_library().map_err(|error| {
         eprintln!(
@@ -1606,7 +1606,7 @@ mod tests {
     }
 
     #[test]
-    fn clearing_the_readers_authors_restores_the_documents_own() {
+    fn clearing_the_readers_authors_leaves_the_document_with_no_displayed_author() {
         let store = in_memory_store();
         let mut doc = document("/library/authored.pdf", 5, 10);
         doc.author = Some("The document's own author".to_string());
@@ -1620,13 +1620,42 @@ mod tests {
         )
         .expect("name it");
         // An empty list — `[]` here, a blank field in the interface — is the legitimate "no author of
-        // my own" action, not an error, and restores the document's own author. An absent value is a
-        // different thing: it says nothing about the authors at all.
+        // my own" action: deleting the last author leaves no displayed author instead of bringing
+        // the embedded one back. An absent value is a different thing: it says nothing about the
+        // authors at all.
         set_document_naming(&store, id, None, Some(Vec::new()))
             .expect("clear the reader's authors");
         let entries = library_entries(&store).expect("list again");
-        assert_eq!(entries[0].authors, vec!["The document's own author"]);
+        assert!(entries[0].authors.is_empty());
         assert!(entries[0].reader_authors.is_empty());
+        assert_eq!(entries[0].author, None);
+        let stored = store.document_by_id(id).expect("read").expect("present");
+        assert_eq!(
+            stored.document.author.as_deref(),
+            Some("The document's own author"),
+            "clearing what is displayed never erases the document's own author"
+        );
+        assert!(stored.document.display_authors().is_empty());
+
+        // A title-only save preserves the explicit clear instead of restoring the embedded author.
+        set_document_naming(&store, id, Some("The reader's title"), None)
+            .expect("save only the title");
+        let entries = library_entries(&store).expect("list after a title-only save");
+        assert_eq!(entries[0].title, "The reader's title");
+        assert!(entries[0].authors.is_empty());
+        assert!(entries[0].reader_authors.is_empty());
+
+        // Saving a non-empty list clears the explicit-clear mark and shows the reader's list.
+        set_document_naming(
+            &store,
+            id,
+            None,
+            Some(vec!["Carl Sagan".to_string(), "Ann Druyan".to_string()]),
+        )
+        .expect("save new authors");
+        let entries = library_entries(&store).expect("list after changing authors");
+        assert_eq!(entries[0].authors, vec!["Carl Sagan", "Ann Druyan"]);
+        assert_eq!(entries[0].reader_authors, vec!["Carl Sagan", "Ann Druyan"]);
     }
 
     #[test]
@@ -2790,20 +2819,45 @@ mod tests {
     }
 
     #[test]
-    fn the_cover_file_carries_the_page_inside_the_covers_directory() {
+    fn the_cover_file_carries_the_page_and_the_document_path_inside_the_covers_directory() {
         assert_eq!(
             covers_directory(Path::new("/data/mirk")),
             PathBuf::from("/data/mirk/covers")
         );
-        // The page is part of the name (R32): a name without it would keep serving the old page after
-        // the reader chose another one. Two pages, two files, neither one stale.
+        let first = cover_file(
+            Path::new("/data/mirk/covers"),
+            42,
+            0,
+            Path::new("/library/first.pdf"),
+        );
+        let later_page = cover_file(
+            Path::new("/data/mirk/covers"),
+            42,
+            7,
+            Path::new("/library/first.pdf"),
+        );
+        // The page is part of the name (R32): two pages, two files, neither one stale.
         assert_eq!(
-            cover_file(Path::new("/data/mirk/covers"), 42, 0),
-            PathBuf::from("/data/mirk/covers/42-p0.png")
+            first,
+            Path::new("/data/mirk/covers").join(page_cover_file_name(42, "/library/first.pdf", 0))
         );
         assert_eq!(
-            cover_file(Path::new("/data/mirk/covers"), 42, 7),
-            PathBuf::from("/data/mirk/covers/42-p7.png")
+            later_page,
+            Path::new("/data/mirk/covers").join(page_cover_file_name(42, "/library/first.pdf", 7))
+        );
+        assert_ne!(first, later_page);
+
+        // A new document reusing the row id and page must not inherit the forgotten folder's file.
+        let other_document = cover_file(
+            Path::new("/data/mirk/covers"),
+            42,
+            0,
+            Path::new("/library/second.pdf"),
+        );
+        assert_ne!(first, other_document);
+        assert_eq!(
+            other_document,
+            Path::new("/data/mirk/covers").join(page_cover_file_name(42, "/library/second.pdf", 0))
         );
     }
 

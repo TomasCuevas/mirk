@@ -8,12 +8,12 @@
 //!
 //! The first dialog that opens it is the document editor (T7); settings confirmations follow (T9).
 
-use gpui::{div, prelude::*, px, App, FocusHandle, IntoElement, SharedString, Window};
+use gpui::{div, prelude::*, px, App, FocusHandle, IntoElement, Pixels, SharedString, Window};
 
 use crate::theme;
 
 const NARROW_MAX_WIDTH: f32 = 352.0;
-const WIDE_MAX_WIDTH: f32 = 576.0;
+const WIDE_MAX_WIDTH: f32 = 544.0;
 
 /// The width a modal's content justifies (L13).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,19 +69,46 @@ impl Modal {
         self.focus_handle.focus(window, cx);
     }
 
-    /// Renders the backdrop and dialog with `body` inside.
+    /// The centred glass frame over the dimmed backdrop, with the caller's own header, body and footer.
     ///
     /// `on_close` is called by the backdrop click and by Escape; the dialog itself stops a click so
-    /// pressing inside the form never dismisses it.
-    pub fn render(
+    /// pressing inside the form never dismisses it. `max_height` bounds the dialog so an overflowing
+    /// body can scroll inside it instead of pushing the dialog past the window.
+    pub fn render_frame(
         &self,
         on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
-        body: impl IntoElement,
+        max_height: Option<Pixels>,
+        content: impl IntoElement,
     ) -> impl IntoElement {
-        let title = SharedString::from(self.title.clone());
         let max_width = px(self.size.max_width());
         let close_from_backdrop = on_close.clone();
         let close_from_key = on_close;
+
+        let dialog = div()
+            .id(SharedString::from(format!("{}-dialog", self.id)))
+            .track_focus(&self.focus_handle)
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(max_width)
+            .overflow_hidden()
+            .bg(theme::dialog_surface())
+            .border_1()
+            .border_color(theme::glass_border())
+            .rounded(theme::r_xl())
+            .shadow(theme::modal_shadow())
+            .on_click(|_event, _window, cx| cx.stop_propagation())
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    close_from_key(window, cx);
+                }
+            })
+            .child(content);
+        let dialog = match max_height {
+            Some(height) => dialog.max_h(height),
+            None => dialog,
+        };
 
         div()
             .id(SharedString::from(format!("{}-backdrop", self.id)))
@@ -97,38 +124,37 @@ impl Modal {
                 cx.stop_propagation();
                 close_from_backdrop(window, cx);
             })
-            .child(
-                div()
-                    .id(SharedString::from(format!("{}-dialog", self.id)))
-                    .track_focus(&self.focus_handle)
-                    .flex()
-                    .flex_col()
-                    .gap(px(9.6))
-                    .p(theme::space_4())
-                    .w_full()
-                    .max_w(max_width)
-                    .overflow_y_scroll()
-                    .overflow_x_hidden()
-                    .bg(theme::dialog_surface())
-                    .border_1()
-                    .border_color(theme::glass_border())
-                    .rounded(theme::r_xl())
-                    .shadow(theme::modal_shadow())
-                    .on_click(|_event, _window, cx| cx.stop_propagation())
-                    .on_key_down(move |event, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            close_from_key(window, cx);
-                        }
-                    })
-                    .child(
-                        div()
-                            .text_size(theme::text_base())
-                            .font_weight(theme::weight_semibold())
-                            .text_color(theme::fg())
-                            .child(title),
-                    )
-                    .child(body),
-            )
+            .child(dialog)
+    }
+
+    /// Renders the backdrop and dialog with `body` inside, using the standard heading chrome.
+    ///
+    /// `on_close` is called by the backdrop click and by Escape; the dialog itself stops a click so
+    /// pressing inside the form never dismisses it.
+    pub fn render(
+        &self,
+        on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+        body: impl IntoElement,
+    ) -> impl IntoElement {
+        let title = SharedString::from(self.title.clone());
+        self.render_frame(
+            on_close,
+            None,
+            div()
+                .id(SharedString::from(format!("{}-body", self.id)))
+                .flex()
+                .flex_col()
+                .gap(px(9.6))
+                .p(theme::space_4())
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .text_size(theme::text_base())
+                        .font_weight(theme::weight_semibold())
+                        .text_color(theme::fg())
+                        .child(title),
+                )
+                .child(body),
+        )
     }
 }

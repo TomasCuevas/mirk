@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
+use std::time::Duration;
 
 use gpui::{div, prelude::*, px, relative, svg, AnyElement, App, FocusHandle, SharedString};
 use mirk_i18n::Translate;
@@ -134,6 +135,26 @@ pub enum LibraryNotice {
     Refused(String),
     Added { name: String, count: usize },
     NoPdfs { name: String },
+}
+
+/// How long the success notice stays before the shell auto-dismisses it.
+pub const ADDED_NOTICE_DURATION: Duration = Duration::from_secs(4);
+
+/// Whether a notice is the success notice that auto-dismisses; refusals and zero-PDF notices stay.
+pub fn notice_auto_dismisses(notice: &LibraryNotice) -> bool {
+    matches!(notice, LibraryNotice::Added { .. })
+}
+
+/// Clears `notice` only when it is still exactly the success notice a timer was scheduled for.
+///
+/// A refusal, error, newer scan notice or already-cleared notice is left untouched.
+pub fn dismiss_added_notice(notice: &mut Option<LibraryNotice>, shown: &LibraryNotice) -> bool {
+    if notice_auto_dismisses(shown) && notice.as_ref() == Some(shown) {
+        *notice = None;
+        true
+    } else {
+        false
+    }
 }
 
 /// The notice a scan completion earns: an added folder or the zero-PDF refusal.
@@ -293,6 +314,7 @@ pub fn add_folder_button(
     t: &Translate,
     action: WindowAction,
     margin_top: Option<f32>,
+    stretch: bool,
 ) -> AnyElement {
     let label = t.get("settings.library.addFolder");
     let mut button = div()
@@ -322,6 +344,9 @@ pub fn add_folder_button(
                 .text_color(theme::fg_on_loud()),
         )
         .child(SharedString::from(label));
+    if stretch {
+        button = button.w_full().min_h(px(44.0));
+    }
     if let Some(top) = margin_top {
         button = button.mt(px(top));
     }
@@ -425,7 +450,12 @@ pub fn render_rows(view: LibraryRowsView<'_>) -> AnyElement {
                         .text_color(theme::fg_muted())
                         .child(SharedString::from(t.get("settings.library.pdfStay"))),
                 )
-                .child(add_folder_button(&t, actions.choose_folder.clone(), None)),
+                .child(add_folder_button(
+                    &t,
+                    actions.choose_folder.clone(),
+                    None,
+                    false,
+                )),
         );
     }
 
@@ -1172,6 +1202,35 @@ mod v2_helpers {
                 name: "Revistas".to_string()
             }
         );
+    }
+
+    #[test]
+    fn the_added_notice_auto_dismisses_only_while_it_is_still_the_one_shown() {
+        let added = scan_finished_notice("/home/ana/Documentos/Revistas", 8);
+        assert_eq!(ADDED_NOTICE_DURATION, std::time::Duration::from_secs(4));
+        assert!(notice_auto_dismisses(&added));
+
+        let mut notice = Some(added.clone());
+        assert!(dismiss_added_notice(&mut notice, &added));
+        assert_eq!(notice, None);
+
+        // A newer error or a newer success notice is never cleared by the older timer.
+        let refused = LibraryNotice::Refused("That folder is already watched.".to_string());
+        let mut notice = Some(refused.clone());
+        assert!(!dismiss_added_notice(&mut notice, &added));
+        assert_eq!(notice, Some(refused));
+
+        let newer = scan_finished_notice("/home/ana/Documentos/Otras", 2);
+        let mut notice = Some(newer.clone());
+        assert!(!dismiss_added_notice(&mut notice, &added));
+        assert_eq!(notice, Some(newer));
+
+        // The zero-PDF notice is a failure-style state and does not auto-dismiss.
+        let empty = scan_finished_notice("/home/ana/Documentos/Vacia", 0);
+        assert!(!notice_auto_dismisses(&empty));
+        let mut notice = Some(empty.clone());
+        assert!(!dismiss_added_notice(&mut notice, &empty));
+        assert_eq!(notice, Some(empty));
     }
 
     #[test]

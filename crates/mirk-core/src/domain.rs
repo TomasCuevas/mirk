@@ -162,20 +162,27 @@ pub struct Document {
     /// its own field, instead of overwriting [`Document::title`], is what lets the interface say
     /// whose title it is showing and what makes restoring the document's own title possible at all.
     pub user_title: Option<String>,
-    /// The authors the reader chose, **in the reader's order**, or empty when they have said nothing
-    /// of their own (R42/S3, R42/S5).
+    /// The authors the reader chose, **in the reader's order**, or empty when they have set none
+    /// (R42/S3, R42/S5).
     ///
-    /// **An empty list means "no author of my own"**, which is legitimate because many documents have
-    /// none, and it is what makes the fallback to [`Document::author`] a decision rather than data
-    /// loss. Keeping the reader's authors in their own field, instead of overwriting `author`, is also
-    /// what keeps the document's own author available to be shown again. This is the deliberate
-    /// difference from [`Document::user_title`], whose field has no legitimate blank.
+    /// **An empty list normally means "no author of my own" and falls back to [`Document::author`],
+    /// unless [`Document::authors_explicitly_cleared`] records that the reader deleted every chip.**
+    /// The explicit-clear distinction is what lets deleting the last author persist as no displayed
+    /// author without confusing a document nobody touched with one whose author was removed. Keeping
+    /// the reader's authors in their own field, instead of overwriting `author`, is also what keeps
+    /// the document's own author available to be shown when it was never overridden.
     ///
     /// A stored list is already normalised by the write boundary — trimmed, blank-free and
     /// deduplicated case-insensitively, first spelling wins — so `"Carl Sagan"` and `"carl sagan"`
     /// are one person here too. Order is the reader's and is preserved on read: "Carl Sagan, Ann
     /// Druyan" and "Ann Druyan, Carl Sagan" are different lists and both are legitimate.
     pub authors: Vec<String>,
+    /// Whether the reader explicitly cleared every author chip, so the displayed list stays empty.
+    ///
+    /// Stored out of band with the document's stable identity, not in the frozen schema, and only
+    /// consulted when [`Document::authors`] is empty: an untouched document still displays the
+    /// document's own author, while a reader who removed the last chip gets no displayed author.
+    pub authors_explicitly_cleared: bool,
     /// The page the reader chose for the cover, zero-based, or [`None`] for the first page (R32).
     ///
     /// `None` is the **default**, not "unknown": the first page is what a document without a choice
@@ -224,6 +231,7 @@ impl Document {
             author: None,
             user_title: None,
             authors: Vec::new(),
+            authors_explicitly_cleared: false,
             cover_page: None,
             cover_image: None,
         }
@@ -253,11 +261,12 @@ impl Document {
 
     /// The authors to show a person, in the order they should be read (R42/S4).
     ///
-    /// The reader's list wins when it has any entry; otherwise the document's **embedded** author —
-    /// the whole string, as one entry, never split (R42/S6) — and otherwise none at all. **This is the
-    /// one place that precedence lives**, exactly like [`Document::display_title`]: the card, the
-    /// author filter and the free-text search all read what this returns, so no screen decides whose
-    /// author it is rendering and two screens cannot disagree about who wrote a document.
+    /// The reader's list wins when it has any entry; then an explicit clear by the reader wins over
+    /// the document's **embedded** author — the whole string, as one entry, never split (R42/S6); then
+    /// the embedded author; otherwise none at all. **This is the one place that precedence lives**,
+    /// exactly like [`Document::display_title`]: the card, the author filter and the free-text search
+    /// all read what this returns, so no screen decides whose author it is rendering and two screens
+    /// cannot disagree about who wrote a document.
     ///
     /// A blank entry counts as no entry, the same way a blank title counts as no title: a stored list
     /// is already blank-free, but PDF metadata and hand-edited databases can hold an empty string, and
@@ -272,6 +281,9 @@ impl Document {
             .collect();
         if !reader.is_empty() {
             return reader;
+        }
+        if self.authors_explicitly_cleared {
+            return Vec::new();
         }
         non_blank(self.author.as_deref())
             .map(|own| vec![own.to_owned()])
@@ -485,7 +497,7 @@ mod tests {
         }
     }
 
-    /// R42/S5: an empty reader's list is "no author of my own", which falls back to the embedded one.
+    /// R42/S5: an untouched empty reader's list falls back to the embedded author as one entry.
     #[test]
     fn an_empty_readers_list_falls_back_to_the_embedded_author_as_one_entry() {
         let mut document = Document::new("/library/report.pdf");
@@ -497,6 +509,32 @@ mod tests {
             vec!["Sagan, Carl; Druyan, Ann"],
             "one entry, not two"
         );
+    }
+
+    #[test]
+    fn an_explicitly_cleared_readers_list_shows_no_author_even_with_an_embedded_one() {
+        let mut document = Document::new("/library/report.pdf");
+        document.author = Some("Embedded author".to_string());
+        document.authors = Vec::new();
+        document.authors_explicitly_cleared = true;
+
+        assert!(document.display_authors().is_empty());
+        assert_eq!(document.display_author(), None);
+        assert_eq!(
+            document.author.as_deref(),
+            Some("Embedded author"),
+            "clearing the displayed list never erases the document's own author"
+        );
+    }
+
+    #[test]
+    fn a_non_empty_readers_list_wins_even_if_the_cleared_mark_is_left_on() {
+        let mut document = Document::new("/library/report.pdf");
+        document.author = Some("Embedded author".to_string());
+        document.authors = vec!["Carl Sagan".to_string()];
+        document.authors_explicitly_cleared = true;
+
+        assert_eq!(document.display_authors(), vec!["Carl Sagan"]);
     }
 
     #[test]

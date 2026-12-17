@@ -83,6 +83,7 @@ impl CoverCache {
 mod tests {
     use super::*;
     use mirk_library_model::library::{CoverSource, LibraryEntry};
+    use mirk_store::page_cover_file_name;
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -135,10 +136,11 @@ mod tests {
     fn a_cover_already_on_disk_answers_at_once_and_asks_for_nothing() {
         let dir = TempDir::new("on-disk");
         let entry = entry(7, None);
-        fs::write(dir.path().join("7-p0.png"), b"png").expect("write a cover");
+        let name = page_cover_file_name(entry.id, &entry.path, 0);
+        fs::write(dir.path().join(&name), b"png").expect("write a cover");
 
         let cache = CoverCache::new(Some(dir.path().to_path_buf()));
-        assert_eq!(cache.path(&entry), Some(dir.path().join("7-p0.png")));
+        assert_eq!(cache.path(&entry), Some(dir.path().join(&name)));
         assert!(cache.take_misses().is_empty());
     }
 
@@ -155,7 +157,7 @@ mod tests {
             cache.take_misses(),
             vec![CoverRequest {
                 id: 7,
-                name: "7-p4.png".to_string(),
+                name: page_cover_file_name(7, "/library/7.pdf", 4),
             }],
             "two repaints of the same card ask once"
         );
@@ -167,7 +169,7 @@ mod tests {
             cache.take_misses(),
             vec![CoverRequest {
                 id: 7,
-                name: "7-p5.png".to_string(),
+                name: page_cover_file_name(7, "/library/7.pdf", 5),
             }]
         );
     }
@@ -182,8 +184,9 @@ mod tests {
         assert_eq!(cache.take_misses().len(), 1);
 
         // The worker wrote the cover: the next frame draws it and asks for nothing.
-        fs::write(dir.path().join("9-p0.png"), b"png").expect("write the materialized cover");
-        assert_eq!(cache.path(&entry), Some(dir.path().join("9-p0.png")));
+        let name = page_cover_file_name(entry.id, &entry.path, 0);
+        fs::write(dir.path().join(&name), b"png").expect("write the materialized cover");
+        assert_eq!(cache.path(&entry), Some(dir.path().join(&name)));
         assert!(cache.take_misses().is_empty());
     }
 
@@ -192,5 +195,22 @@ mod tests {
         let cache = CoverCache::new(None);
         assert_eq!(cache.path(&entry(7, None)), None);
         assert!(cache.take_misses().is_empty());
+    }
+
+    #[test]
+    fn a_new_document_reusing_the_id_and_page_asks_for_its_own_cover_file() {
+        let dir = TempDir::new("reused-id");
+        let first = entry(7, None);
+        let mut second = first.clone();
+        second.path = "/library/another.pdf".to_string();
+        let cache = CoverCache::new(Some(dir.path().to_path_buf()));
+
+        assert_eq!(cache.path(&first), None);
+        assert_eq!(cache.path(&second), None);
+        let misses = cache.take_misses();
+        assert_eq!(misses.len(), 2);
+        assert_eq!(misses[0].id, 7);
+        assert_eq!(misses[1].id, 7);
+        assert_ne!(misses[0].name, misses[1].name);
     }
 }

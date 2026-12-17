@@ -230,3 +230,16 @@ Added S12 and T10. The implementation must delete suggestion logic end to end ra
 route-hidden or disabled, and keep existing installed data readable.
 
 L8 — Implementation finished on `feat/mirk-v2-ui`: suggestions removed (`72ff4c5`); V2 shell/window (`3be949b`), Inicio/Biblioteca (`152cfa8`), Lector (`f3221ed`), Onboarding + cancellable background scan (`21267c6`), merged Ajustes (`40c1196`), final visual/copy/capture polish (`9f6d0d5`) and design archive (`7a99260`). Verification: workspace tests, rustfmt check and clippy all green; headless capture rendered the V2 screens at 634 windowed, maximized and compact onboarding 430 px. Development data stayed isolated under `.dev/` (repository PDF fixtures), never `~/mega/libros`.
+
+L9 — Design iteration in `design/v2-screens/`: `11-editor-documento.html` and `09-ajustes-maximized.html` (canvas only).
+> No me gusta como quedo el artboard "editor de documento", mejoralo completamente. Otra cosa que debes mejorar es el artboard "ajustes maximizado", debes agregar algun tipo de linea vertical que separe la columna izquierda de la derecha y tambien el boton "Agregar carpeta" debe estar mas claro en el diseño, tal vez ocupar todo el ancho disponible en la columna izquierda
+
+L10 — Authorized app implementation of the approved artboards plus three reported bugs (not yet verified at log time).
+> Muy bien, tienes que aplicar estos ultimos cambios en la aplicacion: - linea vertical de separacion entre columnas en ajustes maximizado - formulario de edicion de obra - boton que ocupe toda la columna de la izquierda
+>
+> tambien en la aplicacion encontre los siguientes errores:
+> - no se actualiza el autor cuando lo cambio, elimino
+> - la seccion de exito no desaparece al paso de unos segundos, queda ahi fija
+> - Anteriormente escanee una carpeta, luego la quite y escanee otra. Se cargaron correctamente todos los PDFs en ambas ocaciones, el problema es que las portadas en muchos documentos de la segunda escaneada estan mal, tienen portadas de documentos de la anterior escaneada
+
+L10 verified — `cargo fmt --all -- --check`, `cargo test --workspace -- --test-threads=1` (all green), `cargo clippy --workspace --all-targets -- -D warnings` (green), `cargo build -p mirk-ui` (green) and headless capture (editor + settings maximized inspected). App restarted on isolated `.dev/capture-data-editor` (`.dev/library`, 3 PDFs). Author edit/delete now uses an explicit-cleared marker keyed by stable identity; saved cover page files include a path hash so reused ids never reuse another document's cover; success notice auto-dismisses after 4 s.

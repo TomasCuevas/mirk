@@ -6,6 +6,8 @@
 //! whether two page fields are the same cover — comes from `mirk-library-model`; this module holds the
 //! draft and states what the dialog says.
 
+use std::rc::Rc;
+
 use gpui::{
     anchored, deferred, div, img, point, prelude::*, px, svg, AnchoredPositionMode, AnyElement,
     App, Entity, FocusHandle, IntoElement, ObjectFit, ScrollHandle, SharedString, Window,
@@ -119,10 +121,13 @@ impl EditorState {
 
     /// Whether the text group has something to save or discard (R18).
     pub fn text_dirty(&self) -> bool {
-        self.draft != self.saved_title || self.author_chips != self.saved_chips
+        self.draft != self.saved_title
+            || self.author_chips != self.saved_chips
+            || !self.author_input.trim().is_empty()
     }
 
     /// Whether the cover group has something to save (R19, R20).
+    #[cfg(test)]
     pub fn cover_dirty(&self) -> bool {
         !same_cover_page(Some(&self.cover_page_draft), Some(&self.saved_page))
             || self.cover_is_image
@@ -296,6 +301,7 @@ impl EditorState {
     }
 
     /// The sentence that says what the cover IS before saying how to change it (R18).
+    #[cfg(test)]
     pub fn cover_current_line(&self, t: &Translate) -> String {
         if self.cover_is_image {
             return t.get("card.coverCurrentImage");
@@ -424,15 +430,33 @@ pub struct EditorActions {
     pub remove_image: WindowAction,
 }
 
-/// The width the editor's fields have inside the dialog, at one measured window width.
+/// The width the editor's dialog takes at one measured window width.
 ///
-/// The wide dialog caps at [`ModalSize::Wide`] and the backdrop around it pads both sides, so the
-/// content width is the window minus the backdrop less the dialog's own padding.
-pub fn dialog_content_width(window_width: Option<f64>) -> f32 {
+/// The dialog caps at [`ModalSize::Wide`] (544 px) and the backdrop pads both sides by 16 px, so the
+/// dialog is the window less the backdrop, up to the cap.
+pub fn dialog_width(window_width: Option<f64>) -> f32 {
     let window = window_width.unwrap_or(634.0).max(0.0) as f32;
     let backdrop = (window - 2.0 * theme::space_4().as_f32()).max(0.0);
-    let dialog = backdrop.min(ModalSize::Wide.max_width());
-    (dialog - 2.0 * theme::space_4().as_f32()).max(0.0)
+    backdrop.min(ModalSize::Wide.max_width())
+}
+
+/// Whether the artboard's compact sheet layout applies (window 510 px or narrower).
+pub fn sheet_is_stacked(window_width: Option<f64>) -> bool {
+    window_width.unwrap_or(634.0) <= 510.0
+}
+
+/// The width of the metadata column inside the dialog at one measured window width.
+///
+/// The wide sheet is a 152 px cover plus a 24 px gap inside 24 px padding; the compact sheet stacks
+/// the cover over the metadata inside 16 px padding.
+pub fn dialog_content_width(window_width: Option<f64>) -> f32 {
+    let width = dialog_width(window_width);
+    if sheet_is_stacked(window_width) {
+        (width - 2.0 * theme::space_4().as_f32()).max(0.0)
+    } else {
+        let inner = (width - 2.0 * theme::space_6().as_f32()).max(0.0);
+        (inner - 152.0 - theme::space_6().as_f32()).max(0.0)
+    }
 }
 
 /// The shell state the editor's modals draw from for one frame.
@@ -465,6 +489,11 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
     let title = title_editor(shown);
     let authors = author_editor(shown);
     let content_width = dialog_content_width(window_width);
+    let stacked = sheet_is_stacked(window_width);
+    let viewport_height = window.viewport_size().height.to_f64();
+    let max_height_f32 = ((viewport_height - 32.0).max(2.0)) as f32;
+    let max_height = px(max_height_f32);
+    let content_max_height = px(max_height_f32 - 2.0);
 
     let modal = Modal::new(
         "document-editor",
@@ -473,6 +502,53 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         editor.modal_focus.clone(),
     );
 
+    let header_pad = if stacked {
+        theme::space_4()
+    } else {
+        theme::space_6()
+    };
+    let close = actions.close.clone();
+    let header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(theme::space_2())
+        .w_full()
+        .flex_none()
+        .px(header_pad)
+        .pt(header_pad)
+        .child(
+            div()
+                .font_family(theme::FONT_DISPLAY)
+                .font_weight(theme::weight_regular())
+                .text_size(theme::display())
+                .line_height(px(34.5))
+                .text_color(theme::fg())
+                .child(SharedString::from(t.get("card.documentEditor"))),
+        )
+        .child(
+            div()
+                .id("editor-close")
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(32.0))
+                .rounded(theme::r_sm())
+                .text_color(theme::fg_muted())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+                .aria_label(SharedString::from(t.get("card.editorClose")))
+                .on_click(move |_event, window, cx| close(window, cx))
+                .child(
+                    svg()
+                        .data(ICON_CANCEL)
+                        .size(px(20.0))
+                        .text_color(theme::fg_muted()),
+                ),
+        );
+
     // ---- the text group: title and authors, committed together (R16, R31, R42) ----
     let title_label_key = if title.yours {
         "card.titleLabelYours"
@@ -480,6 +556,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         "card.titleLabel"
     };
     let title_label = t.get(title_label_key);
+    let title_focused = editor.title_focus.is_focused(window);
     let title_field = text_input::render_field(
         SharedString::from("editor-title"),
         &state.draft,
@@ -488,64 +565,31 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         None,
         SharedString::from(title_label.clone()),
         &editor.title_focus,
-        editor.title_focus.is_focused(window),
+        title_focused,
         text_input::FieldLook::Standard,
         actions.title_focus.clone(),
         actions.title_key.clone(),
         actions.title_pointer.clone(),
-    );
-    let mut title_row = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.4))
-        .child(div().flex_1().min_w(px(0.0)).child(title_field));
-    if title.yours {
-        let ask = actions.ask_restore.clone();
-        title_row = title_row.child(
-            div()
-                .id("editor-restore")
-                .group("editor-restore-icon")
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(32.0))
-                .h(px(32.0))
-                .border_1()
-                .border_color(theme::line())
-                .rounded(theme::r_sm())
-                .bg(theme::surface_1())
-                .text_color(theme::fg_muted())
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
-                .aria_label(SharedString::from(t.get("card.titleRestore")))
-                .on_click(move |_event, window, cx| ask(window, cx))
-                .child(
-                    svg()
-                        .data(ICON_UNDO)
-                        .size(px(14.0))
-                        .text_color(theme::fg_muted())
-                        .group_hover("editor-restore-icon", |style| style.text_color(theme::fg())),
-                ),
-        );
-    }
-
-    let mut text_group = div()
+    )
+    .w_full()
+    .h(px(40.0))
+    .px(px(12.0))
+    .rounded(theme::r_md())
+    .bg(theme::surface_1())
+    .border_color(if title_focused {
+        theme::line_focus()
+    } else {
+        theme::line_strong()
+    })
+    .text_size(theme::text_base());
+    let mut title_block = div()
         .flex()
         .flex_col()
-        .gap(px(8.8))
-        .child(group_heading(t.get("card.editorText")))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.8))
-                .child(field_label(title_label))
-                .child(title_row),
-        );
+        .gap(theme::space_2())
+        .child(field_label(title_label))
+        .child(title_field);
     if let Some(error) = state.title_error.clone() {
-        text_group = text_group.child(alert_line(error));
+        title_block = title_block.child(alert_line(error));
     }
 
     // The author chips ARE the value (R42/U30): the field below only says how the next one gets in.
@@ -554,51 +598,66 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
     } else {
         "card.authorLabel"
     };
-    let mut author_block = div()
+    let author_focused = editor.author_focus.is_focused(window);
+    let mut authors_field = div()
         .flex()
-        .flex_col()
-        .gap(px(4.8))
-        .child(field_label(t.get(author_label_key)));
-    if !state.author_chips.is_empty() {
-        let mut chips = div().flex().flex_row().flex_wrap().gap(px(4.8));
-        for (index, name) in state.author_chips.iter().enumerate() {
-            let remove = actions.remove_author.clone();
-            let remove_name = name.clone();
-            chips = chips.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(4.8))
-                    .py(px(3.2))
-                    .pl(px(8.0))
-                    .pr(px(3.2))
-                    .border_1()
-                    .border_color(theme::line())
-                    .rounded_full()
-                    .bg(theme::surface_2())
-                    .text_size(theme::text_xs())
-                    .text_color(theme::fg())
-                    .child(SharedString::from(name.clone()))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("editor-chip-remove-{index}")))
-                            .px(px(5.6))
-                            .rounded_full()
-                            .text_color(theme::fg_muted())
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::surface_3()).text_color(theme::fg()))
-                            .aria_label(SharedString::from(
-                                t.with("card.authorRemove", &[("author", name)]),
-                            ))
-                            .on_click(move |_event, window, cx| remove(&remove_name, window, cx))
-                            .child(SharedString::from("×")),
-                    ),
-            );
-        }
-        author_block = author_block.child(chips);
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(theme::space_2())
+        .px(theme::space_2())
+        .py(px(6.0))
+        .min_h(px(40.0))
+        .w_full()
+        .border_1()
+        .border_color(if author_focused {
+            theme::line_focus()
+        } else {
+            theme::line_strong()
+        })
+        .rounded(theme::r_md())
+        .bg(theme::surface_1());
+    for (index, name) in state.author_chips.iter().enumerate() {
+        let remove = actions.remove_author.clone();
+        let remove_name = name.clone();
+        let remove_label = t.with("card.authorRemove", &[("author", name)]);
+        authors_field = authors_field.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme::space_1())
+                .pl(px(10.0))
+                .pr(px(2.0))
+                .py(px(1.0))
+                .rounded_full()
+                .bg(theme::surface_3())
+                .text_size(theme::text_sm())
+                .text_color(theme::fg())
+                .child(SharedString::from(name.clone()))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("editor-chip-remove-{index}")))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.0))
+                        .rounded_full()
+                        .text_color(theme::fg_muted())
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+                        .aria_label(SharedString::from(remove_label))
+                        .on_click(move |_event, window, cx| remove(&remove_name, window, cx))
+                        .child(
+                            svg()
+                                .data(ICON_CANCEL)
+                                .size(px(13.0))
+                                .text_color(theme::fg_muted()),
+                        ),
+                ),
+        );
     }
-
     let author_placeholder = t.get("card.authorAddPlaceholder");
     let author_field = text_input::render_field(
         SharedString::from("editor-author"),
@@ -608,14 +667,23 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         Some(&author_placeholder),
         SharedString::from(t.get("card.authorAdd")),
         &editor.author_focus,
-        editor.author_focus.is_focused(window),
+        author_focused,
         text_input::FieldLook::Standard,
         actions.author_focus.clone(),
         actions.author_key.clone(),
         actions.author_pointer.clone(),
-    );
-    let mut combobox = div().relative().w_full().child(author_field);
+    )
+    .flex_1()
+    .min_w(px(100.0))
+    .h(px(26.0))
+    .px(px(2.0))
+    .border_0()
+    .rounded(px(0.0))
+    .bg(gpui::transparent_black())
+    .text_size(theme::text_sm());
+    authors_field = authors_field.child(author_field);
 
+    let mut combobox = div().relative().w_full().child(authors_field);
     let choices = state.choices(known_authors);
     if state.suggestions_open && !choices.is_empty() && !state.restore_open {
         let mut list = div()
@@ -664,35 +732,12 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         ));
     }
 
-    author_block = author_block
-        .child(combobox)
-        .child(hint_line(t.get("card.authorHint")));
-    text_group = text_group.child(author_block);
-
-    if state.text_dirty() {
-        text_group = text_group.child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(6.4))
-                .child(action_button(
-                    "editor-discard-text",
-                    t.get("card.titleCancel"),
-                    ICON_CANCEL,
-                    ActionKind::Secondary,
-                    actions.discard_text.clone(),
-                ))
-                .child(action_button(
-                    "editor-save-text",
-                    t.get("card.titleSave"),
-                    ICON_CHECK,
-                    ActionKind::Primary,
-                    actions.save_title.clone(),
-                )),
-        );
-    }
+    let author_block = div()
+        .flex()
+        .flex_col()
+        .gap(theme::space_2())
+        .child(field_label(t.get(author_label_key)))
+        .child(combobox);
 
     // ---- the cover group (R32) ----
     let preview: AnyElement = match covers.path(shown) {
@@ -702,160 +747,309 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         None => div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .h_full()
             .text_size(theme::text_xs())
             .text_color(theme::fg_subtle())
             .text_center()
             .child(SharedString::from(t.get("card.cover")))
             .into_any_element(),
     };
-    let mut cover_group = div()
+    let figure_width = if stacked { 112.0 } else { 152.0 };
+    let caption = match shown.pages {
+        Some(pages) => {
+            let count = pages.to_string();
+            t.with("card.coverPages", &[("count", count.as_str())])
+        }
+        None => t.get("card.coverFormat"),
+    };
+    let figure = div()
         .flex()
         .flex_col()
-        .gap(px(8.8))
-        .mt(px(5.6))
-        .pt(px(13.6))
-        .border_t_1()
-        .border_color(theme::line())
-        .child(group_heading(t.get("card.coverEditor")))
+        .items_center()
+        .flex_none()
+        .w(px(figure_width))
         .child(
             div()
+                .id("editor-cover-preview")
+                .w_full()
+                .aspect_ratio(2.0 / 3.0)
                 .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(12.8))
-                .child(
-                    div()
-                        .id("editor-cover-preview")
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(70.4))
-                        .aspect_ratio(9.0 / 11.0)
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(theme::line())
-                        .rounded(theme::r_md())
-                        .bg(theme::surface_1())
-                        .aria_label(SharedString::from(t.get("card.coverPreview")))
-                        .child(preview),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(6.4))
-                        .child(
-                            div()
-                                .text_size(theme::text_sm())
-                                .text_color(theme::fg())
-                                .child(SharedString::from(state.cover_current_line(&t))),
-                        )
-                        .child(hint_line(t.get("card.coverSourceHint"))),
-                ),
-        );
-    if let Some(error) = state.cover_error.clone() {
-        cover_group = cover_group.child(alert_line(error));
-    }
-
-    // The page option.
-    let page_label = t.get("card.coverPageLabel");
-    let page_field = text_input::render_field(
-        SharedString::from("editor-cover-page"),
-        &state.cover_page_draft,
-        &state.cover_page_edit,
-        &editor.page_input,
-        None,
-        SharedString::from(page_label.clone()),
-        &editor.page_focus,
-        editor.page_focus.is_focused(window),
-        text_input::FieldLook::Standard,
-        actions.page_focus.clone(),
-        actions.page_key.clone(),
-        actions.page_pointer.clone(),
-    );
-    let mut page_option = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.4))
-        .pt(px(10.4))
-        .border_t_1()
-        .border_color(theme::line())
-        .child(option_heading(t.get("card.coverPageSection")))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.8))
-                .child(field_label(page_label))
-                .child(page_field),
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .border_1()
+                .border_color(theme::line())
+                .rounded(theme::r_xs())
+                .bg(theme::surface_1())
+                .aria_label(SharedString::from(t.get("card.coverPreview")))
+                .child(preview),
         )
-        .child(hint_line(t.get("card.coverPageHint")));
-    if state.cover_dirty() {
-        page_option = page_option.child(div().flex().flex_row().flex_wrap().gap(px(6.4)).child(
-            action_button(
-                "editor-save-cover-page",
-                t.get("card.coverPageSave"),
-                ICON_CHECK,
-                ActionKind::Secondary,
-                actions.save_page.clone(),
-            ),
-        ));
-    }
-    cover_group = cover_group.child(page_option);
+        .child(
+            div()
+                .mt(theme::space_3())
+                .text_size(theme::text_xs())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(caption)),
+        );
 
-    // The image option: the native chooser, the stored image when the page took over (R19), and its
-    // removal (R32). The chooser is always offered, as the web shell offers it.
-    let mut image_actions = div().flex().flex_row().flex_wrap().gap(px(6.4));
-    if state.cover_has_image && !state.cover_is_image {
-        image_actions = image_actions.child(action_button(
-            "editor-use-cover-image",
-            t.get("card.coverUseImage"),
-            ICON_CHECK,
-            ActionKind::Secondary,
-            actions.use_image.clone(),
+    let page_active = !state.cover_is_image;
+    let image_active = state.cover_is_image;
+    let page_segment_click = if page_active {
+        actions.page_focus.clone()
+    } else {
+        actions.save_page.clone()
+    };
+    let image_segment_click: WindowAction = if image_active {
+        Rc::new(|_: &mut Window, _: &mut App| {})
+    } else if state.cover_has_image {
+        actions.use_image.clone()
+    } else {
+        actions.choose_image.clone()
+    };
+    let source_options = div()
+        .id("editor-cover-source")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme::space_1())
+        .p(px(3.0))
+        .min_h(px(40.0))
+        .w_full()
+        .border_1()
+        .border_color(theme::line_strong())
+        .rounded(theme::r_md())
+        .bg(theme::glass())
+        .child(source_segment(
+            "editor-cover-source-page",
+            t.get("card.coverPageSection"),
+            page_active,
+            page_segment_click,
+        ))
+        .child(source_segment(
+            "editor-cover-source-image",
+            t.get("card.coverImageSection"),
+            image_active,
+            image_segment_click,
         ));
+    let mut cover_section = div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .mb(theme::space_2())
+                .child(field_label(t.get("card.coverEditor"))),
+        )
+        .child(source_options);
+    if let Some(error) = state.cover_error.clone() {
+        cover_section = cover_section.child(div().mt(theme::space_2()).child(alert_line(error)));
     }
-    image_actions = image_actions.child(action_button(
-        "editor-choose-cover-image",
-        t.get("card.coverChooseImage"),
-        ICON_IMAGE,
-        ActionKind::Secondary,
-        actions.choose_image.clone(),
-    ));
-    if state.cover_has_image {
-        image_actions = image_actions.child(action_button(
-            "editor-remove-cover-image",
-            t.get("card.coverRemoveImage"),
-            ICON_TRASH,
-            ActionKind::Danger,
-            actions.remove_image.clone(),
-        ));
+
+    if page_active {
+        let page_label = t.get("card.coverPageLabel");
+        let page_focused = editor.page_focus.is_focused(window);
+        let page_field = text_input::render_field(
+            SharedString::from("editor-cover-page"),
+            &state.cover_page_draft,
+            &state.cover_page_edit,
+            &editor.page_input,
+            None,
+            SharedString::from(page_label.clone()),
+            &editor.page_focus,
+            page_focused,
+            text_input::FieldLook::Standard,
+            actions.page_focus.clone(),
+            actions.page_key.clone(),
+            actions.page_pointer.clone(),
+        )
+        .flex_none()
+        .w(px(64.0))
+        .h(px(32.0))
+        .px(px(8.0))
+        .rounded(theme::r_md())
+        .bg(theme::surface_1())
+        .border_color(if page_focused {
+            theme::line_focus()
+        } else {
+            theme::line_strong()
+        })
+        .text_size(theme::text_sm());
+        let mut page_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(theme::space_2())
+            .child(
+                div()
+                    .text_size(theme::text_sm())
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(page_label)),
+            )
+            .child(page_field);
+        if let Some(total) = shown.pages {
+            let total_text = total.to_string();
+            page_row = page_row.child(
+                div()
+                    .text_size(theme::text_sm())
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(t.with(
+                        "card.coverPageTotal",
+                        &[("total", total_text.as_str())],
+                    ))),
+            );
+        }
+        let mut page_control = div()
+            .flex()
+            .flex_col()
+            .gap(theme::space_2())
+            .mt(theme::space_3())
+            .child(page_row);
+        let page_dirty = !same_cover_page(Some(&state.cover_page_draft), Some(&state.saved_page));
+        if page_dirty || state.cover_has_image {
+            let mut page_actions = div().flex().flex_row().flex_wrap().gap(theme::space_2());
+            if page_dirty {
+                page_actions = page_actions.child(action_button(
+                    "editor-save-cover-page",
+                    t.get("card.coverPageSave"),
+                    ICON_CHECK,
+                    ActionKind::Secondary,
+                    actions.save_page.clone(),
+                ));
+            }
+            if state.cover_has_image {
+                page_actions = page_actions.child(action_button(
+                    "editor-use-cover-image",
+                    t.get("card.coverUseImage"),
+                    ICON_CHECK,
+                    ActionKind::Secondary,
+                    actions.use_image.clone(),
+                ));
+            }
+            page_control = page_control.child(page_actions);
+        }
+        cover_section = cover_section.child(page_control);
+    } else {
+        let mut image_control = div()
+            .flex()
+            .flex_col()
+            .gap(theme::space_2())
+            .mt(theme::space_3())
+            .child(upload_button(
+                "editor-choose-cover-image",
+                t.get("card.coverChooseImage"),
+                actions.choose_image.clone(),
+            ));
+        if state.cover_has_image {
+            image_control = image_control.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(theme::space_2())
+                    .child(action_button(
+                        "editor-remove-cover-image",
+                        t.get("card.coverRemoveImage"),
+                        ICON_TRASH,
+                        ActionKind::Danger,
+                        actions.remove_image.clone(),
+                    )),
+            );
+        }
+        cover_section = cover_section.child(image_control);
     }
-    cover_group = cover_group.child(
+
+    let mut metadata = div().flex().flex_col().gap(px(20.0));
+    metadata = if stacked {
+        metadata.w_full()
+    } else {
+        metadata.flex_1().min_w(px(0.0))
+    };
+    let metadata = metadata
+        .child(title_block)
+        .child(author_block)
+        .child(cover_section);
+
+    let sheet = if stacked {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.4))
-            .pt(px(10.4))
-            .border_t_1()
-            .border_color(theme::line())
-            .child(option_heading(t.get("card.coverImageSection")))
-            .child(image_actions),
-    );
+            .items_center()
+            .gap(theme::space_4())
+            .p(theme::space_4())
+    } else {
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(theme::space_6())
+            .p(theme::space_6())
+    };
+    let sheet = sheet.child(figure).child(metadata);
+
+    let footer_pad = if stacked {
+        theme::space_4()
+    } else {
+        theme::space_6()
+    };
+    let mut footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap(theme::space_2())
+        .w_full()
+        .flex_none()
+        .border_t_1()
+        .border_color(theme::line())
+        .px(footer_pad)
+        .py(theme::space_4());
+    if title.yours {
+        footer = footer.child(restore_button(
+            t.get("card.titleRestore"),
+            actions.ask_restore.clone(),
+        ));
+    }
+    footer = footer.child(div().flex_1()).child(footer_button(
+        "editor-discard-text",
+        t.get("card.titleCancel"),
+        false,
+        actions.discard_text.clone(),
+    ));
+    if state.text_dirty() {
+        footer = footer.child(footer_button(
+            "editor-save-text",
+            t.get("card.titleSave"),
+            true,
+            actions.save_title.clone(),
+        ));
+    }
 
     let body = div()
+        .id("document-editor-body")
+        .flex_auto()
+        .min_h(px(0.0))
+        .w_full()
+        .overflow_y_scroll()
+        .child(sheet);
+    let content = div()
         .flex()
         .flex_col()
-        .gap(px(8.8))
-        .child(text_group)
-        .child(cover_group);
+        .w_full()
+        .max_h(content_max_height)
+        .child(header)
+        .child(body)
+        .child(footer);
 
-    let close = actions.close.clone();
+    let close_editor = actions.close.clone();
     let mut rendered = vec![modal
-        .render(move |window, cx| close(window, cx), body)
+        .render_frame(
+            move |window, cx| close_editor(window, cx),
+            Some(max_height),
+            content,
+        )
         .into_any_element()];
 
     if state.restore_open {
@@ -909,37 +1103,12 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
     rendered
 }
 
-/// A group's own name inside the editor (R16).
-fn group_heading(text: String) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
-        .font_weight(theme::weight_semibold())
-        .text_color(theme::fg_subtle())
-        .child(SharedString::from(text.to_uppercase()))
-}
-
 /// The small label above one field.
 fn field_label(text: String) -> impl IntoElement {
     div()
-        .text_size(theme::text_xs())
-        .text_color(theme::fg_subtle())
-        .child(SharedString::from(text))
-}
-
-/// A block's name inside the cover half of the editor.
-fn option_heading(text: String) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
-        .font_weight(theme::weight_semibold())
-        .text_color(theme::fg_muted())
-        .child(SharedString::from(text))
-}
-
-/// The sentence under a field that says what filling it means.
-fn hint_line(text: String) -> impl IntoElement {
-    div()
-        .text_size(theme::text_xs())
-        .text_color(theme::fg_subtle())
+        .text_size(theme::text_sm())
+        .font_weight(theme::weight_medium())
+        .text_color(theme::fg())
         .child(SharedString::from(text))
 }
 
@@ -949,6 +1118,124 @@ fn alert_line(text: String) -> impl IntoElement {
         .text_size(theme::text_xs())
         .text_color(theme::danger())
         .child(SharedString::from(text))
+}
+
+/// One half of the cover-source choice.
+fn source_segment(
+    id: &str,
+    label: String,
+    active: bool,
+    on_click: WindowAction,
+) -> impl IntoElement {
+    let base = div()
+        .id(SharedString::from(id.to_string()))
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .min_h(px(32.0))
+        .px(theme::space_2())
+        .border_1()
+        .rounded(theme::r_sm())
+        .text_size(theme::text_sm())
+        .cursor_pointer()
+        .aria_label(SharedString::from(label.clone()))
+        .aria_selected(active)
+        .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(SharedString::from(label));
+    if active {
+        base.bg(theme::brand_mid_soft())
+            .border_color(theme::brand_mid())
+            .text_color(theme::fg())
+    } else {
+        base.border_color(gpui::transparent_black())
+            .text_color(theme::fg_muted())
+            .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+    }
+}
+
+/// The full-width image upload control inside the image source mode.
+fn upload_button(id: &str, label: String, on_click: WindowAction) -> impl IntoElement {
+    div()
+        .id(SharedString::from(id.to_string()))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(theme::space_2())
+        .w_full()
+        .min_h(px(40.0))
+        .px(theme::space_3())
+        .border_1()
+        .border_color(theme::line_strong())
+        .rounded(theme::r_md())
+        .bg(theme::surface_1())
+        .text_size(theme::text_sm())
+        .text_color(theme::fg_muted())
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+        .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(
+            svg()
+                .data(ICON_IMAGE)
+                .size(px(16.0))
+                .text_color(theme::fg_muted()),
+        )
+        .child(SharedString::from(label))
+}
+
+/// One footer control: quiet Cancel or the one loud save action.
+fn footer_button(id: &str, label: String, loud: bool, on_click: WindowAction) -> impl IntoElement {
+    let base = div()
+        .id(SharedString::from(id.to_string()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_h(px(36.0))
+        .px(px(if loud { 16.0 } else { 12.0 }))
+        .rounded(theme::r_sm())
+        .text_size(theme::text_sm())
+        .cursor_pointer()
+        .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(SharedString::from(label));
+    if loud {
+        base.bg(theme::fg())
+            .text_color(theme::fg_on_loud())
+            .font_weight(theme::weight_semibold())
+            .hover(|style| style.bg(theme::primary_hover()))
+    } else {
+        base.text_color(theme::fg_muted())
+            .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+    }
+}
+
+/// The quiet Restore title action on the footer's left edge.
+fn restore_button(label: String, on_click: WindowAction) -> impl IntoElement {
+    div()
+        .id("editor-restore")
+        .group("editor-restore-icon")
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .min_h(px(36.0))
+        .px(theme::space_1())
+        .rounded(theme::r_sm())
+        .text_size(theme::text_sm())
+        .text_color(theme::fg_muted())
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
+        .aria_label(SharedString::from(label.clone()))
+        .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(
+            svg()
+                .data(ICON_UNDO)
+                .size(px(16.0))
+                .text_color(theme::fg_muted())
+                .group_hover("editor-restore-icon", |style| style.text_color(theme::fg())),
+        )
+        .child(SharedString::from(label))
 }
 
 /// The three weights an editor button carries.
@@ -1078,6 +1365,19 @@ mod tests {
         let opened = document(7, "Opened");
         let state = EditorState::seed(&[], &opened);
         assert_eq!(state.shown(&[document(8, "Other")]).id, 7);
+    }
+
+    #[test]
+    fn seeds_no_chip_for_an_explicitly_cleared_author_list() {
+        let opened = document(7, "Opened");
+        let mut cleared = opened.clone();
+        cleared.authors.clear();
+        cleared.reader_authors.clear();
+
+        let state = EditorState::seed(std::slice::from_ref(&cleared), &cleared);
+        assert!(state.author_chips.is_empty());
+        assert!(state.saved_chips.is_empty());
+        assert!(!state.text_dirty());
     }
 
     #[test]
@@ -1218,6 +1518,27 @@ mod tests {
     }
 
     #[test]
+    fn typed_author_input_alone_makes_the_text_group_dirty_and_discard_clears_it() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        assert!(!state.text_dirty());
+
+        state.author_input = "   ".to_string();
+        assert!(!state.text_dirty(), "whitespace is not pending text");
+
+        state.author_input = "Ada Lovelace".to_string();
+        assert!(
+            state.text_dirty(),
+            "pending author text shows Cancel and Save"
+        );
+
+        state.discard_text();
+        assert!(state.author_input.is_empty());
+        assert_eq!(state.author_chips, ["Ursula K. Le Guin"]);
+        assert!(!state.text_dirty());
+    }
+
+    #[test]
     fn refuses_a_page_that_is_not_a_positive_whole_number() {
         let t = english();
         let opened = document(7, "Original");
@@ -1284,13 +1605,34 @@ mod tests {
     }
 
     #[test]
-    fn measures_the_dialogs_fields_inside_its_own_padding() {
-        // The 634 px window is wider than the 576 px cap, so the dialog holds the cap's content.
-        assert!((dialog_content_width(Some(634.0)) - 544.0).abs() < 0.01);
-        // A wider window changes nothing: the dialog caps rather than stretching a single column.
-        assert!((dialog_content_width(Some(1920.0)) - 544.0).abs() < 0.01);
-        // A window narrower than the cap still gets a dialog that fits it.
+    fn measures_the_editor_dialog_and_its_metadata_column() {
+        // The dialog caps at 544 px; the backdrop only pads it by 32 px.
+        assert!((dialog_width(Some(634.0)) - 544.0).abs() < 0.01);
+        assert!((dialog_width(Some(1920.0)) - 544.0).abs() < 0.01);
+        assert!((dialog_width(Some(430.0)) - 398.0).abs() < 0.01);
+        // Wide sheet: 544 less 48 px padding, the 152 px cover and the 24 px gap.
+        assert!((dialog_content_width(Some(634.0)) - 320.0).abs() < 0.01);
+        assert!((dialog_content_width(Some(1920.0)) - 320.0).abs() < 0.01);
+        // Compact sheet stacks the metadata inside 16 px padding.
+        assert!(sheet_is_stacked(Some(430.0)));
         assert!((dialog_content_width(Some(430.0)) - 366.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn applies_removed_and_added_authors_in_the_save_payload() {
+        let t = english();
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        state.remove_author("Ursula K. Le Guin");
+        state.add_author("Ada");
+        assert!(state.text_dirty());
+        assert_eq!(
+            state.title_to_save(&t),
+            Some(("Original".to_string(), vec!["Ada".to_string()]))
+        );
+        state.accept_title("Original".to_string());
+        assert_eq!(state.saved_chips, ["Ada"]);
+        assert!(!state.text_dirty());
     }
 
     #[test]

@@ -18,6 +18,7 @@ use mirk_library_model::library::{
     cover_editor, describe_authors, describe_progress_view, display_title, CoverSource,
     LibraryEntry, ProgressView,
 };
+use mirk_store::page_cover_file_name;
 
 use crate::covers::CoverCache;
 use crate::theme;
@@ -65,24 +66,17 @@ pub fn progress_state(view: &ProgressView) -> ProgressState {
 /// reader image that is absent or blank falls back to the page choice the model already selected.
 pub fn cover_file_name(entry: &LibraryEntry) -> Option<String> {
     let editor = cover_editor(entry);
+    let page_name = || page_cover_file_name(entry.id, &entry.path, entry.cover_page.unwrap_or(0));
     match editor.source {
         CoverSource::Image if editor.has_image => {
             let name = entry.cover_image.as_deref()?.trim();
             if name.is_empty() {
-                Some(format!(
-                    "{}-p{}.png",
-                    entry.id,
-                    entry.cover_page.unwrap_or(0)
-                ))
+                Some(page_name())
             } else {
                 Some(name.to_string())
             }
         }
-        _ => Some(format!(
-            "{}-p{}.png",
-            entry.id,
-            entry.cover_page.unwrap_or(0)
-        )),
+        _ => Some(page_name()),
     }
 }
 
@@ -482,11 +476,17 @@ mod tests {
         let mut page = entry();
         page.cover_page = Some(4);
         page.cover_source = Some(CoverSource::Page);
-        assert_eq!(cover_file_name(&page), Some("7-p4.png".to_string()));
+        assert_eq!(
+            cover_file_name(&page),
+            Some(page_cover_file_name(7, "/library/seven.pdf", 4))
+        );
 
         let mut unset = entry();
         unset.cover_source = None;
-        assert_eq!(cover_file_name(&unset), Some("7-p0.png".to_string()));
+        assert_eq!(
+            cover_file_name(&unset),
+            Some(page_cover_file_name(7, "/library/seven.pdf", 0))
+        );
     }
 
     #[test]
@@ -494,6 +494,25 @@ mod tests {
         let mut blank = entry();
         blank.cover_source = Some(CoverSource::Image);
         blank.cover_image = Some("   ".to_string());
-        assert_eq!(cover_file_name(&blank), Some("7-p0.png".to_string()));
+        assert_eq!(
+            cover_file_name(&blank),
+            Some(page_cover_file_name(7, "/library/seven.pdf", 0))
+        );
+    }
+
+    #[test]
+    fn page_cover_names_separate_documents_that_reuse_the_same_id_and_page() {
+        let mut first = entry();
+        first.cover_page = Some(2);
+        let mut second = first.clone();
+        second.path = "/library/another.pdf".to_string();
+        let first_name = cover_file_name(&first).expect("the first page cover");
+        let second_name = cover_file_name(&second).expect("the second page cover");
+        assert_ne!(first_name, second_name);
+        assert_eq!(first_name, page_cover_file_name(7, "/library/seven.pdf", 2));
+        assert_eq!(
+            second_name,
+            page_cover_file_name(7, "/library/another.pdf", 2)
+        );
     }
 }

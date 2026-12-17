@@ -996,7 +996,7 @@ impl Shell {
                         completion,
                     };
                     weak.update(cx, |shell, cx| {
-                        shell.settings_scan_settled(event, preexisting);
+                        shell.settings_scan_settled(event, preexisting, cx);
                         cx.notify();
                     })
                     .ok();
@@ -1031,8 +1031,43 @@ impl Shell {
         self.start_settings_scan(error.path, cx);
     }
 
+    /// Shows a settings notice and schedules the automatic dismissal of a successful scan notice.
+    ///
+    /// The timer only clears the exact notice it was scheduled for: a refusal, an error or a newer
+    /// scan notice that replaced it survives untouched.
+    fn show_settings_notice(
+        &mut self,
+        notice: settings_library_screen::LibraryNotice,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_library.notice = Some(notice.clone());
+        if !settings_library_screen::notice_auto_dismisses(&notice) {
+            return;
+        }
+        let weak = cx.entity().downgrade();
+        let delay = settings_library_screen::ADDED_NOTICE_DURATION;
+        cx.spawn(async move |_this, cx| {
+            cx.background_executor().timer(delay).await;
+            weak.update(cx, |shell, cx| {
+                if settings_library_screen::dismiss_added_notice(
+                    &mut shell.settings_library.notice,
+                    &notice,
+                ) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Settles a background scan started in Ajustes, ignoring a late cancelled generation.
-    fn settings_scan_settled(&mut self, event: folder_scan::ScanEvent, preexisting: Vec<i64>) {
+    fn settings_scan_settled(
+        &mut self,
+        event: folder_scan::ScanEvent,
+        preexisting: Vec<i64>,
+        cx: &mut Context<Self>,
+    ) {
         let accepted = self.folder_scan.accept(event.generation);
         if !accepted {
             if let folder_scan::ScanCompletion::Finished {
@@ -1069,9 +1104,10 @@ impl Shell {
                         self.state.load_folders(store);
                     }
                 }
-                self.settings_library.notice = Some(settings_library_screen::scan_finished_notice(
-                    &path, discovered,
-                ));
+                self.show_settings_notice(
+                    settings_library_screen::scan_finished_notice(&path, discovered),
+                    cx,
+                );
                 self.settings_library.scan_error = None;
             }
         }
@@ -2266,21 +2302,46 @@ fn app_layout(layout: WindowLayout) -> mirk_app::layout::WindowLayout {
     }
 }
 
+/// Builds the editor's save payload, committing a typed-but-not-yet-added author first.
+///
+/// The author field is an add field rather than the value, but a reader who types a name and presses
+/// Save without pressing Enter still meant that name to be part of the saved list.
+fn prepare_editor_save(
+    state: &mut document_editor::EditorState,
+    t: &Translate,
+) -> Option<(String, Vec<String>)> {
+    let pending = state.author_input.clone();
+    if !pending.trim().is_empty() {
+        state.add_author(&pending);
+        // A duplicate already present in the chips needs no new chip, but the saved save still
+        // consumes the typed text so the field does not stay dirty after the save succeeds.
+        state.author_input.clear();
+        state.author_edit.reset();
+    }
+    state.title_to_save(t)
+}
+
 /// Saves the editor's title and chips through the one command the store offers (R31, R42).
 fn save_editor_title(shell: &mut Shell, t: &Translate) {
     let Some((title, chips)) = shell
         .editor
         .as_mut()
-        .and_then(|editor| editor.state.title_to_save(t))
+        .and_then(|editor| prepare_editor_save(&mut editor.state, t))
     else {
         return;
     };
-    let Some(id) = shell.editor.as_ref().map(|editor| editor.state.id()) else {
+    let (Some(id), Some(editor)) = (
+        shell.editor.as_ref().map(|editor| editor.state.id()),
+        shell.editor.as_ref(),
+    ) else {
         return;
     };
+    // An untouched author list stays untouched, so a title-only save or Restore never turns the
+    // document's own author into a reader's author or an explicit clear.
+    let authors = (editor.state.author_chips != editor.state.saved_chips).then_some(chips);
     let outcome = match shell.store.as_ref() {
         None => Err(t.get("app.outsideTauri")),
-        Some(store) => commands::set_document_naming(store, id, Some(&title), Some(chips))
+        Some(store) => commands::set_document_naming(store, id, Some(&title), authors)
             .map_err(|error| error.to_string()),
     };
     let Some(editor) = shell.editor.as_mut() else {
@@ -3025,5 +3086,37 @@ mod tests {
             .window_min_size
             .expect("the window declares a minimum size");
         assert_eq!(f32::from(min.width), 430.0);
+    }
+
+    #[test]
+    fn saving_the_editor_commits_a_typed_author_before_sending_the_list() {
+        let opened = LibraryEntry {
+            id: 7,
+            path: "/library/seven.pdf".to_string(),
+            title: "Original".to_string(),
+            user_title: None,
+            authors: vec!["Ursula K. Le Guin".to_string()],
+            reader_authors: Vec::new(),
+            pages: Some(200),
+            progress: None,
+            cover_page: None,
+            cover_image: None,
+            cover_source: None,
+        };
+        let t = mirk_i18n::Locale::En.translate();
+
+        let mut state = document_editor::EditorState::seed(std::slice::from_ref(&opened), &opened);
+        state.remove_author("Ursula K. Le Guin");
+        state.author_input = "Ada Lovelace".to_string();
+        let (title, chips) = prepare_editor_save(&mut state, &t).expect("save payload");
+        assert_eq!(title, "Original");
+        assert_eq!(chips, vec!["Ada Lovelace"]);
+        assert!(state.author_input.is_empty());
+
+        let mut untouched =
+            document_editor::EditorState::seed(std::slice::from_ref(&opened), &opened);
+        untouched.author_input = "   ".to_string();
+        let (_, chips) = prepare_editor_save(&mut untouched, &t).expect("save payload");
+        assert_eq!(chips, vec!["Ursula K. Le Guin"]);
     }
 }

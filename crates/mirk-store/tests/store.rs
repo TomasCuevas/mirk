@@ -2949,11 +2949,9 @@ fn restoring_the_readers_title_leaves_the_readers_author_exactly_as_it_was() {
 }
 
 #[test]
-fn an_empty_author_list_falls_back_to_the_documents_own() {
-    // The deliberate difference from the title: the title refuses a blank because a document must have
-    // one, while an author has a legitimate empty state — "no author of my own" (R42/S5). An empty list
-    // is that decision, and so is a single emptied field in the one-author spelling, which the shipped
-    // editor still sends: both restore the document's own author instead of being refused.
+fn an_empty_author_list_is_an_explicit_clear_and_never_falls_back_to_the_documents_own() {
+    // An empty list is the reader deleting every chip: a decision, not the absence of one, so the
+    // document's embedded author must not come back. An untouched author edit is the other case.
     let (_dir, path) = temp_db();
     let store = Store::open(&path).expect("open");
     let identity = FileId::Posix { dev: 7, ino: 22 };
@@ -2985,12 +2983,201 @@ fn an_empty_author_list_falls_back_to_the_documents_own() {
             found.document.authors.is_empty(),
             "clearing with {how} must leave no reader's author"
         );
-        assert_eq!(
-            found.document.display_authors(),
-            vec!["The document's own author"],
-            "an empty list must fall back to the document's own author, cleared with {how}"
+        assert!(
+            found.document.authors_explicitly_cleared,
+            "clearing with {how} must record the explicit clear"
         );
+        assert!(
+            found.document.display_authors().is_empty(),
+            "clearing with {how} must not fall back to the document's own author"
+        );
+        assert_eq!(
+            found.document.author.as_deref(),
+            Some("The document's own author"),
+            "the document's own author stays stored even while hidden"
+        );
+
+        // An untouched author edit (Restore or a title-only save) preserves the clear.
+        store
+            .set_user_naming(id, None, AuthorEdit::Untouched)
+            .expect("an untouched author edit");
+        let untouched = store
+            .find_document_by_identity(&identity)
+            .expect("lookup")
+            .expect("present");
+        assert!(untouched.document.authors_explicitly_cleared);
+        assert!(untouched.document.display_authors().is_empty());
     }
+
+    // A non-empty list clears the explicit-clear mark and displays the reader's list.
+    store
+        .set_user_naming(id, None, AuthorEdit::Decided(Some("A reader's author")))
+        .expect("save a non-empty list");
+    let found = store
+        .find_document_by_identity(&identity)
+        .expect("lookup")
+        .expect("present");
+    assert!(!found.document.authors_explicitly_cleared);
+    assert_eq!(
+        found.document.display_authors(),
+        vec!["A reader's author"],
+        "a non-empty list replaces the hidden embedded author"
+    );
+}
+
+#[test]
+fn changing_and_deleting_authors_persists_while_an_untouched_document_keeps_its_embedded_author() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let mut untouched = document("/library/untouched.pdf", FileId::Posix { dev: 9, ino: 1 });
+    untouched.author = Some("Untouched embedded author".to_string());
+    let untouched_id = store.upsert_document(&untouched).expect("insert untouched");
+
+    let mut changed = document("/library/changed.pdf", FileId::Posix { dev: 9, ino: 2 });
+    changed.author = Some("Old embedded author".to_string());
+    let changed_id = store.upsert_document(&changed).expect("insert changed");
+
+    // Never overridden: the embedded author still displays.
+    let entries = store.library().expect("list");
+    let before = entries
+        .iter()
+        .find(|entry| entry.document.id == untouched_id)
+        .expect("untouched present");
+    assert_eq!(
+        before.document.document.display_authors(),
+        vec!["Untouched embedded author"]
+    );
+
+    // Changing the chips to new names persists and the library/card sees the new list.
+    store
+        .set_user_naming(
+            changed_id,
+            None,
+            AuthorEdit::DecidedList(&["Carl Sagan", "Ann Druyan"]),
+        )
+        .expect("change authors");
+    let entries = store.library().expect("list after change");
+    let changed_entry = entries
+        .iter()
+        .find(|entry| entry.document.id == changed_id)
+        .expect("changed present");
+    assert_eq!(
+        changed_entry.document.document.authors,
+        vec!["Carl Sagan", "Ann Druyan"]
+    );
+    assert_eq!(
+        changed_entry.document.document.display_authors(),
+        vec!["Carl Sagan", "Ann Druyan"]
+    );
+
+    // Deleting every chip persists as no displayed author, not the embedded fallback.
+    let empty: [&str; 0] = [];
+    store
+        .set_user_naming(changed_id, None, AuthorEdit::DecidedList(&empty))
+        .expect("delete every author");
+    let entries = store.library().expect("list after delete");
+    let changed_entry = entries
+        .iter()
+        .find(|entry| entry.document.id == changed_id)
+        .expect("changed present");
+    assert!(changed_entry.document.document.authors.is_empty());
+    assert!(changed_entry.document.document.display_authors().is_empty());
+    assert_eq!(
+        changed_entry.document.document.author.as_deref(),
+        Some("Old embedded author")
+    );
+
+    // The other document was never touched and still falls back to its embedded author.
+    let entries = store.library().expect("list after delete");
+    let still_untouched = entries
+        .iter()
+        .find(|entry| entry.document.id == untouched_id)
+        .expect("untouched present");
+    assert!(!still_untouched.document.document.authors_explicitly_cleared);
+    assert_eq!(
+        still_untouched.document.document.display_authors(),
+        vec!["Untouched embedded author"]
+    );
+}
+
+#[test]
+fn rescanning_a_document_keeps_its_explicit_author_clear() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let identity = FileId::Posix { dev: 10, ino: 1 };
+    let mut doc = document("/library/rescanned.pdf", identity.clone());
+    doc.author = Some("Old embedded author".to_string());
+    let id = store.upsert_document(&doc).expect("insert");
+    let empty: [&str; 0] = [];
+    store
+        .set_user_naming(id, None, AuthorEdit::DecidedList(&empty))
+        .expect("clear authors");
+
+    let mut rescan = document("/library/rescanned.pdf", identity.clone());
+    rescan.author = Some("New embedded author".to_string());
+    rescan.pages = Some(200);
+    assert_eq!(store.upsert_document(&rescan).expect("rescan"), id);
+
+    let found = store
+        .find_document_by_identity(&identity)
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(
+        found.document.author.as_deref(),
+        Some("New embedded author")
+    );
+    assert_eq!(found.document.pages, Some(200));
+    assert!(found.document.authors_explicitly_cleared);
+    assert!(
+        found.document.display_authors().is_empty(),
+        "a rescan must not bring the embedded author back after an explicit clear"
+    );
+}
+
+#[test]
+fn forgetting_a_folder_drops_the_cleared_author_mark_for_a_reused_id_and_path() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let watched = store.record_folder("/lib/reused", true).expect("record");
+    let old_identity = FileId::Posix { dev: 11, ino: 1 };
+    let mut old = document("/lib/reused/same.pdf", old_identity);
+    old.author = Some("Old embedded author".to_string());
+    let old_id = store.upsert_document(&old).expect("insert old");
+    let empty: [&str; 0] = [];
+    store
+        .set_user_naming(old_id, None, AuthorEdit::DecidedList(&empty))
+        .expect("clear old authors");
+    assert!(store.library().expect("list")[0]
+        .document
+        .document
+        .display_authors()
+        .is_empty());
+
+    store
+        .forget_folder(watched)
+        .expect("forget the watch")
+        .expect("the watch was present");
+
+    let new_identity = FileId::Posix { dev: 11, ino: 2 };
+    let mut replacement = document("/lib/reused/same.pdf", new_identity);
+    replacement.author = Some("New embedded author".to_string());
+    let new_id = store
+        .upsert_document(&replacement)
+        .expect("insert replacement");
+    assert_eq!(
+        new_id, old_id,
+        "SQLite reuses the deleted row id, so the cleared mark must not follow it"
+    );
+    let found = store
+        .document_by_id(new_id)
+        .expect("read")
+        .expect("present");
+    assert!(!found.document.authors_explicitly_cleared);
+    assert_eq!(
+        found.document.display_authors(),
+        vec!["New embedded author"],
+        "a different document reusing the id and path must not inherit the old clear"
+    );
 }
 
 #[test]
