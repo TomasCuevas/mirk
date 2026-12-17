@@ -97,12 +97,13 @@ svg{display:block}
 /* centered bounded two-column plate */
 .plate{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:var(--space-4) 0}
 .plate-inner{width:100%;max-width:1072px;display:grid;grid-template-columns:384px minmax(0,1fr);
-  gap:84px;align-items:start}
+  gap:42px;align-items:start}
+.plate-inner > .settings{align-self:stretch;border-inline-start:1px solid var(--line-strong);padding-inline-start:41px}
 .mast{min-width:0}
 h1{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:var(--display);
   letter-spacing:var(--tracking-tight);line-height:1.1;margin:0}
 .lede{margin:10px 0 0;color:var(--fg-muted);font-size:var(--text-base);line-height:1.55;max-width:34ch}
-.loud{display:inline-flex;align-items:center;gap:var(--space-2);background:var(--fg);color:var(--fg-on-loud);
+.loud{display:flex;width:100%;min-height:44px;align-items:center;justify-content:center;gap:var(--space-2);background:var(--fg);color:var(--fg-on-loud);
   font-size:var(--text-sm);font-weight:var(--weight-semibold);padding:9px 14px;border-radius:var(--r-sm);
   white-space:nowrap;flex:none;margin-top:22px;transition:opacity var(--fast) var(--ease),transform var(--fast) var(--ease)}
 .loud:hover{opacity:.9}
@@ -110,7 +111,7 @@ h1{font-family:var(--font-display);font-weight:var(--weight-regular);font-size:v
 .loud .ico{width:16px;height:16px;stroke-width:1.7}
 
 /* etched illustration: folder holding folded pages, bookmark ribbon */
-.etch{margin:28px 0 0;max-width:340px}
+.etch{margin:28px auto 0;max-width:340px}
 .etch svg{width:100%;height:auto}
 .note{margin:20px 0 0;padding-top:var(--space-3);border-top:1px solid var(--line);
   font-size:var(--text-sm);line-height:1.5;color:var(--fg-muted);max-width:42ch}
