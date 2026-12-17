@@ -65,8 +65,8 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 .headrow{display:flex;align-items:flex-end;gap:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 .headrow .grow{flex:1}
 
-/* library filters: soft pill selectors + underline search below the library heading */
-.controls{display:flex;align-items:center;gap:8px;width:100%;margin-top:16px}
+/* library filters: underline controls like the search input, with a leading icon */
+.controls{display:flex;align-items:center;gap:14px;width:100%;margin-top:16px}
 .searchbox{display:flex;align-items:center;gap:8px;flex:1;min-width:160px;max-width:300px;height:34px;
   padding:0 2px;background:none;border:0;border-bottom:1px solid var(--line-strong);border-radius:0;
   color:var(--fg-muted);transition:border-color var(--fast) var(--ease),color var(--fast) var(--ease)}
@@ -75,14 +75,15 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 .searchbox .ico{flex:none;width:16px;height:16px;color:var(--fg-muted)}
 .searchbox input{flex:1;min-width:0;background:none;border:0;color:var(--fg);font:inherit;font-size:var(--text-sm);outline:none}
 .searchbox input::placeholder{color:var(--fg-muted);opacity:1}
-.select{display:inline-flex;align-items:center;gap:8px;flex:none;height:34px;min-width:126px;max-width:200px;
-  padding:0 11px 0 14px;background:var(--surface-2);border:0;border-radius:var(--r-full);color:var(--fg);
-  text-align:left;transition:background var(--fast) var(--ease)}
-.select:hover,.select[aria-expanded="true"]{background:var(--surface-3)}
+.select{display:inline-flex;align-items:center;gap:8px;flex:none;height:34px;min-width:126px;max-width:210px;
+  padding:0 2px;background:none;border:0;border-bottom:1px solid var(--line-strong);border-radius:0;color:var(--fg);
+  text-align:left;transition:border-color var(--fast) var(--ease)}
+.select:hover,.select[aria-expanded="true"]{border-bottom-color:var(--line-focus)}
+.select .select-icon{flex:none;width:16px;height:16px;color:var(--fg-muted)}
 .select-key{flex:none;font-size:10px;line-height:1;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
 .select-sep{flex:none;width:1px;height:12px;background:var(--line-strong)}
 .select-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-sm);font-weight:500;color:var(--fg);line-height:15px}
-.select .ico{flex:none;width:14px;height:14px;color:var(--fg-muted)}
+.select .select-caret{flex:none;width:14px;height:14px;color:var(--fg-muted)}
 .sec{display:flex;align-items:baseline;gap:10px;margin:26px 0 12px}
 .sec h2{margin:0;font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
 .sec .rule{flex:1;height:1px;background:var(--line)}
@@ -242,14 +243,16 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
       <input placeholder="Buscar título, autor o ruta" aria-label="Buscar en la biblioteca">
     </label>
     <button class="select" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Autor">
+      <svg class="ico select-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/></svg>
       <span class="select-key">Autor</span><span class="select-sep" aria-hidden="true"></span>
       <span class="select-value">Todos</span>
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.25 9 6.75 6.75L18.75 9"/></svg>
+      <svg class="ico select-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.25 9 6.75 6.75L18.75 9"/></svg>
     </button>
     <button class="select" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Orden">
+      <svg class="ico select-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m0 0-3-3m3 3 3-3M16 19V5m0 0-3 3m3-3 3 3"/></svg>
       <span class="select-key">Orden</span><span class="select-sep" aria-hidden="true"></span>
       <span class="select-value">Título</span>
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.25 9 6.75 6.75L18.75 9"/></svg>
+      <svg class="ico select-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.25 9 6.75 6.75L18.75 9"/></svg>
     </button>
   </div>
   <div class="grid win" style="margin-top:22px"><article class="card">
