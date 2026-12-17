@@ -173,7 +173,7 @@ pub fn content_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
 /// The width a selector's option list draws at, matching the quiet button it hangs from.
 pub fn select_menu_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
     let available = content_width(layout, window_width);
-    (available * 0.45).clamp(160.0, 280.0)
+    (available * 0.36).clamp(160.0, 208.0)
 }
 
 /// The authors the selector offers, by index: "all" first, then every author the cards show (R39/S2).
@@ -671,16 +671,16 @@ pub(crate) fn selector(
             .id(SharedString::from(format!("{id_prefix}-menu")))
             .flex()
             .flex_col()
-            .gap(px(1.6))
-            .p(px(3.2))
+            .gap(px(1.0))
+            .p(px(4.0))
             .w(px(menu_width))
             .max_h(px(240.0))
             .overflow_y_scroll()
             .track_scroll(scroll)
             .border_1()
-            .border_color(theme::glass_border())
-            .rounded(theme::r_md())
-            .bg(theme::menu_bg())
+            .border_color(theme::line_strong())
+            .rounded(theme::r_sm())
+            .bg(theme::canvas())
             .shadow(theme::menu_shadow())
             .occlude();
         for (index, (value, option_label)) in options.into_iter().enumerate() {
@@ -698,8 +698,8 @@ pub(crate) fn selector(
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
-                .px(px(8.8))
-                .py(px(5.6))
+                .h(px(30.0))
+                .px(px(8.0))
                 .rounded(theme::r_xs())
                 .text_size(theme::text_sm())
                 .text_color(if is_selected {
@@ -707,9 +707,10 @@ pub(crate) fn selector(
                 } else {
                     theme::fg_muted()
                 })
+                .when(is_selected, |row| row.bg(theme::brand_mid_soft()))
                 .cursor_pointer()
                 .aria_selected(is_selected)
-                .hover(|style| style.bg(theme::menu_row_hover()).text_color(theme::fg()))
+                .hover(|style| style.bg(theme::surface_2()).text_color(theme::fg()))
                 .on_click(move |_event, window, cx| choose(&chosen_value, window, cx))
                 .child(SharedString::from(option_label));
             if is_selected {
@@ -717,11 +718,11 @@ pub(crate) fn selector(
                     svg()
                         .data(ICON_CHECK)
                         .size(px(12.0))
-                        .text_color(theme::fg()),
+                        .text_color(theme::brand_mid()),
                 );
             }
             if is_highlighted {
-                row = row.bg(theme::menu_row_hover());
+                row = row.bg(theme::surface_2());
             }
             menu = menu.child(row);
         }
@@ -1055,8 +1056,8 @@ mod tests {
 
         // The option list stays a comfortable width beside the quiet button it hangs from.
         let menu = select_menu_width(WindowLayout::Columns3, Some(634.0));
-        assert!((menu - 238.5).abs() < 0.01, "{menu}");
-        assert_eq!(select_menu_width(WindowLayout::Auto, Some(1920.0)), 280.0);
+        assert!((menu - 190.8).abs() < 0.01, "{menu}");
+        assert_eq!(select_menu_width(WindowLayout::Auto, Some(1920.0)), 208.0);
         assert_eq!(select_menu_width(WindowLayout::Auto, Some(200.0)), 160.0);
     }
 }

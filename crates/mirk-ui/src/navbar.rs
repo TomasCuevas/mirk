@@ -5,7 +5,7 @@
 //! never from a per-screen guess, so a category list keeps Inicio marked. There is no bottom bar and
 //! no width-dependent arrangement anymore.
 
-use gpui::{deferred, div, prelude::*, px, svg, App, SharedString, Window};
+use gpui::{div, prelude::*, px, svg, App, SharedString, Window};
 use mirk_i18n::Translate;
 use mirk_ui_model::screens::{navbar_screen, screen_label, Screen, View, SCREENS};
 
@@ -46,6 +46,32 @@ fn brand_mark() -> impl IntoElement {
         .child("m")
 }
 
+/// The floating label shown when a rail destination is hovered.
+struct NavTooltip {
+    label: SharedString,
+}
+
+impl gpui::Render for NavTooltip {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        div()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(theme::r_sm())
+            .border_1()
+            .border_color(theme::line_strong())
+            .bg(theme::canvas())
+            .shadow(theme::menu_shadow())
+            .text_size(theme::text_sm())
+            .text_color(theme::fg())
+            .whitespace_nowrap()
+            .child(self.label.clone())
+    }
+}
+
 /// One destination button: 36 px, 20 px icon, active surface and the 2 px left brand-mid indicator.
 fn destination_button(
     destination: Screen,
@@ -71,29 +97,6 @@ fn destination_button(
         .rounded(px(2.0))
         .bg(theme::brand_mid());
 
-    // The label belongs to the rail, but it must float over the screen column beside it: GPUI paints
-    // later siblings above the rail, so the tooltip is deferred into the overlay pass with an opaque
-    // surface instead of being covered by (or letting the page show through) the screen content.
-    let tooltip = deferred(
-        div()
-            .absolute()
-            .left(px(44.0))
-            .top(px(4.0))
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(theme::r_sm())
-            .border_1()
-            .border_color(theme::line_strong())
-            .bg(theme::canvas())
-            .shadow(theme::menu_shadow())
-            .text_size(theme::text_sm())
-            .text_color(theme::fg())
-            .whitespace_nowrap()
-            .opacity(0.0)
-            .group_hover(icon_group.clone(), |style| style.opacity(1.0))
-            .child(SharedString::from(label.clone())),
-    );
-
     div()
         .id(SharedString::from(format!("nav-{}", destination.as_str())))
         .group(icon_group.clone())
@@ -105,8 +108,14 @@ fn destination_button(
         .size(px(BUTTON_SIZE))
         .rounded(theme::r_sm())
         .cursor_pointer()
-        .aria_label(SharedString::from(label))
+        .aria_label(SharedString::from(label.clone()))
         .aria_selected(is_active)
+        .tooltip(move |_window, cx| {
+            cx.new(|_| NavTooltip {
+                label: SharedString::from(label.clone()),
+            })
+            .into()
+        })
         .text_color(icon_color)
         .when(is_active, |item| item.bg(theme::surface_1()))
         .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
@@ -121,7 +130,6 @@ fn destination_button(
                     .group_hover(icon_group, |style| style.text_color(theme::fg())),
             ),
         )
-        .child(tooltip)
 }
 
 /// Renders the permanent left rail with `navbar_screen(view)` marked current.
