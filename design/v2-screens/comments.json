@@ -12,6 +12,18 @@
       "sentAt": "2026-12-17T15:20:09.409Z",
       "resolvedAt": "2026-12-17T15:21:44.295Z",
       "resolution": "Quité el borde superior de la fila de datos en las cards del artboard 04 y en el componente global de cards de la app."
+    },
+    {
+      "id": "toeet30p",
+      "file": "04-biblioteca-maximized.html",
+      "selector": "body > div > main > div:nth-of-type(4) > article:nth-of-type(2) > p",
+      "excerpt": "Julio Cortázar",
+      "comment": "El autor debe estar mas cerca del titulo y tiene que ser mas pequeño. Osea, no tiene que haber tanta separacion entre el titulo y el autor. Arreglalo en el mockup y luego aplica en la aplicacion",
+      "createdAt": "2026-12-17T15:23:46.281Z",
+      "status": "resolved",
+      "sentAt": "2026-12-17T15:23:46.302Z",
+      "resolvedAt": "2026-12-17T15:24:42.154Z",
+      "resolution": "Acorté la separación título→autor a 4 px efectivos y reduje la autoría a 10 px en el artboard 04 y en las cards de la app."
     }
   ]
 }

@@ -350,11 +350,12 @@ pub fn render(
         body = body.child(
             div()
                 .w_full()
+                .mt(px(-4.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(theme::text_xs())
-                .line_height(px(14.9))
+                .text_size(px(10.0))
+                .line_height(px(13.0))
                 .text_color(theme::fg_muted())
                 .child(SharedString::from(authors)),
         );
