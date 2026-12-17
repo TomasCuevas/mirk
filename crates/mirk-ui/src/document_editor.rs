@@ -242,6 +242,10 @@ impl EditorState {
     pub fn accept_title(&mut self, title: String) {
         self.saved_title = title;
         self.saved_chips = self.author_chips.clone();
+        // Guardar keeps the editor open, but the author suggestions were a typing affordance,
+        // never a result of saving.
+        self.suggestions_open = false;
+        self.highlighted = -1;
     }
 
     /// Cancelar: puts the text group's draft back to what the store holds, keeping the editor open.
@@ -1633,6 +1637,19 @@ mod tests {
         state.accept_title("Original".to_string());
         assert_eq!(state.saved_chips, ["Ada"]);
         assert!(!state.text_dirty());
+    }
+
+    #[test]
+    fn saving_closes_the_author_selector_without_closing_the_editor() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        state.suggestions_open = true;
+        state.highlighted = 2;
+
+        state.accept_title("Original".to_string());
+
+        assert!(!state.suggestions_open);
+        assert_eq!(state.highlighted, -1);
     }
 
     #[test]
