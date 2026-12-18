@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -76,17 +76,22 @@ pub fn write_file_metadata(path: &Path, metadata: &FileMetadata) -> Result<(), F
     apply_metadata(&mut document, metadata);
 
     let (temp_path, mut temp_file) = create_temp_file(path)?;
-    let written = document.save_to(&mut temp_file).map_err(FileWriteError::Io)
-        .and_then(|_| temp_file.sync_all().map_err(FileWriteError::Io));
-    drop(temp_file);
-    let committed = written
-        .and_then(|_| verify_temp_file(&temp_path, metadata))
-        .and_then(|_| std::fs::set_permissions(&temp_path, permissions).map_err(FileWriteError::Io))
-        .and_then(|_| match sha256_file(path)? {
+    let committed = (|| {
+        document.save_to(&mut temp_file).map_err(FileWriteError::Io)?;
+        temp_file.sync_all().map_err(FileWriteError::Io)?;
+        verify_temp_file(&mut temp_file, metadata)?;
+        temp_file.set_permissions(permissions).map_err(FileWriteError::Io)?;
+        copy_extended_attributes(path, &temp_file)?;
+        match sha256_file(path)? {
             current if current == entry_sha256 => Ok(()),
-            _ => Err(FileWriteError::Io(io::Error::other("the PDF changed outside Mirk during the write"))),
-        })
-        .and_then(|_| std::fs::rename(&temp_path, path).map_err(FileWriteError::Io));
+            _ => Err(FileWriteError::Io(io::Error::other(
+                "the PDF changed outside Mirk during the write",
+            ))),
+        }?;
+        ensure_temp_path_matches_file(&temp_file, &temp_path)?;
+        std::fs::rename(&temp_path, path).map_err(FileWriteError::Io)
+    })();
+    drop(temp_file);
     if committed.is_err() {
         let _ = std::fs::remove_file(&temp_path);
     }
@@ -225,17 +230,23 @@ fn cover_page_from_object(object: &lopdf::Object) -> Option<u32> {
 /// Whether the parsed document holds an active signature dictionary (parsed objects, so compressed
 /// object streams and hex-escaped names are covered and payload text is not mistaken for one).
 fn has_active_signature(document: &lopdf::Document) -> bool {
-    document.objects.values().any(|object| {
-        let dictionary = match object {
-            lopdf::Object::Dictionary(dictionary) => dictionary,
-            lopdf::Object::Stream(stream) => &stream.dict,
-            _ => return false,
-        };
-        dictionary.has(b"ByteRange")
-            || [b"Type".as_slice(), b"FT".as_slice()].iter().any(|key| {
-                matches!(dictionary.get(key), Ok(lopdf::Object::Name(name)) if name == b"Sig")
-            })
-    })
+    document.objects.values().any(object_has_signature)
+}
+
+fn object_has_signature(object: &lopdf::Object) -> bool {
+    match object {
+        lopdf::Object::Dictionary(dictionary) => dictionary_has_signature(dictionary),
+        lopdf::Object::Stream(stream) => dictionary_has_signature(&stream.dict),
+        lopdf::Object::Array(items) => items.iter().any(object_has_signature),
+        _ => false,
+    }
+}
+
+fn dictionary_has_signature(dictionary: &lopdf::Dictionary) -> bool {
+    dictionary.has(b"ByteRange")
+        || dictionary
+            .iter()
+            .any(|(_, value)| object_has_signature(value))
 }
 
 fn apply_metadata(document: &mut lopdf::Document, metadata: &FileMetadata) {
@@ -303,11 +314,11 @@ fn create_temp_file(path: &Path) -> Result<(PathBuf, File), FileWriteError> {
         temp_name.push(format!(".mirk-tmp-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
         let candidate = parent_directory(path).join(temp_name);
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
+        options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
         match options.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
@@ -329,15 +340,249 @@ fn sync_parent_directory(path: &Path) {
 #[cfg(not(unix))]
 fn sync_parent_directory(_path: &Path) {}
 
-fn verify_temp_file(temp_path: &Path, metadata: &FileMetadata) -> Result<(), FileWriteError> {
-    lopdf::Document::load(temp_path).map_err(map_parse_error)?;
-    let read_back = read_file_metadata(temp_path)?;
-    if read_back != *metadata {
+fn verify_temp_file(file: &mut File, metadata: &FileMetadata) -> Result<(), FileWriteError> {
+    file.seek(SeekFrom::Start(0)).map_err(FileWriteError::Io)?;
+    let document = lopdf::Document::load_from(&mut *file).map_err(map_parse_error)?;
+    if document.is_encrypted() {
+        return Err(FileWriteError::Encrypted);
+    }
+    if metadata_from_document(&document) != *metadata {
         return Err(FileWriteError::Io(io::Error::new(
             io::ErrorKind::InvalidData,
             "the rewritten PDF did not read back as the requested metadata",
         )));
     }
+    Ok(())
+}
+
+fn ensure_temp_path_matches_file(
+    temp_file: &File,
+    temp_path: &Path,
+) -> Result<(), FileWriteError> {
+    let handle = temp_file.metadata().map_err(FileWriteError::Io)?;
+    let path = std::fs::symlink_metadata(temp_path).map_err(FileWriteError::Io)?;
+    let matches = if handle.is_file() && path.file_type().is_file() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            handle.nlink() == 1
+                && path.nlink() == 1
+                && handle.dev() == path.dev()
+                && handle.ino() == path.ino()
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    } else {
+        false
+    };
+    if !matches {
+        return Err(FileWriteError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the temporary PDF path no longer refers to the open temp file",
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_extended_attributes(
+    source_path: &Path,
+    destination: &File,
+) -> Result<(), FileWriteError> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+
+    let source = CString::new(source_path.as_os_str().as_bytes()).map_err(|_| {
+        FileWriteError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the PDF path contains a NUL byte",
+        ))
+    })?;
+    let destination_fd = destination.as_raw_fd();
+
+    for name in list_xattr_names(&source)? {
+        let name = CString::new(name).map_err(|_| {
+            FileWriteError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "an extended attribute name contains a NUL byte",
+            ))
+        })?;
+        let Some(value) = get_xattr_value(&source, &name)? else {
+            continue;
+        };
+        let result = unsafe {
+            set_fd_xattr(
+                destination_fd,
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+            )
+        };
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if is_xattr_unsupported(&error) {
+                continue;
+            }
+            return Err(FileWriteError::Io(error));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn list_xattr_names(path: &std::ffi::CStr) -> Result<Vec<Vec<u8>>, FileWriteError> {
+    for _ in 0..8 {
+        let size = unsafe { list_xattrs(path.as_ptr(), std::ptr::null_mut(), 0) };
+        if size < 0 {
+            let error = io::Error::last_os_error();
+            if is_xattr_unsupported(&error) {
+                return Ok(Vec::new());
+            }
+            return Err(FileWriteError::Io(error));
+        }
+        if size == 0 {
+            return Ok(Vec::new());
+        }
+        let mut buffer = vec![0 as libc::c_char; size as usize];
+        let actual =
+            unsafe { list_xattrs(path.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
+        if actual < 0 {
+            let error = io::Error::last_os_error();
+            if is_xattr_unsupported(&error) {
+                return Ok(Vec::new());
+            }
+            if error.raw_os_error() == Some(libc::ERANGE) {
+                continue;
+            }
+            return Err(FileWriteError::Io(error));
+        }
+        let bytes: Vec<u8> = buffer[..actual as usize]
+            .iter()
+            .map(|byte| *byte as u8)
+            .collect();
+        return Ok(bytes
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect());
+    }
+    Err(FileWriteError::Io(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the extended attribute list kept changing while being read",
+    )))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn get_xattr_value(
+    path: &std::ffi::CStr,
+    name: &std::ffi::CStr,
+) -> Result<Option<Vec<u8>>, FileWriteError> {
+    let size = unsafe {
+        get_xattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0)
+    };
+    if size < 0 {
+        let error = io::Error::last_os_error();
+        if is_xattr_unsupported(&error) || error.raw_os_error() == Some(libc::ENODATA) {
+            return Ok(None);
+        }
+        return Err(FileWriteError::Io(error));
+    }
+    if size == 0 {
+        return Ok(Some(Vec::new()));
+    }
+    let mut value = vec![0u8; size as usize];
+    let read = unsafe {
+        get_xattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            value.as_mut_ptr().cast(),
+            value.len(),
+        )
+    };
+    if read < 0 {
+        let error = io::Error::last_os_error();
+        if is_xattr_unsupported(&error) || error.raw_os_error() == Some(libc::ENODATA) {
+            return Ok(None);
+        }
+        return Err(FileWriteError::Io(error));
+    }
+    value.truncate(read as usize);
+    Ok(Some(value))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn is_xattr_unsupported(error: &io::Error) -> bool {
+    error
+        .raw_os_error()
+        .is_some_and(|code| code == libc::ENOTSUP || code == libc::EOPNOTSUPP)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn list_xattrs(
+    path: *const libc::c_char,
+    list: *mut libc::c_char,
+    size: usize,
+) -> libc::ssize_t {
+    libc::listxattr(path, list, size)
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn list_xattrs(
+    path: *const libc::c_char,
+    list: *mut libc::c_char,
+    size: usize,
+) -> libc::ssize_t {
+    libc::listxattr(path, list, size, 0)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn get_xattr(
+    path: *const libc::c_char,
+    name: *const libc::c_char,
+    value: *mut libc::c_void,
+    size: usize,
+) -> libc::ssize_t {
+    libc::getxattr(path, name, value, size)
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn get_xattr(
+    path: *const libc::c_char,
+    name: *const libc::c_char,
+    value: *mut libc::c_void,
+    size: usize,
+) -> libc::ssize_t {
+    libc::getxattr(path, name, value, size, 0, 0)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn set_fd_xattr(
+    fd: libc::c_int,
+    name: *const libc::c_char,
+    value: *const libc::c_void,
+    size: usize,
+) -> libc::c_int {
+    libc::fsetxattr(fd, name, value, size, 0)
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn set_fd_xattr(
+    fd: libc::c_int,
+    name: *const libc::c_char,
+    value: *const libc::c_void,
+    size: usize,
+) -> libc::c_int {
+    libc::fsetxattr(fd, name, value, size, 0, 0)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn copy_extended_attributes(
+    _source_path: &Path,
+    _destination: &File,
+) -> Result<(), FileWriteError> {
     Ok(())
 }
 
@@ -610,6 +855,189 @@ mod tests {
         ));
         assert_eq!(std::fs::read(&path).expect("read after refusal"), before);
         assert!(!sibling_temp(&path).exists());
+    }
+
+    #[test]
+    fn empty_signature_field_without_value_is_not_refused() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("signature-field.pdf");
+        let mut document = minimal_document();
+        document.add_object(dictionary! {
+            "FT" => "Sig",
+            "Subtype" => "Widget",
+            "T" => text_string("Signature1"),
+        });
+        document.save(&path).expect("save unsigned signature field fixture");
+
+        let metadata = FileMetadata {
+            title: Some("Changed".to_string()),
+            author: None,
+            cover: None,
+        };
+        write_file_metadata(&path, &metadata)
+            .expect("an empty signature field without /V is not a signed PDF");
+        assert_eq!(
+            read_file_metadata(&path).expect("read written metadata"),
+            metadata
+        );
+    }
+
+    #[test]
+    fn signature_dictionary_nested_inside_another_dictionary_is_refused() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("nested-signature.pdf");
+        let mut document = minimal_document();
+        document.add_object(dictionary! {
+            "T" => text_string("Signature1"),
+            "V" => dictionary! {
+                "Type" => "Sig",
+                "ByteRange" => vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(0),
+                ],
+            },
+        });
+        document.save(&path).expect("save nested signature fixture");
+        let before = std::fs::read(&path).expect("read nested signature fixture");
+        let metadata = FileMetadata {
+            title: Some("Changed".to_string()),
+            author: None,
+            cover: None,
+        };
+
+        assert!(matches!(
+            write_file_metadata(&path, &metadata),
+            Err(FileWriteError::Signed)
+        ));
+        assert_eq!(std::fs::read(&path).expect("read after refusal"), before);
+        assert!(!sibling_temp(&path).exists());
+    }
+
+    #[test]
+    fn literal_byterange_text_in_strings_is_not_refused() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("literal-byterange.pdf");
+        let mut document = minimal_document();
+        let info_id = document.add_object(dictionary! {
+            "Title" => text_string("Not a signature: /ByteRange [0 0 0 0]"),
+            "Subject" => text_string("/ByteRange"),
+        });
+        document.trailer.set("Info", info_id);
+        document.add_object(lopdf::Stream::new(
+            dictionary! {},
+            b"BT (/ByteRange is only page text) Tj ET".to_vec(),
+        ));
+        document.save(&path).expect("save literal text fixture");
+        let original = std::fs::read(&path).expect("read literal text fixture");
+        assert!(
+            original
+                .windows(b"/ByteRange".len())
+                .any(|window| window == b"/ByteRange"),
+            "the fixture carries the literal /ByteRange text"
+        );
+
+        let metadata = FileMetadata {
+            title: Some("Changed".to_string()),
+            author: None,
+            cover: None,
+        };
+        write_file_metadata(&path, &metadata)
+            .expect("literal /ByteRange text is not a signature dictionary");
+        assert_eq!(
+            read_file_metadata(&path).expect("read written metadata"),
+            metadata
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn extended_attributes_survive_the_rewrite() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        fn set_user_xattr(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {
+            let path = CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
+            let name = CString::new(name).expect("name without NUL");
+            let result = unsafe {
+                libc::setxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                )
+            };
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        }
+
+        fn get_user_xattr(path: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
+            let path = CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
+            let name = CString::new(name).expect("name without NUL");
+            let size = unsafe {
+                libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0)
+            };
+            if size < 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::ENODATA) {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
+            let mut value = vec![0u8; size as usize];
+            let read = unsafe {
+                libc::getxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    value.as_mut_ptr().cast(),
+                    value.len(),
+                )
+            };
+            if read < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            value.truncate(read as usize);
+            Ok(Some(value))
+        }
+
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("xattr.pdf");
+        save_pdf(&path);
+
+        let marker = b"mirk metadata write keeps xattrs";
+        match set_user_xattr(&path, "user.mirk_test", marker) {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP
+                ) =>
+            {
+                eprintln!(
+                    "skipping xattr assertion: filesystem does not support user xattrs ({error})"
+                );
+                return;
+            }
+            Err(error) => panic!("could not set user xattr on the fixture: {error}"),
+        }
+
+        let metadata = FileMetadata {
+            title: Some("Changed".to_string()),
+            author: None,
+            cover: None,
+        };
+        write_file_metadata(&path, &metadata).expect("write metadata");
+
+        assert_eq!(
+            get_user_xattr(&path, "user.mirk_test").expect("read user xattr after write"),
+            Some(marker.to_vec()),
+            "the rewrite must preserve user extended attributes"
+        );
     }
 
     #[test]

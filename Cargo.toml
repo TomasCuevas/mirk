@@ -57,3 +57,6 @@ serde_json = "1"
 # Default features are off on purpose: they pull in `tokio` and `futures-util` for the async
 # `EventStream`, and this workspace has no async runtime (S6).
 inotify = { version = "0.11", default-features = false }
+# Unix extended-attribute preservation and `O_NOFOLLOW` temp files in `mirk-scan::pdf_write`.
+# Already in the dependency graph through `inotify`. License: MIT OR Apache-2.0, GPL-3.0 compatible.
+libc = "0.2"
