@@ -1,0 +1,53 @@
+---
+import { books, bookMarkup } from "../data/books";
+
+const initialShelf = books.map(bookMarkup).join("");
+---
+
+<figure class="library" id="biblioteca" aria-label="Biblioteca de ejemplo" tabindex="-1">
+  <div class="window">
+    <div class="rail" aria-hidden="true">
+      <span class="mark">m</span>
+      <svg class="icon" viewBox="0 0 24 24"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5" /></svg>
+      <span class="current"><svg class="icon" viewBox="0 0 24 24"><use href="#shelves" /></svg></span>
+      <svg class="icon" viewBox="0 0 24 24"><use href="#sliders" /></svg>
+    </div>
+    <div class="viewport">
+      <div class="chrome" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+        <svg class="icon" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5" /></svg>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" /></svg>
+      </div>
+      <div id="list">
+        <h2>Biblioteca</h2>
+        <p class="count" role="status">5 documentos · 4 en curso · 1 terminado</p>
+        <search class="tools" aria-label="Filtrar la biblioteca">
+          <label class="search">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="M16 16l5 5" /></svg>
+            <input type="search" aria-label="Buscar título o autor" placeholder="Buscar título o autor" />
+          </label>
+          <label class="select">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#sliders" /></svg>
+            <select aria-label="Estado de lectura" id="state">
+              <option value="all">Todos</option>
+              <option value="reading">En curso</option>
+              <option value="done">Terminados</option>
+            </select>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#chevron" /></svg>
+          </label>
+          <label class="select">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m-3-3 3 3 3-3M16 19V5m-3 3 3-3 3 3" /></svg>
+            <select aria-label="Orden" id="sort">
+              <option value="recent">Recientes</option>
+              <option value="title">Título</option>
+              <option value="progress">Progreso</option>
+            </select>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#chevron" /></svg>
+          </label>
+        </search>
+        <div class="shelf" role="group" aria-label="Libros de ejemplo" set:html={initialShelf}></div>
+        <p class="empty" hidden>No hay coincidencias. Probá con otro título o cambiá el filtro.</p>
+      </div>
+    </div>
+  </div>
+</figure>

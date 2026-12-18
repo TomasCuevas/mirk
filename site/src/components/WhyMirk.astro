@@ -1,0 +1,37 @@
+---
+import { castle, garden, kafka, nights } from "../data/books";
+
+const pile = garden + kafka;
+const almost = nights + '<span class="flag"></span>';
+const finished = castle + '<svg class="icon check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 6" /></svg>';
+---
+
+<section class="split" id="porque" aria-labelledby="why-title">
+  <div>
+    <p class="eyebrow">¿Por qué Mirk?</p>
+    <h2 id="why-title">Menos tiempo buscando. <em>Más tiempo leyendo.</em></h2>
+  </div>
+  <ul class="reasons">
+    <li>
+      <div class="vignette" id="pile" aria-hidden="true" set:html={pile}></div>
+      <div>
+        <h3>¿En qué carpeta lo guardé?</h3>
+        <p>En Descargas, en el escritorio, en una carpeta dentro de otra… Elegí dónde buscar y Mirk junta tus PDF sin moverlos.</p>
+      </div>
+    </li>
+    <li>
+      <div class="vignette" id="almost" aria-hidden="true" set:html={almost}></div>
+      <div>
+        <h3>Te quedaban solo 17 páginas.</h3>
+        <p>Aunque hayan pasado meses, podés ver cuánto te falta y retomar el libro justo donde lo dejaste.</p>
+      </div>
+    </li>
+    <li>
+      <div class="vignette" id="finished" aria-hidden="true" set:html={finished}></div>
+      <div>
+        <h3>Mirá todo lo que ya leíste.</h3>
+        <p>Cuando sientas que leés poco, filtrá por «Terminados». A veces hace falta ver todas las tapas juntas.</p>
+      </div>
+    </li>
+  </ul>
+</section>
