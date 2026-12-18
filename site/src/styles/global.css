@@ -43,7 +43,7 @@ header,nav,.logo,.primary,.open,.tools,.search,.select,.stats,footer {display:fl
 header,footer {justify-content:space-between;gap:1rem;flex-wrap:wrap}
 header {padding-block:1.25rem;position:relative;z-index:1}
 .logo {font:400 2rem/1 var(--font-display);letter-spacing:-.045em;gap:.625rem;min-block-size:2.75rem}
-.mark {display:grid;place-items:center;background:var(--brand);color:var(--fg-on-loud);inline-size:1.75rem;aspect-ratio:1;font:400 1.25rem/1 var(--font-display);letter-spacing:0;clip-path:polygon(0 0,100% 0,100% 68%,68% 100%,0 100%)}
+.mark {display:block;flex:none;inline-size:1.75rem;block-size:1.75rem}
 nav {gap:clamp(1.25rem,2.5vw,2.5rem);font-size:.875rem;color:var(--fg-muted)}
 nav a,footer a {display:flex;align-items:center;min-block-size:2.75rem}
 nav a:hover {color:var(--fg);text-decoration:underline;text-underline-offset:5px}
@@ -80,7 +80,7 @@ h1 em {font-weight:400;letter-spacing:-.055em;color:color-mix(in srgb,var(--fg) 
 .library {position:relative;max-inline-size:62rem;inline-size:86%;margin-inline:auto;scroll-margin-block:2rem;container:library / inline-size}
 .window {display:grid;grid-template-columns:3.625rem minmax(0,1fr);background:var(--canvas);border-radius:16px;border:1px solid var(--line-strong);box-shadow:var(--shadow-modal),inset 0 1px var(--surface-3)}
 .rail {display:flex;flex-direction:column;align-items:center;border-inline-end:1px solid var(--line);padding-block:1.125rem;gap:1.25rem;color:var(--fg-muted)}
-.rail .mark {inline-size:1.625rem;font-size:1.0625rem;margin-block-end:.875rem}
+.rail .mark {inline-size:1.625rem;block-size:1.625rem;margin-block-end:.875rem}
 .rail .icon:last-child {margin-block-start:auto}
 .current {position:relative;padding:.5625rem;border-radius:6px;background:var(--surface-1);color:var(--fg)}
 .current::before {content:"";position:absolute;inset:20% auto auto -10px;inline-size:2px;block-size:60%;background:var(--brand-mid)}
