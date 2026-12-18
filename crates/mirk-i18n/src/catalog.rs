@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 261 keys, English and Spanish key-for-key.
+//! 269 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -116,6 +116,13 @@ pub const KEYS: &[&str] = &[
     "card.coverPageInvalid",
     "card.coverChooseImage",
     "card.coverRemoveImage",
+    "card.fileWriteLabel",
+    "card.fileWriteHint",
+    "card.fileRevert",
+    "card.fileRevertTitle",
+    "card.fileRevertBody",
+    "card.fileRevertConfirm",
+    "card.fileRevertCancel",
     "progress.by",
     "progress.closed",
     "progress.manual",
@@ -382,6 +389,13 @@ pub fn en(key: &str) -> Option<&'static str> {
         "card.coverPageInvalid" => "A page is a whole number from 1.",
         "card.coverChooseImage" => "Choose an image…",
         "card.coverRemoveImage" => "Remove the image",
+        "card.fileWriteLabel" => "Write changes into the PDF file",
+        "card.fileWriteHint" => "Off by default. Mirk keeps the original metadata and hashes so you can revert the file later.",
+        "card.fileRevert" => "Revert file changes",
+        "card.fileRevertTitle" => "Revert the changes written to the PDF file?",
+        "card.fileRevertBody" => "The PDF file is restored to the metadata it had before Mirk wrote to it, and the document's title and authors return to the original values.",
+        "card.fileRevertConfirm" => "Revert file",
+        "card.fileRevertCancel" => "Cancel",
         "progress.by" => "recorded by {viewer}",
         "progress.closed" => "recorded when {viewer} closed",
         "progress.manual" => "set by you",
@@ -650,6 +664,13 @@ pub fn es(key: &str) -> Option<&'static str> {
         "card.coverPageInvalid" => "La página es un número entero desde 1.",
         "card.coverChooseImage" => "Elegir una imagen…",
         "card.coverRemoveImage" => "Quitar la imagen",
+        "card.fileWriteLabel" => "Escribir los cambios en el archivo PDF",
+        "card.fileWriteHint" => "Desactivado por defecto. Mirk guarda los metadatos originales y los hashes para que puedas revertir el archivo más adelante.",
+        "card.fileRevert" => "Revertir cambios del archivo",
+        "card.fileRevertTitle" => "¿Revertir los cambios escritos en el archivo PDF?",
+        "card.fileRevertBody" => "El archivo PDF vuelve a los metadatos que tenía antes de que Mirk escribiera en él, y el título y los autores del documento vuelven a los valores originales.",
+        "card.fileRevertConfirm" => "Revertir archivo",
+        "card.fileRevertCancel" => "Cancelar",
         "progress.by" => "registrado por {viewer}",
         "progress.closed" => "registrado al cerrar {viewer}",
         "progress.manual" => "fijado por usted",

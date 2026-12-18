@@ -75,6 +75,12 @@ pub struct EditorState {
     pub highlighted: i64,
     /// Whether the restore confirmation is open over the editor.
     pub restore_open: bool,
+    /// Whether saving the editor writes the changes into the PDF file (S1).
+    pub write_to_file: bool,
+    /// Whether the document has stored original file metadata and hashes (S4).
+    pub has_file_original: bool,
+    /// Whether the file-revert confirmation is open over the editor.
+    pub file_revert_open: bool,
 }
 
 impl EditorState {
@@ -103,6 +109,9 @@ impl EditorState {
             suggestions_open: false,
             highlighted: -1,
             restore_open: false,
+            write_to_file: false,
+            has_file_original: false,
+            file_revert_open: false,
         };
         // A field that opens with text already in it takes the caret after it, so typing appends.
         state.draft_edit.jump_to_end(&state.draft);
@@ -254,6 +263,11 @@ impl EditorState {
         self.highlighted = -1;
     }
 
+    /// Flips the opt-in that writes saved changes into the PDF file (S1).
+    pub fn toggle_write_to_file(&mut self) {
+        self.write_to_file = !self.write_to_file;
+    }
+
     /// Cancelar: puts the text group's draft back to what the store holds, keeping the editor open.
     pub fn discard_text(&mut self) {
         self.draft = self.saved_title.clone();
@@ -340,6 +354,8 @@ pub struct Editor {
     pub modal_focus: FocusHandle,
     /// The restore confirmation's focus handle.
     pub restore_focus: FocusHandle,
+    /// The file-revert confirmation's focus handle.
+    pub file_revert_focus: FocusHandle,
     /// The title field's focus handle.
     pub title_focus: FocusHandle,
     /// The author field's focus handle.
@@ -361,6 +377,7 @@ impl Editor {
     pub fn open(
         entries: &[LibraryEntry],
         opened: &LibraryEntry,
+        file_modified: bool,
         cx: &mut App,
         links: EditorLinks,
     ) -> Self {
@@ -370,10 +387,13 @@ impl Editor {
         let title_input = cx.new(|_| FieldInput::new(links.title, title_focus.clone()));
         let author_input_field = cx.new(|_| FieldInput::new(links.author, author_focus.clone()));
         let page_input = cx.new(|_| FieldInput::new(links.page, page_focus.clone()));
+        let mut state = EditorState::seed(entries, opened);
+        state.has_file_original = file_modified;
         Self {
-            state: EditorState::seed(entries, opened),
+            state,
             modal_focus: cx.focus_handle(),
             restore_focus: cx.focus_handle(),
+            file_revert_focus: cx.focus_handle(),
             title_focus,
             author_focus,
             page_focus,
@@ -414,6 +434,14 @@ pub struct EditorActions {
     pub cancel_restore: WindowAction,
     /// Confirms the restore.
     pub confirm_restore: WindowAction,
+    /// Flips the opt-in that writes saved changes into the PDF file (S1).
+    pub toggle_write_to_file: WindowAction,
+    /// Asks before reverting the changes written into the PDF file (S4).
+    pub ask_revert_file: WindowAction,
+    /// Dismisses the file-revert confirmation.
+    pub cancel_revert_file: WindowAction,
+    /// Confirms the file revert.
+    pub confirm_revert_file: WindowAction,
     /// Focuses the author field and opens its list.
     pub author_focus: WindowAction,
     /// One keystroke in the author field.
@@ -703,7 +731,11 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         })
         .child(authors_field);
     let choices = state.choices(known_authors);
-    if state.suggestions_open && !choices.is_empty() && !state.restore_open {
+    if state.suggestions_open
+        && !choices.is_empty()
+        && !state.restore_open
+        && !state.file_revert_open
+    {
         let mut list = div()
             .id("editor-author-choices")
             .flex()
@@ -985,10 +1017,69 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
     } else {
         metadata.flex_1().min_w(px(0.0))
     };
+    // ---- opt-in write into the PDF file (S1) ----
+    let toggle_write_to_file = actions.toggle_write_to_file.clone();
+    let write_checked = state.write_to_file;
+    let mut write_checkbox = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(18.0))
+        .border_1()
+        .border_color(if write_checked {
+            theme::brand_mid()
+        } else {
+            theme::line_strong()
+        })
+        .rounded(theme::r_xs())
+        .bg(if write_checked {
+            theme::brand_mid()
+        } else {
+            theme::surface_1()
+        });
+    if write_checked {
+        write_checkbox = write_checkbox.child(
+            svg()
+                .data(ICON_CHECK)
+                .size(px(12.0))
+                .text_color(theme::fg_on_loud()),
+        );
+    }
+    let file_write_section = div()
+        .flex()
+        .flex_col()
+        .gap(theme::space_1())
+        .child(
+            div()
+                .id("editor-write-file")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme::space_2())
+                .cursor_pointer()
+                .aria_label(SharedString::from(t.get("card.fileWriteLabel")))
+                .aria_selected(write_checked)
+                .on_click(move |_event, window, cx| toggle_write_to_file(window, cx))
+                .child(write_checkbox)
+                .child(
+                    div()
+                        .text_size(theme::text_sm())
+                        .text_color(theme::fg())
+                        .child(SharedString::from(t.get("card.fileWriteLabel"))),
+                ),
+        )
+        .child(
+            div()
+                .text_size(theme::text_xs())
+                .text_color(theme::fg_muted())
+                .child(SharedString::from(t.get("card.fileWriteHint"))),
+        );
     let metadata = metadata
         .child(title_block)
         .child(author_block)
-        .child(cover_section);
+        .child(cover_section)
+        .child(file_write_section);
 
     let sheet = if stacked {
         div()
@@ -1028,6 +1119,15 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         footer = footer.child(restore_button(
             t.get("card.titleRestore"),
             actions.ask_restore.clone(),
+        ));
+    }
+    if state.has_file_original {
+        footer = footer.child(action_button(
+            "editor-revert-file",
+            t.get("card.fileRevert"),
+            ICON_UNDO,
+            ActionKind::Secondary,
+            actions.ask_revert_file.clone(),
         ));
     }
     footer = footer.child(div().flex_1()).child(footer_button(
@@ -1118,6 +1218,54 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         rendered.push(
             restore
                 .render(move |window, cx| close_restore(window, cx), restore_body)
+                .into_any_element(),
+        );
+    }
+
+    if state.file_revert_open {
+        let revert = Modal::new(
+            "document-file-revert",
+            t.get("card.fileRevertTitle"),
+            ModalSize::Narrow,
+            editor.file_revert_focus.clone(),
+        );
+        let revert_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(9.6))
+            .child(
+                div()
+                    .text_size(theme::text_sm())
+                    .line_height(px(19.5))
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(t.get("card.fileRevertBody"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(6.4))
+                    .child(action_button(
+                        "editor-cancel-file-revert",
+                        t.get("card.fileRevertCancel"),
+                        ICON_CANCEL,
+                        ActionKind::Secondary,
+                        actions.cancel_revert_file.clone(),
+                    ))
+                    .child(action_button(
+                        "editor-confirm-file-revert",
+                        t.get("card.fileRevertConfirm"),
+                        ICON_CHECK,
+                        ActionKind::Primary,
+                        actions.confirm_revert_file.clone(),
+                    )),
+            );
+        let close_revert = actions.cancel_revert_file.clone();
+        rendered.push(
+            revert
+                .render(move |window, cx| close_revert(window, cx), revert_body)
                 .into_any_element(),
         );
     }
@@ -1696,6 +1844,28 @@ mod tests {
         assert_eq!(state.cover_current_line(&t), "Now: page 4 of the document.");
         state.accept_cover_image(true, true);
         assert_eq!(state.cover_current_line(&t), "Now: an image of yours.");
+    }
+
+    #[test]
+    fn opens_with_write_to_file_unchecked_and_keeps_it_across_saves() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        assert!(!state.write_to_file);
+        assert!(!state.has_file_original);
+        assert!(!state.file_revert_open);
+
+        state.toggle_write_to_file();
+        assert!(state.write_to_file);
+        // Saving the app side keeps the opt-in while the editor stays open.
+        state.accept_title("Changed".to_string());
+        state.accept_cover_page(Some(2));
+        assert!(state.write_to_file);
+
+        state.toggle_write_to_file();
+        assert!(!state.write_to_file);
+        // A fresh open starts unchecked every time (S1).
+        let reopened = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        assert!(!reopened.write_to_file);
     }
 
     #[test]

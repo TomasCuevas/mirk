@@ -13,7 +13,7 @@ live, exact progress.
 ## What you get
 
 - **Your folders, untouched.** Point Mirk at a folder and it includes the PDFs and every subfolder.
-  Nothing is copied, renamed or modified.
+  Nothing is copied, renamed or modified unless you tick the document editor's checkbox to write changes into the PDF; Mirk keeps the originals and hashes in its SQLite store so you can revert them.
 - **A library that shows where you are.** Search, filter and sort your shelf; see reading progress
   as a percentage; edit titles, authors and covers in the document editor.
 - **A reader built for resuming.** Rendered with `pdfium`, with continuous scrolling, zoom and a

@@ -408,7 +408,12 @@ impl Capture {
         let edited = shown.clone();
         self.drive(move |shell, window, cx| {
             let links = editor_links(&cx.entity().downgrade());
-            let editor = Editor::open(&shell.state.entries, &edited, cx, links);
+            let file_modified = shell
+                .store
+                .as_ref()
+                .map(|store| store.file_original(edited.id).ok().flatten().is_some())
+                .unwrap_or(false);
+            let editor = Editor::open(&shell.state.entries, &edited, file_modified, cx, links);
             window.focus(&editor.modal_focus, cx);
             shell.library.open_select = None;
             shell.editor = Some(editor);

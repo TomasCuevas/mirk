@@ -735,6 +735,11 @@ impl Shell {
             if let Some(store) = self.store.as_ref() {
                 self.state.refresh_library(store);
             }
+            if let Err(message) = write_editor_file_if_opted_in(self) {
+                if let Some(editor) = self.editor.as_mut() {
+                    editor.state.cover_error = Some(message);
+                }
+            }
         }
     }
 
@@ -1258,7 +1263,18 @@ impl Shell {
                 let weak = weak.clone();
                 weak.update(cx, |shell, cx| {
                     let links = editor_links(&weak);
-                    let editor = Editor::open(&shell.state.entries, &entry, cx, links);
+                    let file_modified = shell
+                        .store
+                        .as_ref()
+                        .map(|store| store.file_original(entry.id).ok().flatten().is_some())
+                        .unwrap_or(false);
+                    let editor = Editor::open(
+                        &shell.state.entries,
+                        &entry,
+                        file_modified,
+                        cx,
+                        links,
+                    );
                     window.focus(&editor.modal_focus, cx);
                     shell.library.open_select = None;
                     shell.editor = Some(editor);
@@ -2372,6 +2388,35 @@ fn prepare_editor_save(
     state.title_to_save(t)
 }
 
+/// Writes the editor's saved values into the PDF when its opt-in checkbox is ticked (S1, S2, S4).
+///
+/// When the checkbox is off this does nothing and never calls the writer, so an unchecked save
+/// behaves as it did before. On success the editor learns its document now has stored originals and
+/// the library refreshes; on failure the sentence is returned for the group that saved.
+fn write_editor_file_if_opted_in(shell: &mut Shell) -> Result<(), String> {
+    let Some(editor) = shell.editor.as_ref() else {
+        return Ok(());
+    };
+    if !editor.state.write_to_file {
+        return Ok(());
+    }
+    let id = editor.state.id();
+    let outcome = match (shell.store.as_ref(), shell.data_directory.as_deref()) {
+        (Some(store), Some(directory)) => {
+            commands::write_file_metadata(store, id, directory).map_err(|error| error.to_string())
+        }
+        _ => Err(shell.t().get("app.outsideTauri")),
+    };
+    outcome?;
+    if let Some(editor) = shell.editor.as_mut() {
+        editor.state.has_file_original = true;
+    }
+    if let Some(store) = shell.store.as_ref() {
+        shell.state.refresh_library(store);
+    }
+    Ok(())
+}
+
 /// Saves the editor's title and chips through the one command the store offers (R31, R42).
 fn save_editor_title(shell: &mut Shell, t: &Translate) {
     let Some((title, chips)) = shell
@@ -2395,18 +2440,26 @@ fn save_editor_title(shell: &mut Shell, t: &Translate) {
         Some(store) => commands::set_document_naming(store, id, Some(&title), authors)
             .map_err(|error| error.to_string()),
     };
-    let Some(editor) = shell.editor.as_mut() else {
-        return;
-    };
     match outcome {
         Ok(()) => {
-            editor.state.title_error = None;
-            editor.state.accept_title(title);
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.title_error = None;
+                editor.state.accept_title(title);
+            }
             if let Some(store) = shell.store.as_ref() {
                 shell.state.refresh_library(store);
             }
+            if let Err(message) = write_editor_file_if_opted_in(shell) {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor.state.title_error = Some(message);
+                }
+            }
         }
-        Err(message) => editor.state.title_error = Some(message),
+        Err(message) => {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.title_error = Some(message);
+            }
+        }
     }
 }
 
@@ -2425,20 +2478,28 @@ fn run_editor_cover_action(
         (Some(store), Some(directory)) => operation(store, directory, id),
         _ => Err(t.get("app.outsideTauri")),
     };
-    let Some(editor) = shell.editor.as_mut() else {
-        return;
-    };
     match outcome {
         Ok(()) => {
-            editor.state.cover_error = None;
-            if let Some((has, active)) = image_state {
-                editor.state.accept_cover_image(has, active);
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.cover_error = None;
+                if let Some((has, active)) = image_state {
+                    editor.state.accept_cover_image(has, active);
+                }
             }
             if let Some(store) = shell.store.as_ref() {
                 shell.state.refresh_library(store);
             }
+            if let Err(message) = write_editor_file_if_opted_in(shell) {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor.state.cover_error = Some(message);
+                }
+            }
         }
-        Err(message) => editor.state.cover_error = Some(message),
+        Err(message) => {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.cover_error = Some(message);
+            }
+        }
     }
 }
 
@@ -2458,18 +2519,55 @@ fn save_editor_cover_page(shell: &mut Shell, t: &Translate) {
         None => Err(t.get("app.outsideTauri")),
         Some(store) => commands::set_cover_page(store, id, page).map_err(|error| error.to_string()),
     };
-    let Some(editor) = shell.editor.as_mut() else {
+    match outcome {
+        Ok(()) => {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.cover_error = None;
+                editor.state.accept_cover_page(page);
+            }
+            if let Some(store) = shell.store.as_ref() {
+                shell.state.refresh_library(store);
+            }
+            if let Err(message) = write_editor_file_if_opted_in(shell) {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor.state.cover_error = Some(message);
+                }
+            }
+        }
+        Err(message) => {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.cover_error = Some(message);
+            }
+        }
+    }
+}
+
+/// Reverts the PDF file to its stored originals and closes the editor (S4).
+fn revert_editor_file(shell: &mut Shell, t: &Translate) {
+    let Some(editor) = shell.editor.as_ref() else {
         return;
+    };
+    let id = editor.state.id();
+    let outcome = match (shell.store.as_ref(), shell.data_directory.as_deref()) {
+        (Some(store), Some(directory)) => commands::restore_file_metadata(store, id, directory)
+            .map_err(|error| error.to_string()),
+        _ => Err(t.get("app.outsideTauri")),
     };
     match outcome {
         Ok(()) => {
-            editor.state.cover_error = None;
-            editor.state.accept_cover_page(page);
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.file_revert_open = false;
+            }
+            shell.editor = None;
             if let Some(store) = shell.store.as_ref() {
                 shell.state.refresh_library(store);
             }
         }
-        Err(message) => editor.state.cover_error = Some(message),
+        Err(message) => {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.cover_error = Some(message);
+            }
+        }
     }
 }
 
@@ -2562,6 +2660,31 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
         }),
         confirm_restore: window_action(weak, move |shell, _window, cx| {
             restore_editor_title(shell, &t);
+            cx.notify();
+        }),
+        toggle_write_to_file: window_action(weak, |shell, _window, _cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.toggle_write_to_file();
+            }
+        }),
+        ask_revert_file: window_action(weak, |shell, window, cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.suggestions_open = false;
+                editor.state.highlighted = -1;
+                editor.state.file_revert_open = true;
+                let handle = editor.file_revert_focus.clone();
+                window.focus(&handle, cx);
+            }
+        }),
+        cancel_revert_file: window_action(weak, |shell, window, cx| {
+            if let Some(editor) = shell.editor.as_mut() {
+                editor.state.file_revert_open = false;
+                let handle = editor.modal_focus.clone();
+                window.focus(&handle, cx);
+            }
+        }),
+        confirm_revert_file: window_action(weak, move |shell, _window, cx| {
+            revert_editor_file(shell, &t);
             cx.notify();
         }),
         author_focus: window_action(weak, |shell, window, cx| {
