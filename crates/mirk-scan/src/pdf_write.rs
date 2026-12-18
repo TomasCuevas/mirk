@@ -117,6 +117,54 @@ pub fn sha256_file(path: &Path) -> Result<String, FileWriteError> {
     Ok(hex)
 }
 
+/// Decodes a `data:<mime>;base64,<bytes>` URL into its MIME type and bytes.
+///
+/// Returns `None` when the URL is malformed or its payload is not valid Base64. The writer's own
+/// image cover uses exactly this shape, so an imported `MirkCoverImage` can be decoded without a
+/// Base64 dependency.
+pub fn decode_data_url(data_url: &str) -> Option<(String, Vec<u8>)> {
+    let rest = data_url.strip_prefix("data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    let mime = meta.strip_suffix(";base64")?;
+    if mime.is_empty() {
+        return None;
+    }
+    Some((mime.to_string(), base64_decode(payload)?))
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() / 4 * 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in input.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => u32::from(byte - b'A'),
+            b'a'..=b'z' => u32::from(byte - b'a') + 26,
+            b'0'..=b'9' => u32::from(byte - b'0') + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+            buffer &= (1u32 << bits) - 1;
+        }
+    }
+    if bits >= 6 {
+        return None;
+    }
+    Some(out)
+}
+
 fn map_parse_error(error: lopdf::Error) -> FileWriteError {
     match error {
         lopdf::Error::IO(error) => FileWriteError::Io(error),

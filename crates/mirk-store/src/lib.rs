@@ -1196,6 +1196,9 @@ fn set_authors_cleared_mark(
 #[derive(Debug)]
 pub struct Store {
     connection: Connection,
+    /// The directory holding the database file and the application's other data, when the store
+    /// was opened from a file. An in-memory store has none.
+    data_directory: Option<PathBuf>,
 }
 
 /// The `progress` columns [`Store::library`] reads for a document's latest row, in select order:
@@ -1335,6 +1338,10 @@ impl Store {
     /// failure during an upgrade is not reported as unreadable data.
     pub fn open_reported(path: impl AsRef<Path>) -> Result<Self, OpenFailure> {
         let path = path.as_ref();
+        let data_directory = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf);
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 // Creating the data directory is the application's own write, so its failures are
@@ -1369,7 +1376,10 @@ impl Store {
                 },
             )
         })?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            data_directory,
+        })
     }
 
     /// Opens an ephemeral in-memory database, migrated like a file. Used by callers that want a
@@ -1377,7 +1387,10 @@ impl Store {
     pub fn open_in_memory() -> Result<Self, MirkError> {
         let mut connection = Connection::open_in_memory().map_err(storage_error)?;
         Self::prepare(&mut connection, None)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            data_directory: None,
+        })
     }
 
     /// Prepares `connection` for use, with `origin` naming it in the refusals below.
@@ -1397,6 +1410,14 @@ impl Store {
     /// The schema version currently recorded in the database.
     pub fn schema_version(&self) -> Result<u32, MirkError> {
         read_schema_version(&self.connection)
+    }
+
+    /// The directory the database file lives in, or `None` for an in-memory store.
+    ///
+    /// This is where the application keeps the other data that belongs beside the library, such as
+    /// the covers directory an imported PDF's Mirk cover is decoded into.
+    pub fn data_directory(&self) -> Option<&Path> {
+        self.data_directory.as_deref()
     }
 
     /// The names of the user tables in the database, sorted.
@@ -3004,6 +3025,25 @@ impl Store {
             document,
             cover_source: decode_cover_source(cover_source),
         }))
+    }
+
+    /// Whether [`Store::upsert_document`] updates an existing row for `document` rather than
+    /// inserting a new one.
+    ///
+    /// The matching follows `upsert_document` exactly: identity wins, then a row at the same path
+    /// with no identity yet is adopted, and a different identity at the same path is a new document.
+    /// The scanner asks this before an import so Mirk cover keys are applied only to a new row.
+    pub fn document_exists(&self, document: &Document) -> Result<bool, MirkError> {
+        let path = path_to_string(&document.path)?;
+        match &document.identity {
+            Some(identity) => {
+                if self.find_id_by_identity(identity)?.is_some() {
+                    return Ok(true);
+                }
+                Ok(matches!(self.find_id_by_path(&path)?, Some((_, None))))
+            }
+            None => Ok(self.find_id_by_path(&path)?.is_some()),
+        }
     }
 
     /// Every watched folder, oldest first.

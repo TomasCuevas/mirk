@@ -19,10 +19,14 @@ use mirk_core::{
     Confidence, CoverSource, FileIdentity, LaunchOutcome, Launcher, MirkError, ProgressSource,
     StoredProgress,
 };
+use mirk_scan::pdf_write::{
+    read_file_metadata as read_pdf_metadata, sha256_file, write_file_metadata as write_pdf_metadata,
+    FileMetadata, FileWriteError, MirkCover,
+};
 use mirk_scan::{cover_for, CoverOutcome, ScanReport, Scanner};
 use mirk_store::{
-    covering_folder, page_cover_file_name, AuthorEdit, DocumentRecord, FolderRemoval, LibraryEntry,
-    PageVisit, ReadingSession, Store, WatchedFolder,
+    covering_folder, page_cover_file_name, AuthorEdit, DocumentRecord, FileOriginal, FolderRemoval,
+    LibraryEntry, PageVisit, ReadingSession, Store, WatchedFolder,
 };
 use serde::Serialize;
 
@@ -623,6 +627,224 @@ pub fn set_cover_image(
     let file_name = format!("{id}-cover.{}", image_extension(mime));
     write_atomically(&covers.join(&file_name), &bytes)?;
     store.set_cover_image(id, Some(&file_name))
+}
+
+/// Writes the document's current title, author and cover into its PDF file (S2, S4, S5).
+///
+/// The values come from the document's persisted app state: `display_title`, `display_authors`
+/// joined with `", "`, and `cover_choice` (an image choice is read from the covers directory and
+/// embedded as a `data:` URL). The first successful write stores the file's previous metadata and
+/// hash in `document_file_originals`; later writes keep those first originals and advance only the
+/// written hash. A file that changed outside Mirk since the last write is refused before anything
+/// is touched, and an encrypted or signed PDF is refused by the file writer with both the file and
+/// the database unchanged.
+///
+/// After the PDF is replaced the document's own `title` and `author` facts are updated to what was
+/// written, so the library shows the file's new facts. Nothing is recorded in SQLite until the PDF
+/// write has succeeded.
+pub fn write_file_metadata(
+    store: &Store,
+    id: i64,
+    data_directory: &Path,
+) -> Result<(), MirkError> {
+    let Some(record) = store.document_by_id(id)? else {
+        return Err(MirkError::Storage(format!(
+            "no document with id {id} to write file metadata on"
+        )));
+    };
+    let path = record.document.path.clone();
+
+    let desired_title = {
+        let title = record.document.display_title();
+        if title.trim().is_empty() {
+            None
+        } else {
+            Some(title)
+        }
+    };
+    let desired_author = {
+        let authors = record.document.display_authors();
+        if authors.is_empty() {
+            None
+        } else {
+            let joined = authors.join(", ");
+            if joined.trim().is_empty() {
+                None
+            } else {
+                Some(joined)
+            }
+        }
+    };
+    let cover = match record.cover_choice() {
+        CoverChoice::Page(page) => MirkCover::Page(page),
+        CoverChoice::Image(name) => {
+            let image_path = covers_directory(data_directory).join(&name);
+            let bytes = fs::read(&image_path).map_err(|error| MirkError::InvalidInput {
+                field: "cover image",
+                value: display_path(&image_path),
+                expected: format!(
+                    "a readable image file in the covers directory ({error})"
+                ),
+            })?;
+            let Some(mime) = image_mime(&bytes) else {
+                return Err(MirkError::InvalidInput {
+                    field: "cover image",
+                    value: display_path(&image_path),
+                    expected: "a PNG, JPEG, GIF, WebP or BMP image".to_string(),
+                });
+            };
+            MirkCover::Image {
+                data_url: data_url(mime, &bytes),
+            }
+        }
+    };
+
+    let current_hash =
+        sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+    let originals = match store.file_original(id)? {
+        Some(original) => {
+            if current_hash != original.written_sha256 {
+                return Err(changed_outside_mirk(&path));
+            }
+            original
+        }
+        None => {
+            let found =
+                read_pdf_metadata(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+            let (cover_page, cover_source, cover_image) = match found.cover {
+                Some(MirkCover::Page(page)) => {
+                    (Some(page), Some(CoverSource::Page), None)
+                }
+                Some(MirkCover::Image { data_url }) => {
+                    (None, Some(CoverSource::Image), Some(data_url))
+                }
+                None => (None, None, None),
+            };
+            FileOriginal {
+                title: found.title,
+                author: found.author,
+                cover_page,
+                cover_source,
+                cover_image,
+                original_sha256: current_hash.clone(),
+                written_sha256: current_hash,
+                edited_at: unix_now_seconds(),
+            }
+        }
+    };
+
+    let file_metadata = FileMetadata {
+        title: desired_title.clone(),
+        author: desired_author.clone(),
+        cover: Some(cover),
+    };
+    write_pdf_metadata(&path, &file_metadata)
+        .map_err(|error| map_pdf_write_error(error, &path))?;
+
+    let new_hash = sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+    let recorded = FileOriginal {
+        written_sha256: new_hash,
+        edited_at: unix_now_seconds(),
+        ..originals
+    };
+    store.record_file_original(id, &recorded)?;
+    store.set_document_file_facts(id, desired_title.as_deref(), desired_author.as_deref())?;
+    Ok(())
+}
+
+/// Restores the PDF file to the metadata recorded before Mirk's first write (S4, S5).
+///
+/// The current file must still hash to the last written hash; a file changed outside Mirk is
+/// refused with both the file and the database unchanged. On success the original title, author and
+/// Mirk cover keys are written back (an original without a Mirk cover removes those keys), the
+/// document's own title and author are restored from the originals, and the originals row is
+/// deleted. Without a recorded row the command is refused as an invalid input.
+pub fn restore_file_metadata(
+    store: &Store,
+    id: i64,
+    data_directory: &Path,
+) -> Result<(), MirkError> {
+    let _ = data_directory;
+    let Some(record) = store.document_by_id(id)? else {
+        return Err(MirkError::Storage(format!(
+            "no document with id {id} to restore file metadata on"
+        )));
+    };
+    let path = record.document.path.clone();
+    let Some(original) = store.file_original(id)? else {
+        return Err(MirkError::InvalidInput {
+            field: "PDF file",
+            value: display_path(&path),
+            expected: "no original file metadata recorded".to_string(),
+        });
+    };
+
+    let current_hash =
+        sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+    if current_hash != original.written_sha256 {
+        return Err(changed_outside_mirk(&path));
+    }
+
+    let cover = match original.cover_source {
+        Some(CoverSource::Image) => original
+            .cover_image
+            .clone()
+            .map(|data_url| MirkCover::Image { data_url }),
+        Some(CoverSource::Page) => original.cover_page.map(MirkCover::Page),
+        None => None,
+    };
+    let file_metadata = FileMetadata {
+        title: original.title.clone(),
+        author: original.author.clone(),
+        cover,
+    };
+    write_pdf_metadata(&path, &file_metadata)
+        .map_err(|error| map_pdf_write_error(error, &path))?;
+
+    store.set_document_file_facts(id, original.title.as_deref(), original.author.as_deref())?;
+    store.clear_file_original(id)?;
+    Ok(())
+}
+
+/// The refusal shared by write and restore when the file no longer matches the stored hash.
+fn changed_outside_mirk(path: &Path) -> MirkError {
+    MirkError::InvalidInput {
+        field: "PDF file",
+        value: display_path(path),
+        expected: "the file unchanged since Mirk last wrote it; the file changed outside Mirk and \
+                   nothing was modified"
+            .to_string(),
+    }
+}
+
+/// Maps the PDF writer's refusal onto the command error shape.
+fn map_pdf_write_error(error: FileWriteError, path: &Path) -> MirkError {
+    match error {
+        FileWriteError::Encrypted => MirkError::InvalidInput {
+            field: "PDF file",
+            value: display_path(path),
+            expected: "an unencrypted PDF; encrypted files cannot be modified".to_string(),
+        },
+        FileWriteError::Signed => MirkError::InvalidInput {
+            field: "PDF file",
+            value: display_path(path),
+            expected: "a PDF without a digital signature; signed files cannot be modified".to_string(),
+        },
+        FileWriteError::NotPdf(reason) => MirkError::InvalidInput {
+            field: "PDF file",
+            value: display_path(path),
+            expected: format!("a valid PDF ({reason})"),
+        },
+        FileWriteError::Io(error) => MirkError::Io(error),
+    }
+}
+
+/// Unix seconds for the file-original row's `edited_at`.
+fn unix_now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// The MIME type of an image, judged by its first bytes.

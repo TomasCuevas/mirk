@@ -84,7 +84,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mirk_core::{Document, FileIdentity, MirkError};
+use mirk_core::{CoverSource, Document, FileIdentity, MirkError};
 use mirk_store::Store;
 use pdfium_render::prelude::{
     PdfDocument, PdfDocumentMetadataTagType, PdfPage, Pdfium, PdfiumError, PdfiumInternalError,
@@ -94,6 +94,8 @@ mod cover;
 mod page;
 pub mod pdf_write;
 mod watch;
+
+use crate::pdf_write::{decode_data_url, read_file_metadata, MirkCover};
 
 pub use cover::{cover_for, CoverOutcome, COVER_WIDTH};
 pub use page::{
@@ -715,13 +717,16 @@ impl<'a> Scanner<'a> {
                     document.title = inspection.title.clone();
                     document.author = inspection.author.clone();
 
-                    match self.store.upsert_document(&document) {
-                        Ok(_) => outcome.counted.push(CountedDocument {
-                            path: path.clone(),
-                            pages: inspection.pages,
-                            title: inspection.title,
-                            author: inspection.author,
-                        }),
+                    match self.upsert_for_import(&document) {
+                        Ok((id, was_new)) => {
+                            self.apply_cover_for_new_document(id, was_new, path, &mut outcome);
+                            outcome.counted.push(CountedDocument {
+                                path: path.clone(),
+                                pages: inspection.pages,
+                                title: inspection.title,
+                                author: inspection.author,
+                            });
+                        }
                         Err(error) => outcome.failures.push(ScanFailure {
                             path: path.clone(),
                             reason: format!("cannot persist the document: {error}"),
@@ -735,13 +740,18 @@ impl<'a> Scanner<'a> {
                     // count so the library still knows about it — and never with 0.
                     let mut document = Document::new(path.clone());
                     document.identity = identity;
-                    if let Err(error) = self.store.upsert_document(&document) {
-                        outcome.failures.push(ScanFailure {
-                            path: path.clone(),
-                            reason: format!("cannot persist the document: {error}"),
-                            reason_code: reason::STORE_WRITE,
-                        });
-                        continue;
+                    match self.upsert_for_import(&document) {
+                        Ok((id, was_new)) => {
+                            self.apply_cover_for_new_document(id, was_new, path, &mut outcome);
+                        }
+                        Err(error) => {
+                            outcome.failures.push(ScanFailure {
+                                path: path.clone(),
+                                reason: format!("cannot persist the document: {error}"),
+                                reason_code: reason::STORE_WRITE,
+                            });
+                            continue;
+                        }
                     }
                     outcome.failures.push(ScanFailure {
                         path: path.clone(),
@@ -754,6 +764,96 @@ impl<'a> Scanner<'a> {
 
         outcome
     }
+
+    /// Upserts `document` and reports whether it was a new row, so import-only metadata is applied
+    /// exactly once.
+    fn upsert_for_import(&self, document: &Document) -> Result<(i64, bool), MirkError> {
+        let existed = self.store.document_exists(document)?;
+        let id = self.store.upsert_document(document)?;
+        Ok((id, !existed))
+    }
+
+    /// Applies the Mirk cover keys a newly imported PDF carries, if any.
+    ///
+    /// Page covers always apply. Image covers are decoded and written into the store's data
+    /// directory's covers folder, and are skipped when the store has no data directory (an in-memory
+    /// store). Metadata read errors — legacy, malformed or encrypted PDFs — are ignored so the import
+    /// still records the document.
+    fn apply_cover_for_new_document(
+        &self,
+        id: i64,
+        was_new: bool,
+        path: &Path,
+        outcome: &mut ScanOutcome,
+    ) {
+        if !was_new {
+            return;
+        }
+        if let Err(error) = self.apply_embedded_cover(id, path) {
+            outcome.failures.push(ScanFailure {
+                path: path.to_path_buf(),
+                reason: format!("cannot apply the file's Mirk cover: {error}"),
+                reason_code: reason::STORE_WRITE,
+            });
+        }
+    }
+
+    fn apply_embedded_cover(&self, id: i64, path: &Path) -> Result<(), MirkError> {
+        let metadata = match read_file_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(_) => return Ok(()),
+        };
+        let Some(cover) = metadata.cover else {
+            return Ok(());
+        };
+        match cover {
+            MirkCover::Page(page) => self.store.set_cover_page(id, Some(page)),
+            MirkCover::Image { data_url } => {
+                let Some(data_directory) = self.store.data_directory() else {
+                    return Ok(());
+                };
+                let Some((mime, bytes)) = decode_data_url(&data_url) else {
+                    return Ok(());
+                };
+                let Some(extension) = cover_image_extension(&mime) else {
+                    return Ok(());
+                };
+                if bytes.is_empty() {
+                    return Ok(());
+                }
+                let covers = data_directory.join("covers");
+                std::fs::create_dir_all(&covers)?;
+                let file_name = format!("{id}-cover.{extension}");
+                write_cover_atomically(&covers.join(&file_name), &bytes)?;
+                self.store.set_cover_image(id, Some(&file_name))?;
+                self.store.set_cover_source(id, CoverSource::Image)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The file extension for an image cover MIME type published in a PDF's Mirk keys.
+fn cover_image_extension(mime: &str) -> Option<&'static str> {
+    match mime.to_ascii_lowercase().as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        "image/bmp" => Some("bmp"),
+        _ => None,
+    }
+}
+
+/// Writes `bytes` through a sibling temporary file and a rename, matching `set_cover_image`.
+fn write_cover_atomically(path: &Path, bytes: &[u8]) -> Result<(), MirkError> {
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, bytes)?;
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 /// What a single readable PDF contributes.
