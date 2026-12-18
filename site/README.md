@@ -1,6 +1,6 @@
 # Mirk landing page
 
-Sitio estático en [Astro](https://astro.build) que implementa el tablero `design/landing/04-volver-a-leer.html`. Vive separado de la aplicación GPUI: no modifica el binario de escritorio ni requiere Rust para compilarse.
+Sitio estático en [Astro](https://astro.build) que implementa el tablero `design/landing/01-volver-a-leer.html`. Vive separado de la aplicación GPUI: no modifica el binario de escritorio ni requiere Rust para compilarse. Publicado en [tomascuevas.github.io/mirk](https://tomascuevas.github.io/mirk/).
 
 ## Requisitos
 
