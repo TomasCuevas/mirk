@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512" role="img">
+  <title>Mirk · Vigía. Un búho rosa con ojos claros y una cola en forma de señalador.</title>
+  <defs>
+    <linearGradient id="plumage" x2="0" y2="1">
+      <stop stop-color="#c47aa8"/><stop offset=".26" stop-color="#e6a3c9"/><stop offset="1" stop-color="#c47aa8"/>
+    </linearGradient>
+  </defs>
+  <path fill="#c47aa8" d="M63 127H193V230Q193 241 183 235L128 211L73 235Q63 241 63 230Z"/>
+  <path fill="#0b0714" opacity=".24" d="M63 127H193V195Q152 200 128 222Q104 200 63 195Z"/>
+  <path fill="url(#plumage)" d="M18 21C61 52 96 25 128 69C160 25 195 52 238 21L227 119C219 193 168 169 128 207C88 169 37 193 29 119Z"/>
+  <path fill="#0b0714" d="M42 65C85 78 102 62 123 115C112 163 54 167 47 112ZM214 65C171 78 154 62 133 115C144 163 202 167 209 112Z"/>
+  <g fill="#f2eef9"><circle cx="87" cy="113" r="17"/><circle cx="169" cy="113" r="17"/></g>
+  <path fill="#0b0714" d="M112 152L128 136L144 152L128 179Z"/>
+</svg>
