@@ -26,7 +26,7 @@
 //!   attempt chain the Tauri plugin used. Relaunch starts the executable's path again.
 //! * **Unmanaged / development build** (anything else, including non-Linux targets): a check still
 //!   reports what GitHub announces, but an install is refused before downloading anything, with the
-//!   `update-write` sentence, because there is no installed package to replace in place.
+//!   `update-unmanaged` sentence, because there is no installed package to replace in place.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -98,7 +98,8 @@ pub struct OfferedUpdate {
 pub struct UpdateFailure {
     /// The technical detail, never rendered directly.
     pub reason: String,
-    /// The catalogue code (`update-offline`, `update-refused`, `update-rejected`, `update-write`).
+    /// The catalogue code (`update-offline`, `update-refused`, `update-rejected`, `update-write`,
+    /// `update-unmanaged`).
     pub code: &'static str,
 }
 
@@ -501,7 +502,7 @@ pub fn install_update(
     match flavor {
         InstallFlavor::Unmanaged => {
             return Err(UpdateFailure::new(
-                "update-write",
+                "update-unmanaged",
                 "this build is not running from an AppImage or a deb/rpm package; install the new version manually",
             ));
         }
@@ -533,7 +534,7 @@ pub fn install_update(
 ///   old AppImage untouched.
 /// * Deb/Rpm: validates the package magic, writes a temporary package, runs the matching package
 ///   installer with privilege escalation, and removes the temporary package afterwards.
-/// * Anything else: refused with `update-write`.
+/// * Anything else: refused with `update-unmanaged`.
 ///
 /// Returns the executable path relaunch must start.
 pub fn install_payload(
@@ -581,7 +582,7 @@ pub fn install_payload(
             install_package(PackageKind::Rpm, bytes, executable)
         }
         InstallFlavor::Unmanaged => Err(UpdateFailure::new(
-            "update-write",
+            "update-unmanaged",
             "this build is not running from an AppImage or a deb/rpm package; install the new version manually",
         )),
     }
@@ -1222,14 +1223,14 @@ mod tests {
             &mut |_| {},
         )
         .expect_err("a development build is not installed in place");
-        assert_eq!(failure.code, "update-write");
+        assert_eq!(failure.code, "update-unmanaged");
         assert_eq!(transport.calls.get(), 0, "nothing was downloaded");
         let t = Locale::En.translate();
         assert_eq!(
             english_line(&failure_state(failure)),
             t.with(
                 "settings.update.failed",
-                &[("reason", &t.get("error.update-write"))]
+                &[("reason", &t.get("error.update-unmanaged"))]
             )
         );
     }
