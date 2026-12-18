@@ -3577,6 +3577,7 @@ dependencies = [
  "mirk-store",
  "pdfium-render",
  "png",
+ "sha2 0.10.9",
  "tempfile",
 ]
 

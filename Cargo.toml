@@ -46,6 +46,10 @@ pdfium-render = { version = "0.8", default-features = false, features = ["pdfium
 # else; it is already in the dependency graph (the GPUI stack and the tray icon decode PNG with it),
 # so no new crate enters the build. License: MIT OR Apache-2.0, GPL-3.0 compatible.
 png = "0.18"
+# `mirk-scan::pdf_write` reads and rewrites `/Info` metadata and Mirk cover keys, and builds the
+# encrypted fixture that `tests/scanner.rs` checks pdfium against. Page counting remains pdfium's
+# job (see spike/parser/FINDINGS.md). License: MIT, GPL-3.0 compatible.
+lopdf = "0.36"
 sha2 = "0.10"
 serde_json = "1"
 # Linux file watching, used only by `mirk-platform` behind `#[cfg(target_os = "linux")]`.

@@ -92,6 +92,7 @@ use pdfium_render::prelude::{
 
 mod cover;
 mod page;
+pub mod pdf_write;
 mod watch;
 
 pub use cover::{cover_for, CoverOutcome, COVER_WIDTH};
