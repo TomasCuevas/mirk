@@ -12,8 +12,8 @@ use mirk_core::{
 };
 use mirk_store::{
     adopt_legacy_data_dir, covering_folder, database_file_in, database_path, user_data_dir_for,
-    AuthorEdit, PageVisit, ReadingSession, Store, StoredPageVisit, StoredReadingSession,
-    WatchedFolder,
+    AuthorEdit, FileOriginal, PageVisit, ReadingSession, Store, StoredPageVisit,
+    StoredReadingSession, WatchedFolder,
 };
 
 fn temp_db() -> (tempfile::TempDir, PathBuf) {
@@ -22,14 +22,17 @@ fn temp_db() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-/// Removes the V12 reading tables from a database rewound to an older version.
+/// Removes the tables later versions create from a database rewound to an older version.
 ///
-/// They did not exist at that version, so a fixture that rebuilds an older shape from this build's
-/// current schema must take them away again: leaving them would make the collision preflight refuse
-/// the open before the step under test runs.
+/// The V12 reading tables and the V15 file-originals table did not exist at those versions, so a
+/// fixture that rebuilds an older shape from this build's current schema must take them away again:
+/// leaving them would make the step under test collide with or skip the work it is meant to prove.
 fn drop_reading_tables(raw: &rusqlite::Connection) {
-    raw.execute_batch("DROP TABLE page_visits; DROP TABLE reading_sessions;")
-        .expect("remove the tables a later version creates");
+    raw.execute_batch(
+        "DROP TABLE page_visits; DROP TABLE reading_sessions; \
+         DROP TABLE document_file_originals;",
+    )
+    .expect("remove the tables a later version creates");
 }
 
 /// How many rows `table` holds, read through SQLite directly.
@@ -73,6 +76,7 @@ fn schema_contains_exactly_the_documented_tables() {
         vec![
             "authors",
             "document_authors",
+            "document_file_originals",
             "documents",
             "folders",
             "open_events",
@@ -1930,6 +1934,7 @@ fn a_v8_database_keeps_every_readers_author_when_the_migration_gives_it_a_list()
              DROP TABLE authors;
              DROP TABLE page_visits;
              DROP TABLE reading_sessions;
+             DROP TABLE document_file_originals;
              ALTER TABLE documents ADD COLUMN user_author TEXT;",
         )
         .expect("rebuild the column V7 wrote, which V9 retires, and remove the tables V9 creates");
@@ -2101,6 +2106,7 @@ fn a_step_that_fails_on_the_way_to_v9_leaves_the_database_at_v8_untouched() {
              DROP TABLE authors;
              DROP TABLE page_visits;
              DROP TABLE reading_sessions;
+             DROP TABLE document_file_originals;
              ALTER TABLE documents ADD COLUMN user_author TEXT;
              UPDATE documents SET user_author = 'The reader''s author';
              CREATE INDEX idx_at_risk_user_author ON documents (user_author);",
@@ -2413,7 +2419,7 @@ fn the_schema_has_the_documented_columns_of_every_table() {
     // Read through SQLite's public catalog, so this asserts the *spec's* column list rather than
     // whatever the implementation happens to define.
     let connection = rusqlite::Connection::open(&path).expect("open raw");
-    let expected: [(&str, &[&str]); 11] = [
+    let expected: [(&str, &[&str]); 12] = [
         (
             "documents",
             &[
@@ -2482,6 +2488,21 @@ fn the_schema_has_the_documented_columns_of_every_table() {
             &["id", "path", "seen_count", "first_seen_at", "decided_at"],
         ),
         ("settings", &["key", "value"]),
+        // S4: the original file facts kept for a revert.
+        (
+            "document_file_originals",
+            &[
+                "document_id",
+                "title",
+                "author",
+                "cover_page",
+                "cover_source",
+                "cover_image",
+                "original_sha256",
+                "written_sha256",
+                "edited_at",
+            ],
+        ),
         // F1 part 1: the facts only this application's own reader can honestly produce.
         (
             "reading_sessions",
@@ -6470,4 +6491,310 @@ fn a_v12_stamp_without_the_reading_objects_is_refused_and_left_untouched() {
         raw_version(&index_path),
         i64::from(Store::CURRENT_SCHEMA_VERSION)
     );
+}
+
+// --- S4, S5: original file metadata and hashes for file edits ---------------------------------
+
+fn file_original(
+    title: Option<&str>,
+    author: Option<&str>,
+    cover_page: Option<u32>,
+    cover_source: Option<CoverSource>,
+    cover_image: Option<&str>,
+    original_sha256: &str,
+    written_sha256: &str,
+    edited_at: i64,
+) -> FileOriginal {
+    FileOriginal {
+        title: title.map(str::to_owned),
+        author: author.map(str::to_owned),
+        cover_page,
+        cover_source,
+        cover_image: cover_image.map(str::to_owned),
+        original_sha256: original_sha256.to_string(),
+        written_sha256: written_sha256.to_string(),
+        edited_at,
+    }
+}
+
+#[test]
+fn a_file_original_round_trips_and_later_edits_keep_the_first_originals() {
+    let (_dir, path) = temp_db();
+    let first;
+    let second;
+    {
+        let store = Store::open(&path).expect("open");
+        first = store
+            .upsert_document(&document(
+                "/library/first.pdf",
+                FileId::Posix { dev: 50, ino: 1 },
+            ))
+            .expect("insert the first document");
+        second = store
+            .upsert_document(&document(
+                "/library/second.pdf",
+                FileId::Posix { dev: 50, ino: 2 },
+            ))
+            .expect("insert the second document");
+
+        assert_eq!(store.file_original(first).expect("read"), None);
+
+        let original = file_original(
+            Some("Original title"),
+            Some("Original author"),
+            Some(4),
+            Some(CoverSource::Image),
+            Some("chosen.png"),
+            "original-sha256",
+            "written-sha256-1",
+            1_700_000_000,
+        );
+        store
+            .record_file_original(first, &original)
+            .expect("record the original");
+        assert_eq!(
+            store.file_original(first).expect("read"),
+            Some(original)
+        );
+
+        // A later edit keeps the first originals and only advances the written hash and the edit
+        // time, so a revert always returns to the file as it was before the first write.
+        let later = file_original(
+            Some("Changed title"),
+            Some("Changed author"),
+            Some(9),
+            Some(CoverSource::Page),
+            Some("other.png"),
+            "other-original-sha256",
+            "written-sha256-2",
+            1_700_000_500,
+        );
+        store
+            .record_file_original(first, &later)
+            .expect("record a later edit");
+        assert_eq!(
+            store.file_original(first).expect("read"),
+            Some(file_original(
+                Some("Original title"),
+                Some("Original author"),
+                Some(4),
+                Some(CoverSource::Image),
+                Some("chosen.png"),
+                "original-sha256",
+                "written-sha256-2",
+                1_700_000_500,
+            ))
+        );
+
+        // A file whose original metadata had no values still round-trips as absent, not invented.
+        let empty = file_original(
+            None,
+            None,
+            None,
+            None,
+            None,
+            "empty-original",
+            "empty-written",
+            1_700_000_600,
+        );
+        store
+            .record_file_original(second, &empty)
+            .expect("record empty originals");
+        assert_eq!(store.file_original(second).expect("read"), Some(empty));
+    }
+
+    // Originals are stored facts, so they survive closing and reopening the database.
+    let store = Store::open(&path).expect("reopen");
+    assert_eq!(
+        store.file_original(first).expect("read"),
+        Some(file_original(
+            Some("Original title"),
+            Some("Original author"),
+            Some(4),
+            Some(CoverSource::Image),
+            Some("chosen.png"),
+            "original-sha256",
+            "written-sha256-2",
+            1_700_000_500,
+        ))
+    );
+}
+
+#[test]
+fn clearing_a_file_original_deletes_only_that_documents_row_and_absent_clears_are_fine() {
+    let (_dir, path) = temp_db();
+    let first;
+    let second;
+    {
+        let store = Store::open(&path).expect("open");
+        first = store
+            .upsert_document(&document(
+                "/library/first.pdf",
+                FileId::Posix { dev: 51, ino: 1 },
+            ))
+            .expect("insert the first document");
+        second = store
+            .upsert_document(&document(
+                "/library/second.pdf",
+                FileId::Posix { dev: 51, ino: 2 },
+            ))
+            .expect("insert the second document");
+        let original = file_original(
+            Some("Title"),
+            Some("Author"),
+            Some(0),
+            Some(CoverSource::Page),
+            None,
+            "original",
+            "written",
+            1_700_000_000,
+        );
+        store
+            .record_file_original(first, &original)
+            .expect("record the first original");
+        store
+            .record_file_original(second, &original)
+            .expect("record the second original");
+
+        store
+            .clear_file_original(first)
+            .expect("clear the first document's original");
+        assert_eq!(store.file_original(first).expect("read"), None);
+        assert_eq!(
+            store.file_original(second).expect("read"),
+            Some(original),
+            "the other document's original is untouched"
+        );
+
+        // Clearing a row that is already absent, and an id no document carries, is not an error.
+        store
+            .clear_file_original(first)
+            .expect("clearing an absent original is fine");
+        store
+            .clear_file_original(9_999)
+            .expect("clearing an unknown document's original is fine");
+    }
+
+    let store = Store::open(&path).expect("reopen");
+    assert_eq!(store.file_original(first).expect("read"), None);
+    assert_eq!(row_count(&path, "document_file_originals"), 1);
+}
+
+#[test]
+fn a_file_original_cascades_with_its_document_and_refuses_an_absent_document() {
+    let (_dir, path) = temp_db();
+    let document_id = {
+        let store = Store::open(&path).expect("open");
+        let doc_id = store
+            .upsert_document(&document(
+                "/library/gone.pdf",
+                FileId::Posix { dev: 52, ino: 1 },
+            ))
+            .expect("insert document");
+        store
+            .record_file_original(
+                doc_id,
+                &file_original(
+                    Some("Title"),
+                    Some("Author"),
+                    None,
+                    None,
+                    None,
+                    "original",
+                    "written",
+                    1_700_000_000,
+                ),
+            )
+            .expect("record the original");
+
+        // An absent document is refused as an invalid argument, exactly like recording a reading
+        // fact, and the refused write stores nothing.
+        let refused = store
+            .record_file_original(
+                9_999,
+                &file_original(
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    "original",
+                    "written",
+                    1_700_000_000,
+                ),
+            )
+            .expect_err("an absent document must be refused");
+        assert!(
+            matches!(refused, MirkError::InvalidInput { field: "document", .. }),
+            "unexpected refusal: {refused:?}"
+        );
+        assert_eq!(store.file_original(9_999).expect("read"), None);
+        assert_eq!(row_count(&path, "document_file_originals"), 1);
+        doc_id
+    };
+
+    // Deleting the document takes its originals with it, through the schema's own cascade.
+    let raw = raw_connection(&path);
+    raw.execute(
+        "DELETE FROM documents WHERE id = ?1",
+        rusqlite::params![document_id],
+    )
+    .expect("remove the document");
+    assert_eq!(row_count(&path, "document_file_originals"), 0);
+    let store = Store::open(&path).expect("open again");
+    assert_eq!(store.file_original(document_id).expect("read"), None);
+}
+
+#[test]
+fn setting_file_facts_updates_the_document_title_and_author_and_clears_them_to_null() {
+    let (_dir, path) = temp_db();
+    let doc_id;
+    {
+        let store = Store::open(&path).expect("open");
+        let mut initial = document(
+            "/library/facts.pdf",
+            FileId::Posix { dev: 53, ino: 1 },
+        );
+        initial.title = Some("Original title".to_string());
+        initial.author = Some("Original author".to_string());
+        doc_id = store.upsert_document(&initial).expect("insert document");
+
+        store
+            .set_document_file_facts(doc_id, Some("New title"), Some("New author"))
+            .expect("set file facts");
+        let updated = store
+            .document_by_id(doc_id)
+            .expect("read")
+            .expect("row");
+        assert_eq!(updated.document.title.as_deref(), Some("New title"));
+        assert_eq!(updated.document.author.as_deref(), Some("New author"));
+
+        // None is a clear, written as SQL NULL rather than an empty string.
+        store
+            .set_document_file_facts(doc_id, None, None)
+            .expect("clear file facts");
+        let cleared = store
+            .document_by_id(doc_id)
+            .expect("read")
+            .expect("row");
+        assert_eq!(cleared.document.title, None);
+        assert_eq!(cleared.document.author, None);
+
+        // An id no document carries is refused as a storage failure, like the other document setters.
+        let refused = store
+            .set_document_file_facts(9_999, Some("Title"), None)
+            .expect_err("an absent document must be refused");
+        assert!(
+            matches!(refused, MirkError::Storage(_)),
+            "unexpected refusal: {refused:?}"
+        );
+    }
+
+    let store = Store::open(&path).expect("reopen");
+    let stored = store
+        .document_by_id(doc_id)
+        .expect("read")
+        .expect("row");
+    assert_eq!(stored.document.title, None);
+    assert_eq!(stored.document.author, None);
 }

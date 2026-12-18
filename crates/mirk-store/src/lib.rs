@@ -18,6 +18,7 @@
 //! | `settings` | A small key/value store for choices the interface and the desktop process share; the first is the interface language, which the tray follows (R1). |
 //! | `reading_sessions` | One row per reading session in `mirk`'s own reader: document, start, end, and the visible-and-focused milliseconds actually spent reading. |
 //! | `page_visits` | One row per page that was actually on screen in the reader: the session it happened in, when it was observed, and how long it stayed there. |
+//! | `document_file_originals` | A document's original PDF metadata and content hashes, kept on the first file edit so the change can be reverted. |
 //!
 //! # The two decisions worth preserving
 //!
@@ -745,6 +746,32 @@ const SCHEMA_V12: [&str; 5] = [
 /// open rather than fail on SQLite's `duplicate column name`.
 const SCHEMA_V14: &str = "ALTER TABLE progress ADD COLUMN zoom TEXT;";
 
+/// Version 15: the original PDF metadata and content hashes kept for a file edit's revert (S4).
+///
+/// One row per document that has had its PDF file rewritten at least once. The optional metadata
+/// columns hold what `/Info` and the Mirk cover keys carried **before the first write**, and the
+/// hashes pin the file the revert has to match (`written_sha256`) and the file it restores
+/// (`original_sha256`). Keeping the originals in their own table rather than on `documents` means
+/// a document that was never rewritten carries no file-original row at all, and the row leaves with
+/// its document through `ON DELETE CASCADE`.
+///
+/// Added as a migration rather than by editing an earlier schema, because all of them are **frozen**:
+/// a database an earlier build already created reports their versions, and editing the frozen text
+/// would leave that database without the table forever while claiming otherwise. The step only
+/// creates the table; it rewrites no existing row.
+const SCHEMA_V15: &str = "
+CREATE TABLE document_file_originals (
+    document_id      INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    title            TEXT,
+    author           TEXT,
+    cover_page       INTEGER,
+    cover_source     TEXT,
+    cover_image      TEXT,
+    original_sha256  TEXT NOT NULL,
+    written_sha256   TEXT NOT NULL,
+    edited_at        INTEGER NOT NULL
+);";
+
 /// A stored document, together with its database id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentRecord {
@@ -762,6 +789,33 @@ impl DocumentRecord {
     pub fn cover_choice(&self) -> CoverChoice {
         self.document.cover_choice_from(self.cover_source)
     }
+}
+
+/// The original PDF file facts kept for a document whose file has been rewritten (S4).
+///
+/// `title`, `author`, `cover_page`, `cover_source` and `cover_image` are the values found in the
+/// file before the first write; `None` means the file carried no such value. `original_sha256` and
+/// `written_sha256` pin the file before the first write and after the most recent one, so a revert
+/// can refuse a file that changed outside the application. `edited_at` is Unix seconds when the most
+/// recent write was recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOriginal {
+    /// The `/Info /Title` value the file carried, or `None` when it had none.
+    pub title: Option<String>,
+    /// The `/Info /Author` value the file carried, or `None` when it had none.
+    pub author: Option<String>,
+    /// The Mirk cover page index the file carried, zero-based, or `None` when it had none.
+    pub cover_page: Option<u32>,
+    /// The Mirk cover source the file carried, or `None` when it had none.
+    pub cover_source: Option<CoverSource>,
+    /// The Mirk cover image value the file carried, or `None` when it had none.
+    pub cover_image: Option<String>,
+    /// SHA-256 of the file before the first write.
+    pub original_sha256: String,
+    /// SHA-256 of the file after the most recent write.
+    pub written_sha256: String,
+    /// Unix seconds when the most recent write was recorded.
+    pub edited_at: i64,
 }
 
 /// One row of the library view: a document and its most recent reading position.
@@ -1261,7 +1315,7 @@ fn sqlite_reason_code(error: &rusqlite::Error) -> &'static str {
 
 impl Store {
     /// The schema version this build creates and migrates to.
-    pub const CURRENT_SCHEMA_VERSION: u32 = 14;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 15;
 
     /// Opens the database at `path`, creating parent directories and the file when needed, and
     /// brings it to [`Self::CURRENT_SCHEMA_VERSION`].
@@ -1796,6 +1850,147 @@ impl Store {
         if affected == 0 {
             return Err(MirkError::Storage(format!(
                 "no document with id {id} to set a cover image on"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The original file facts stored for `document_id`, or `None` when its file was never rewritten.
+    ///
+    /// An absent document is also `None` rather than an error: a document with no row has no
+    /// originals to revert, and the answer is the same whether the row never existed or its
+    /// document left the library.
+    pub fn file_original(&self, document_id: i64) -> Result<Option<FileOriginal>, MirkError> {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT title, author, cover_page, cover_source, cover_image, \
+                        original_sha256, written_sha256, edited_at \
+                 FROM document_file_originals WHERE document_id = ?1",
+                params![document_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, i64>(7)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(storage_error)?;
+
+        let Some((
+            title,
+            author,
+            cover_page,
+            cover_source,
+            cover_image,
+            original_sha256,
+            written_sha256,
+            edited_at,
+        )) = row
+        else {
+            return Ok(None);
+        };
+
+        let cover_page = cover_page.map(u32::try_from).transpose().map_err(|_| {
+            MirkError::Storage("stored cover page is not a valid page number".into())
+        })?;
+
+        Ok(Some(FileOriginal {
+            title,
+            author,
+            cover_page,
+            cover_source: decode_cover_source(cover_source),
+            cover_image,
+            original_sha256,
+            written_sha256,
+            edited_at,
+        }))
+    }
+
+    /// Records `document_id`'s original file facts, keeping the first originals on later edits (S4).
+    ///
+    /// The first write of a file inserts the whole row: the original metadata and `original_sha256`
+    /// are kept so the file can be reverted later. A later write of the same document leaves those
+    /// originals untouched and advances only `written_sha256` and `edited_at`, which are the two
+    /// facts a revert must compare against the file it finds.
+    ///
+    /// An absent document is refused as an invalid argument naming `document`, before any row is
+    /// written, exactly like recording a reading fact. A concurrent deletion between that check and
+    /// the insert is instead refused by the foreign key as [`MirkError::Storage`].
+    pub fn record_file_original(
+        &self,
+        document_id: i64,
+        original: &FileOriginal,
+    ) -> Result<(), MirkError> {
+        self.require_document(document_id)?;
+        self.connection
+            .execute(
+                "INSERT INTO document_file_originals (\
+                    document_id, title, author, cover_page, cover_source, cover_image, \
+                    original_sha256, written_sha256, edited_at\
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                 ON CONFLICT(document_id) DO UPDATE SET \
+                    written_sha256 = excluded.written_sha256, \
+                    edited_at = excluded.edited_at",
+                params![
+                    document_id,
+                    original.title.as_deref(),
+                    original.author.as_deref(),
+                    original.cover_page.map(i64::from),
+                    original.cover_source.map(CoverSource::as_str),
+                    original.cover_image.as_deref(),
+                    original.original_sha256,
+                    original.written_sha256,
+                    original.edited_at
+                ],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    /// Deletes the original file facts stored for `document_id` (S4).
+    ///
+    /// Removing a row that does not exist — or an id no document carries — is not an error: after a
+    /// revert the caller wants no originals left, and their absence is the state it asked for.
+    pub fn clear_file_original(&self, document_id: i64) -> Result<(), MirkError> {
+        self.connection
+            .execute(
+                "DELETE FROM document_file_originals WHERE document_id = ?1",
+                params![document_id],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    /// Writes the document's own file title and author, clearing either to SQL `NULL` (S2, S4).
+    ///
+    /// `None` is a clear, not a blank string: it says the file carries no such value, which is what
+    /// a revert restores when the original had none. An absent document is refused as a storage
+    /// failure naming its id, like the other document setters.
+    pub fn set_document_file_facts(
+        &self,
+        document_id: i64,
+        title: Option<&str>,
+        author: Option<&str>,
+    ) -> Result<(), MirkError> {
+        let affected = self
+            .connection
+            .execute(
+                "UPDATE documents SET title = ?1, author = ?2 WHERE id = ?3",
+                params![title, author, document_id],
+            )
+            .map_err(storage_error)?;
+
+        if affected == 0 {
+            return Err(MirkError::Storage(format!(
+                "no document with id {document_id} to set file facts on"
             )));
         }
         Ok(())
@@ -3550,6 +3745,14 @@ fn upgrade_locked(connection: &mut Connection, origin: Option<&Path>) -> Result<
         }
     }
 
+    if version < 15 {
+        // The step only creates the file-originals table; it rewrites no existing row, so a library
+        // that upgrades keeps every document and position exactly as it was.
+        transaction
+            .execute_batch(SCHEMA_V15)
+            .map_err(storage_error)?;
+    }
+
     // The step's own output is checked before the version stamp claims it: a database this build
     // would refuse to reopen must not be stamped as if it were current.
     verify_reading_tables(&transaction, origin)?;
@@ -4622,6 +4825,128 @@ mod tests {
             .expect("stamp version 13");
         drop(connection);
         (dir, path)
+    }
+
+    /// Builds a database exactly as version 14 left it: every frozen schema step through V14, a
+    /// document with two reading positions, and the version stamp. The V15 migration must add the
+    /// file-originals table without losing the document or its positions.
+    fn a_version_14_database() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let path = dir.path().join("mirk.sqlite3");
+        let connection = Connection::open(&path).expect("open raw");
+        for schema in [
+            SCHEMA_V1,
+            SCHEMA_V2,
+            SCHEMA_V3,
+            SCHEMA_V4,
+            SCHEMA_V5,
+            SCHEMA_V6,
+            SCHEMA_V7,
+            SCHEMA_V8,
+            SCHEMA_V9,
+            SCHEMA_V9_RETIRE_USER_AUTHOR,
+            SCHEMA_V10_ADD,
+            SCHEMA_V11,
+        ] {
+            connection
+                .execute_batch(schema)
+                .expect("apply a schema a version 14 database has");
+        }
+        for statement in SCHEMA_V12 {
+            connection
+                .execute_batch(statement)
+                .expect("apply the V12 reading tables");
+        }
+        connection
+            .execute_batch(SCHEMA_V14)
+            .expect("apply the V14 zoom column");
+        connection
+            .execute(
+                "INSERT INTO documents (path, path_normalized, uri, pages, title, author, first_seen_at) \
+                 VALUES (?1, ?1, ?2, 80, ?3, ?4, 9)",
+                params![
+                    "/library/watched/read.pdf",
+                    "file:///library/watched/read.pdf",
+                    "Original title",
+                    "Original author"
+                ],
+            )
+            .expect("record a document the way version 14 did");
+        connection
+            .execute(
+                "INSERT INTO progress (doc_id, page, total, source, confidence, read_at, updated_at) \
+                 VALUES (1, 5, 80, ?1, ?2, 1234, 99)",
+                params!["native", "exact"],
+            )
+            .expect("record the first position the way version 14 did");
+        connection
+            .pragma_update(None, "user_version", 14i64)
+            .expect("stamp version 14");
+        drop(connection);
+        (dir, path)
+    }
+
+    #[test]
+    fn a_version_14_database_gains_the_file_originals_table_without_losing_its_document() {
+        let (_dir, path) = a_version_14_database();
+        {
+            let raw = Connection::open(&path).expect("open raw");
+            assert_eq!(read_schema_version(&raw).expect("version"), 14);
+            let originals_tables: i64 = raw
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master \
+                     WHERE type = 'table' AND name = 'document_file_originals'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("ask about the V15 table");
+            assert_eq!(
+                originals_tables, 0,
+                "a version 14 database cannot already hold the V15 table"
+            );
+        }
+
+        let store = Store::open(&path).expect("a version 14 database migrates in place");
+        assert_eq!(
+            store.schema_version().expect("schema version"),
+            Store::CURRENT_SCHEMA_VERSION
+        );
+        let stored = store
+            .document_by_id(1)
+            .expect("read the document")
+            .expect("the document survives the migration");
+        assert_eq!(stored.document.title.as_deref(), Some("Original title"));
+        assert_eq!(stored.document.author.as_deref(), Some("Original author"));
+        let positions = store.progress_for_document(1).expect("read positions");
+        assert_eq!(positions.len(), 1);
+        assert_eq!(positions[0].page, 5);
+        assert_eq!(store.zoom_for_document(1).expect("read zoom"), None);
+
+        // The new table is live and holds no originals until one is recorded.
+        assert_eq!(store.file_original(1).expect("read original"), None);
+        store
+            .record_file_original(
+                1,
+                &FileOriginal {
+                    title: Some("Original title".to_string()),
+                    author: Some("Original author".to_string()),
+                    cover_page: Some(2),
+                    cover_source: Some(CoverSource::Page),
+                    cover_image: None,
+                    original_sha256: "original".to_string(),
+                    written_sha256: "written".to_string(),
+                    edited_at: 1_700_000_000,
+                },
+            )
+            .expect("record an original after migrating");
+        assert_eq!(
+            store
+                .file_original(1)
+                .expect("read original")
+                .expect("one row")
+                .original_sha256,
+            "original"
+        );
     }
 
     #[test]
