@@ -35,9 +35,7 @@ svg{display:block}
 .app{display:grid;grid-template-columns:56px 1fr;height:100vh;min-height:0}
 .app.reader{grid-template-columns:1fr}
 .rail{position:relative;z-index:8;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 16px;gap:4px;background:var(--canvas)}
-.mark{width:26px;height:26px;background:var(--brand);box-shadow:0 0 26px var(--brand-glow);
-  clip-path:polygon(0 0,100% 0,100% 68%,68% 100%,0 100%);display:grid;place-items:center;
-  color:var(--fg-on-loud);font-family:var(--font-display);font-size:17px;line-height:1;margin-bottom:18px}
+.mark{width:26px;height:26px;flex:none;display:block;filter:drop-shadow(0 0 13px var(--brand-glow));margin-bottom:18px}
 .nav{position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r-sm);color:var(--fg-muted);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
 .nav:hover{background:var(--surface-1);color:var(--fg)}
 .nav[aria-current="page"]{color:var(--fg);background:var(--surface-1)}
@@ -196,9 +194,24 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 </style>
 </head>
 <body class="wide" style="width:1440px;height:900px">
+<svg class="mirk-sprite" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <defs>
+    <linearGradient id="mirk-vigia-plumage" x2="0" y2="1">
+      <stop stop-color="#c47aa8"/><stop offset=".26" stop-color="#e6a3c9"/><stop offset="1" stop-color="#c47aa8"/>
+    </linearGradient>
+  </defs>
+  <symbol id="mirk-vigia" viewBox="0 0 256 256">
+    <path fill="#c47aa8" d="M63 127H193V230Q193 241 183 235L128 211L73 235Q63 241 63 230Z"/>
+    <path fill="#0b0714" opacity=".24" d="M63 127H193V195Q152 200 128 222Q104 200 63 195Z"/>
+    <path fill="url(#mirk-vigia-plumage)" d="M18 21C61 52 96 25 128 69C160 25 195 52 238 21L227 119C219 193 168 169 128 207C88 169 37 193 29 119Z"/>
+    <path fill="#0b0714" d="M42 65C85 78 102 62 123 115C112 163 54 167 47 112ZM214 65C171 78 154 62 133 115C144 163 202 167 209 112Z"/>
+    <g fill="#f2eef9"><circle cx="87" cy="113" r="17"/><circle cx="169" cy="113" r="17"/></g>
+    <path fill="#0b0714" d="M112 152L128 136L144 152L128 179Z"/>
+  </symbol>
+</svg>
 <div class="app">
 <nav class="rail" aria-label="Principal">
-  <span class="mark" aria-hidden="true">m</span>
+  <svg class="mark" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk-vigia"/></svg>
   <button class="nav" aria-current="page" aria-label="Inicio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5"/></svg></button>
   <button class="nav"  aria-label="Biblioteca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h4v16H2ZM9 4h3.5v16H9ZM15.5 5l3.5-1 3 15-3.5 1ZM2 15.5h4"/></svg></button>
   <button class="nav rail-foot"  aria-label="Ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>

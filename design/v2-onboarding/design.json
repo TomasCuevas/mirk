@@ -1,76 +1,76 @@
 {
   "title": "Mirk v2 — onboarding",
-  "brief": "Mirk se abre en modo ventana. Primero se muestran los cinco pasos y resultados en una ventana compacta (430 × 844); después, en la de 634 × 844. Son dos vistas del mismo recorrido, no un selector de tamaño. El escaneo siempre incluye las subcarpetas. Si no hay PDF, la única acción es «Elegir otra carpeta». La X oculta Mirk en la bandeja del sistema sin salir de la aplicación.",
+  "brief": "Mirk se abre en modo ventana (634 × 844) o maximizado (1440 × 900). Los cinco pasos y resultados del onboarding se adaptan a los dos tamaños: en ventana la composición es de una columna; maximizado, la ilustración ocupa la izquierda y el contenido la derecha. El escaneo siempre incluye las subcarpetas. Si no hay PDF, la única acción es «Elegir otra carpeta». La X oculta Mirk en la bandeja del sistema sin salir de la aplicación.",
   "artboards": [
     {
-      "file": "06-bienvenida-compacta.html",
-      "title": "Bienvenida (compacta)",
-      "tradeoff": "El libro abierto y el señalador presentan la biblioteca. Podés elegir una carpeta o dejarlo para después. Ilustración adaptada a 430 px.",
-      "width": 430,
-      "height": 844
-    },
-    {
-      "file": "07-carpeta-compacta.html",
-      "title": "Elegir carpeta (compacta)",
-      "tradeoff": "La carpeta con documentos identifica el origen. La rama del árbol indica que las subcarpetas están incluidas. Ilustración adaptada a 430 px.",
-      "width": 430,
-      "height": 844
-    },
-    {
-      "file": "08-escaneo-compacta.html",
-      "title": "Escaneo (compacta)",
-      "tradeoff": "Una lupa sobre el PDF distingue el escaneo de la elección de carpeta. No se anticipa un porcentaje. Ilustración adaptada a 430 px.",
-      "width": 430,
-      "height": 844
-    },
-    {
-      "file": "09-listo-compacta.html",
-      "title": "Listo (compacta)",
-      "tradeoff": "Tres portadas ilustradas acompañan el resultado y el acceso a la biblioteca. Ilustración adaptada a 430 px.",
-      "width": 430,
-      "height": 844
-    },
-    {
-      "file": "10-sin-pdf-compacta.html",
-      "title": "Carpeta sin PDF (compacta)",
-      "tradeoff": "La carpeta vacía y la lupa sin resultados dejan una única acción: «Elegir otra carpeta». Ilustración adaptada a 430 px.",
-      "width": 430,
-      "height": 844
-    },
-    {
-      "file": "01-bienvenida.html",
-      "title": "Bienvenida",
+      "file": "01-bienvenida-windowed.html",
+      "title": "Bienvenida · ventana (634 px)",
       "tradeoff": "El libro abierto y el señalador presentan la biblioteca. Podés elegir una carpeta o dejarlo para después.",
       "width": 634,
       "height": 844
     },
     {
-      "file": "02-carpeta.html",
-      "title": "Elegir carpeta",
+      "file": "02-bienvenida-maximized.html",
+      "title": "Bienvenida · maximizado",
+      "tradeoff": "La misma bienvenida en dos columnas: la ilustración ampliada a la izquierda y la copia, las notas y las acciones a la derecha.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-carpeta-windowed.html",
+      "title": "Elegir carpeta · ventana (634 px)",
       "tradeoff": "La carpeta con documentos identifica el origen. La rama del árbol indica que las subcarpetas están incluidas.",
       "width": 634,
       "height": 844
     },
     {
-      "file": "03-escaneo.html",
-      "title": "Escaneo",
+      "file": "04-carpeta-maximized.html",
+      "title": "Elegir carpeta · maximizado",
+      "tradeoff": "La carpeta y el árbol de subcarpetas a la izquierda; la ruta elegida y las acciones a la derecha.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "05-escaneo-windowed.html",
+      "title": "Escaneo · ventana (634 px)",
       "tradeoff": "Una lupa sobre el PDF distingue el escaneo de la elección de carpeta. No se anticipa un porcentaje.",
       "width": 634,
       "height": 844
     },
     {
-      "file": "04-listo.html",
-      "title": "Listo",
+      "file": "06-escaneo-maximized.html",
+      "title": "Escaneo · maximizado",
+      "tradeoff": "La lupa ampliada ocupa la izquierda; el estado del escaneo, el resumen y la cancelación quedan a la derecha.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "07-listo-windowed.html",
+      "title": "Listo · ventana (634 px)",
       "tradeoff": "Tres portadas ilustradas acompañan el resultado y el acceso a la biblioteca.",
       "width": 634,
       "height": 844
     },
     {
-      "file": "05-sin-pdf.html",
-      "title": "Carpeta sin PDF",
+      "file": "08-listo-maximized.html",
+      "title": "Listo · maximizado",
+      "tradeoff": "Las tres portadas crecen en la izquierda; el resumen del escaneo y las acciones quedan a la derecha.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "09-sin-pdf-windowed.html",
+      "title": "Carpeta sin PDF · ventana (634 px)",
       "tradeoff": "La carpeta vacía y la lupa sin resultados dejan una única acción: «Elegir otra carpeta».",
       "width": 634,
       "height": 844
+    },
+    {
+      "file": "10-sin-pdf-maximized.html",
+      "title": "Carpeta sin PDF · maximizado",
+      "tradeoff": "La carpeta vacía a la izquierda; el resumen y la única acción, «Elegir otra carpeta», a la derecha.",
+      "width": 1440,
+      "height": 900
     }
   ]
 }

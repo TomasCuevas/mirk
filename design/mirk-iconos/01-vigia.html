@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mirk · Logo</title>
+<style>
+  :root {
+    --canvas: #0a0714; --fg: #f2eef9; --fg-muted: #a79fbb; --fg-on-loud: #0b0714;
+    --line: rgba(255,255,255,.07); --line-strong: rgba(255,255,255,.13);
+    --surface: rgba(255,255,255,.035); --glass: rgba(18,13,32,.5);
+    --glass-border: rgba(255,255,255,.1); --brand-glow: rgba(230,163,201,.35);
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; color: var(--fg); background: var(--canvas); font: 14px/1.5 system-ui,sans-serif }
+  main { display: grid; grid-template-columns: 56% 44%; min-height: 100vh }
+  figure, h1, p { margin: 0 }
+  svg { display: block; flex: none }
+  .plate {
+    display: grid; grid-template-rows: auto 1fr auto; padding: 40px 48px;
+    background: radial-gradient(ellipse at 50% 40%, var(--brand-glow) -55%, transparent 61%), var(--surface);
+  }
+  .index, figcaption { color: var(--fg-muted); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 600 }
+  .index { display: flex; align-items: center; gap: 16px }
+  .index::after { content: ''; height: 1px; background: var(--line-strong); flex: 1 }
+  .hero { width: min(100%, 320px); height: auto; margin: 24px auto; align-self: center }
+  h1 { font: 500 18px/1.4 system-ui,sans-serif; margin-bottom: 8px }
+  p { color: var(--fg-muted); max-width: 46ch; text-wrap: pretty }
+  .examples { display: grid; grid-template-rows: 1.1fr 1fr 1fr; border-left: 1px solid var(--line) }
+  .signature { background: var(--fg); color: var(--fg-on-loud); display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 180px }
+  .signature span { font: 400 30px/1 Georgia,serif; letter-spacing: -.012em }
+  .window, .sizes { padding: 24px 32px; display: grid; grid-template-rows: auto 1fr; gap: 20px }
+  .window { border-bottom: 1px solid var(--line); background: linear-gradient(135deg,var(--surface),transparent) }
+  .excerpt { display: flex; gap: 24px; align-items: center; align-self: center }
+  .rail { width: 48px; padding: 12px 0; display: grid; justify-items: center; gap: 16px; background: var(--glass); border: 1px solid var(--glass-border); border-radius: 16px }
+  .rail svg:first-child { filter: drop-shadow(0 0 12px var(--brand-glow)) }
+  .library { flex: 1; min-width: 0; overflow-wrap: anywhere }
+  .library b { font-size: 16px; font-weight: 500 }
+  .book { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; font-size: 13px }
+  .cover { width: 32px; height: 44px; border-radius: 4px; background: var(--fg-muted); color: var(--canvas) }
+  small { display: block; color: var(--fg-muted); font-size: 11px; margin-top: 4px }
+  .scale { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; align-self: center; padding-inline: 4px; gap: 8px }
+  .scale span { display: grid; justify-items: center; gap: 16px; color: var(--fg-muted); font-size: 13px; font-variant-numeric: tabular-nums }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr }
+    .plate { padding: 24px }
+    .hero { width: min(75%, 280px); margin-block: 40px }
+    .examples { grid-template-rows: auto; border-left: 0 }
+    .window, .sizes { padding: 24px }
+  }
+  @media (max-width: 300px) {
+    .plate, .window, .sizes { padding: 12px }
+    .excerpt, .index { gap: 8px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section class="plate">
+    <div class="index">01 &nbsp; / &nbsp; Vigía</div>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="hero" role="img">
+  <title>Mirk · Vigía. Un búho rosa con ojos claros y una cola en forma de señalador.</title>
+  <g id="mirk">
+  <defs>
+    <linearGradient id="plumage" x2="0" y2="1">
+      <stop stop-color="#c47aa8"/><stop offset=".26" stop-color="#e6a3c9"/><stop offset="1" stop-color="#c47aa8"/>
+    </linearGradient>
+  </defs>
+  <path fill="#c47aa8" d="M63 127H193V230Q193 241 183 235L128 211L73 235Q63 241 63 230Z"/>
+  <path fill="#0b0714" opacity=".24" d="M63 127H193V195Q152 200 128 222Q104 200 63 195Z"/>
+  <path fill="url(#plumage)" d="M18 21C61 52 96 25 128 69C160 25 195 52 238 21L227 119C219 193 168 169 128 207C88 169 37 193 29 119Z"/>
+  <path fill="#0b0714" d="M42 65C85 78 102 62 123 115C112 163 54 167 47 112ZM214 65C171 78 154 62 133 115C144 163 202 167 209 112Z"/>
+  <g fill="#f2eef9"><circle cx="87" cy="113" r="17"/><circle cx="169" cy="113" r="17"/></g>
+  <path fill="#0b0714" d="M112 152L128 136L144 152L128 179Z"/>
+  </g>
+</svg>
+    <div><h1>Vigía</h1><p>Las hojas de un libro forman las cejas de un búho. Su cola de señalador guarda tu lugar.</p></div>
+  </section>
+  <div class="examples">
+    <figure class="signature" aria-label="Marca sobre fondo claro">
+      <svg width="56" height="56" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg><span>Mirk</span>
+    </figure>
+    <figure class="window">
+      <figcaption>Barra lateral · 26 px</figcaption>
+      <div class="excerpt">
+        <div class="rail">
+          <svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4V20M9 4V20M14 4L20 20"/></svg>
+        </div>
+        <div class="library"><b>Seguir leyendo</b>
+          <div class="book">
+            <svg class="cover" viewBox="0 0 32 44" fill="none" stroke="currentColor" aria-hidden="true"><path d="M5 0V44M10 6H26M10 9H21"/><circle cx="18" cy="28" r="9"/><circle cx="18" cy="28" r="6"/><circle cx="18" cy="28" r="3"/></svg>
+            <div>Ficciones<small>Jorge Luis Borges</small></div>
+          </div>
+        </div>
+      </div>
+    </figure>
+    <figure class="sizes">
+      <figcaption>Escala en píxeles</figcaption>
+      <div class="scale"><span><svg width="16" height="16" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg>16</span>
+        <span><svg width="24" height="24" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg>24</span>
+        <span><svg width="32" height="32" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg>32</span>
+        <span><svg width="48" height="48" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg>48</span>
+        <span><svg width="64" height="64" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk"/></svg>64</span></div>
+    </figure>
+  </div>
+</main>
+</body>
+</html>

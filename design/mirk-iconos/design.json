@@ -1,0 +1,13 @@
+{
+  "title": "Mirk · Logo",
+  "brief": "Ícono de aplicación de Mirk: un búho señalador que reúne un libro abierto y una cola que guarda tu lugar.",
+  "artboards": [
+    {
+      "file": "01-vigia.html",
+      "title": "Vigía",
+      "tradeoff": "La mirada distingue a Mirk a primera vista; el personaje le da un tono menos sobrio.",
+      "width": 960,
+      "height": 640
+    }
+  ]
+}

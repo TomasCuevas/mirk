@@ -2,8 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=634">
-<title>Onboarding · Escaneo</title>
+<meta name="viewport" content="width=1440">
+<title>Onboarding · Carpeta sin PDF · maximizado</title>
 <style>
 :root{
   --canvas:#0a0714; --surface:rgba(255,255,255,.035); --surface-1:rgba(255,255,255,.05);
@@ -32,9 +32,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 svg{display:block}
 .ico{width:20px;height:20px;flex:none;pointer-events:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .ico-sm{width:16px;height:16px;stroke-width:2}
-.mark{width:26px;height:26px;background:var(--brand);box-shadow:0 0 26px var(--brand-glow);
-  clip-path:polygon(0 0,100% 0,100% 68%,68% 100%,0 100%);display:grid;place-items:center;
-  color:var(--fg-on-loud);font-family:var(--font-display);font-size:17px;line-height:1}
+.mark{width:26px;height:26px;flex:none;display:block;filter:drop-shadow(0 0 13px var(--brand-glow))}
 .wc{display:flex;gap:2px}
 .wc button{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-xs);color:var(--fg-muted)}
 .wc button:hover{background:var(--surface-2);color:var(--fg)}
@@ -73,35 +71,50 @@ svg{display:block}
 .ob-acts{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}
 .ob-hint{margin:0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.5;max-width:52ch;min-height:39px}
 
-.scanbox{width:100%}
-.scanhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
-.scanhead .st{font-size:var(--text-sm);font-weight:500;color:var(--fg)}
-.scanhead .ss{display:inline-flex;align-items:center;gap:7px;font-size:var(--text-sm);color:var(--fg-muted)}
-.pulse{width:7px;height:7px;border-radius:50%;background:var(--brand-mid);opacity:.75;animation:pulse 1.6s var(--ease) infinite}
-@keyframes pulse{0%,100%{opacity:.4;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
-.bar{height:3px;border-radius:var(--r-full);background:var(--surface-3);overflow:hidden}
-.bar i{display:block;height:100%;width:34%;border-radius:var(--r-full);background:var(--brand-mid);animation:slide 1.4s var(--ease) infinite}
-@keyframes slide{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
-.scanbox p{margin:12px 0 0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.5;max-width:46ch}
-.summary{margin:18px 0 0;display:flex;flex-direction:column}
-.summary .srow{display:flex;align-items:baseline;gap:16px;padding:10px 0;border-top:1px solid var(--line)}
+.eyebrow{margin:0 0 10px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--fg-muted);font-weight:500}
+.summary{margin:0;display:flex;flex-direction:column}
+.summary .srow{display:flex;align-items:baseline;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
 .summary .srow:last-child{border-bottom:1px solid var(--line)}
 .summary dt{flex:none;width:84px;font-size:var(--text-sm);color:var(--fg-muted)}
 .summary dd{margin:0;flex:1;min-width:0;font-size:var(--text-sm);font-weight:500;color:var(--fg);word-break:break-word}
+/* Ventana maximizada 1440 x 900: ilustración ampliada a la izquierda, contenido a la derecha */
+.ob{display:grid;grid-template-columns:minmax(0,1fr) 470px;grid-template-rows:40px minmax(0,1fr);column-gap:clamp(56px,7vw,112px);height:900px;padding:22px 72px 40px}
+.ob-top{grid-column:1 / -1}
+.wide .ob-stage{grid-column:1;grid-row:2;align-self:center;height:auto;min-height:0}
+.wide .art{width:min(100%,600px);height:auto}
+.wide .ob-panel{grid-column:2;grid-row:2;align-self:center;justify-self:start;display:flex;flex-direction:column;gap:34px;width:100%;max-width:470px;min-height:0;padding-block:24px}
+.wide .ob-panel .ob-copy,.wide .ob-panel .ob-extra,.wide .ob-panel .ob-foot{flex:none;width:100%;max-width:470px;margin:0}
+.wide .ob-panel .ob-extra{justify-content:flex-start}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body style="width:634px;height:844px">
+<body class="wide" style="width:1440px;height:900px">
+<svg class="mirk-sprite" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <defs>
+    <linearGradient id="mirk-vigia-plumage" x2="0" y2="1">
+      <stop stop-color="#c47aa8"/><stop offset=".26" stop-color="#e6a3c9"/><stop offset="1" stop-color="#c47aa8"/>
+    </linearGradient>
+  </defs>
+  <symbol id="mirk-vigia" viewBox="0 0 256 256">
+    <path fill="#c47aa8" d="M63 127H193V230Q193 241 183 235L128 211L73 235Q63 241 63 230Z"/>
+    <path fill="#0b0714" opacity=".24" d="M63 127H193V195Q152 200 128 222Q104 200 63 195Z"/>
+    <path fill="url(#mirk-vigia-plumage)" d="M18 21C61 52 96 25 128 69C160 25 195 52 238 21L227 119C219 193 168 169 128 207C88 169 37 193 29 119Z"/>
+    <path fill="#0b0714" d="M42 65C85 78 102 62 123 115C112 163 54 167 47 112ZM214 65C171 78 154 62 133 115C144 163 202 167 209 112Z"/>
+    <g fill="#f2eef9"><circle cx="87" cy="113" r="17"/><circle cx="169" cy="113" r="17"/></g>
+    <path fill="#0b0714" d="M112 152L128 136L144 152L128 179Z"/>
+  </symbol>
+</svg>
 <div class="ob">
   <div class="ob-top">
-    <span class="brand"><span class="mark" aria-hidden="true">m</span>mirk</span>
-    <div class="steps" role="group" aria-label="Paso 3 de 3">
-      <span class="tick on" aria-hidden="true"></span><span class="tick on" aria-hidden="true"></span><span class="tick on" aria-hidden="true"></span>
-      <span class="stepnum" aria-hidden="true">3 / 3</span>
+    <span class="brand"><svg class="mark" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk-vigia"/></svg>mirk</span>
+    <div class="steps" role="group" aria-label="Paso 2 de 3">
+      <span class="tick on" aria-hidden="true"></span><span class="tick on" aria-hidden="true"></span><span class="tick" aria-hidden="true"></span>
+      <span class="stepnum" aria-hidden="true">2 / 3</span>
     </div>
     <div class="wc">
       <button aria-label="Minimizar" title="Minimizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.75h15"/></svg></button>
-      <button aria-label="Maximizar" title="Maximizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h12q1.5 0 1.5 1.5v12q0 1.5-1.5 1.5H6q-1.5 0-1.5-1.5V6q0-1.5 1.5-1.5Z"/></svg></button>
+      <button aria-label="Restaurar" title="Restaurar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.75 8.25h12v12h-12ZM8.25 5.25v-1.5h12v12h-1.5"/></svg></button>
       <button aria-label="Cerrar en la bandeja" title="Cerrar en la bandeja"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
     </div>
   </div>
@@ -110,30 +123,18 @@ svg{display:block}
     <svg class="art" viewBox="0 0 380 284" aria-hidden="true" focusable="false">
       <defs>
         <radialGradient id="halo"><stop stop-color="var(--brand-mid)" stop-opacity=".16"/><stop offset="1" stop-color="var(--info)" stop-opacity="0"/></radialGradient>
-        <linearGradient id="paper" x2=".85" y2="1"><stop offset="0" stop-color="color-mix(in srgb, var(--fg) 38%, var(--canvas))"/><stop offset="0.52" stop-color="color-mix(in srgb, var(--fg-muted) 33%, var(--canvas))"/><stop offset="1" stop-color="color-mix(in srgb, var(--fg-muted) 19%, var(--canvas))"/></linearGradient>
+        <linearGradient id="pocket" x2=".32" y2="1"><stop offset="0" stop-color="color-mix(in srgb, var(--brand-mid) 44%, var(--canvas))"/><stop offset="0.08" stop-color="color-mix(in srgb, var(--brand-mid) 36%, var(--canvas))"/><stop offset="0.8" stop-color="color-mix(in srgb, var(--fg-muted) 20%, var(--canvas))"/><stop offset="1" stop-color="color-mix(in srgb, var(--info) 22%, var(--canvas))"/></linearGradient>
       </defs>
       <g stroke-linecap="round" stroke-linejoin="round">
         <ellipse cx="190" cy="144" rx="182" ry="132" fill="url(#halo)"/>
         <rect x="21" y="24" width="338" height="236" rx="17" stroke="var(--line-strong)" fill="none"/>
         <path d="M178 30H38q-11 0-11 11v202q0 11 11 11h304q11 0 11-11V41q0-11-11-11H202" stroke="var(--line)" fill="none"/>
-        <path transform="translate(190 30) scale(0.833333)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(79 75) scale(1.16667)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(67 87) scale(0.5)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(310 100) scale(1)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(317 117) scale(0.5)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(81 187) scale(0.666667)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/>
+        <path transform="translate(190 30) scale(0.833333)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(61 68) scale(0.833333)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(294 64) scale(1)" fill="var(--brand)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(309 74) scale(0.5)" fill="var(--info)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/><path transform="translate(47 155) scale(0.5)" fill="var(--fg-muted)" d="M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z"/>
         <ellipse cx="190" cy="229" rx="116" ry="6" fill="var(--canvas)" opacity=".7"/>
-        <g transform="translate(115 64) scale(0.88) rotate(-9 62 83)">
-          <path d="M6 0H95L124 29V159Q124 165 118 165H6Q0 165 0 159V6Q0 0 6 0Z" fill="url(#paper)" stroke="var(--fg-muted)" stroke-width="1.5"/>
-          <path d="M95 0V24Q95 29 100 29H124Z" fill="color-mix(in srgb, var(--fg) 56%, var(--canvas))" stroke="var(--fg)" stroke-width="1"/>
-    
-        </g>
-        <g transform="translate(129 52) scale(1.03) rotate(0 62 83)">
-          <path d="M6 0H95L124 29V159Q124 165 118 165H6Q0 165 0 159V6Q0 0 6 0Z" fill="url(#paper)" stroke="var(--fg-muted)" stroke-width="1.5"/>
-          <path d="M95 0V24Q95 29 100 29H124Z" fill="color-mix(in srgb, var(--fg) 56%, var(--canvas))" stroke="var(--fg)" stroke-width="1"/>
-          <text x="17" y="46" font-size="20" letter-spacing="1.6" font-family="var(--font-sans)" font-weight="600" fill="var(--fg)">PDF</text>
-          <path d="M18 62H106M18 74H91M18 86H104M18 98H78M18 110H96" fill="none" stroke="var(--fg)" stroke-width="2" opacity="0.62"/>
-        </g>
-        <path d="M98 77V58Q98 45 111 45H130M241 45H258Q271 45 271 58V77M98 195V220Q98 233 111 233H132" fill="none" stroke="var(--fg-muted)" stroke-width="2" opacity="1"/>
-        <path d="M97 117H274" fill="none" stroke="var(--brand-mid)" stroke-width="11" opacity="0.16"/>
-        <path d="M97 117H274" fill="none" stroke="var(--brand)" stroke-width="2.4" opacity="1"/>
-        <circle cx="97" cy="117" r="3" fill="var(--brand)"/>
-        <g transform="translate(244 165) scale(1.1)">
+        <path d="M83 181V100Q83 89 94 89H140L156 105H284Q296 105 296 117V181Z" fill="color-mix(in srgb, var(--brand-mid) 21%, var(--canvas))" stroke="var(--brand-mid)" stroke-width="1.8"/>
+        <path d="M134 127V70Q134 62 142 62H199L221 84V127M199 62V84H221" stroke="var(--fg-muted)" stroke-width="1.6" stroke-dasharray="4 6" fill="none"/>
+        <path d="M165 102H189" fill="none" stroke="var(--fg-subtle)" stroke-width="2.5" opacity="1"/>
+        <path d="M95 222Q85 222 83 212L68 142Q66 133 76 133H303Q314 133 312 143L296 212Q294 222 284 222Z" fill="url(#pocket)" stroke="var(--fg-muted)" stroke-width="1.75"/><path d="M72 139H308M92 216H286" fill="none" stroke="var(--fg)" stroke-width="0.75" opacity="0.5"/><path d="M94 205l12-12m-5 12l12-12m-5 12l6-6" fill="none" stroke="var(--fg-muted)" stroke-width="1" opacity="0.72"/><g transform="translate(246 168) scale(1.02)">
           <path d="M28 28L60 60" fill="none" stroke="var(--canvas)" stroke-width="17" opacity="1"/>
           <path d="M28 28L60 60" fill="none" stroke="var(--brand)" stroke-width="12" opacity="1"/>
           <path d="M36 33L60 57" fill="none" stroke="var(--fg)" stroke-width="1.3" opacity="0.72"/>
@@ -141,38 +142,34 @@ svg{display:block}
           <circle r="40" fill="color-mix(in srgb, var(--info) 21%, var(--canvas))" stroke="var(--brand)" stroke-width="4"/>
           <circle r="34" fill="none" stroke="var(--fg-muted)" stroke-opacity=".55"/>
           <path d="M-29-9A30 30 0 0 1-9-29" fill="none" stroke="var(--fg)" stroke-width="2" opacity="0.85"/>
-          <path d="M-20-13H20M-20-1H14M-20 11H2" fill="none" stroke="var(--fg)" stroke-width="3" opacity="0.94"/>
+          <path d="M-14 0H14" fill="none" stroke="var(--fg)" stroke-width="4.6" opacity="1"/>
         </g>
       </g>
     </svg>
   </div>
 
+  <div class="ob-panel">
   <div class="ob-copy">
-    <p class="kicker">El escaneo</p>
-    <h1>Buscando PDF<br>en Lecturas…</h1>
-    <p class="lede">Estamos revisando la carpeta y sus subcarpetas.</p>
+    <p class="kicker">Sin resultados</p>
+    <h1>No encontramos PDF<br>en Revistas</h1>
+    <p class="lede">Buscamos en la carpeta y en todas sus subcarpetas. Probá con otra ubicación.</p>
   </div>
 
   <div class="ob-extra">
-    <div class="scanbox">
-      <div class="scanhead">
-        <span class="st">Recorriendo carpetas</span>
-        <span class="ss"><span class="pulse" aria-hidden="true"></span>En curso</span>
-      </div>
-      <div class="bar" role="progressbar" aria-label="Escaneo en curso"><i aria-hidden="true"></i></div>
-      <p>Al terminar vas a ver cuántos PDF hay.</p>
-    </div>
+    <p class="eyebrow">Resumen del escaneo</p>
     <dl class="summary">
-      <div class="srow"><dt>Carpeta</dt><dd>~/Documentos/Lecturas</dd></div>
+      <div class="srow"><dt>Carpeta</dt><dd>~/Documentos/Revistas</dd></div>
       <div class="srow"><dt>Alcance</dt><dd>Esta carpeta y sus subcarpetas</dd></div>
+      <div class="srow"><dt>Encontró</dt><dd>Ningún PDF</dd></div>
     </dl>
   </div>
 
   <div class="ob-foot">
     <div class="ob-acts">
-      <button class="quiet">Cancelar escaneo</button>
+      <button class="loud">Elegir otra carpeta</button>
     </div>
-    <p class="ob-hint">Si cancelás, podés volver a escanear esta carpeta cuando quieras.</p>
+    <p class="ob-hint">Mirk no modificó nada.</p>
+  </div>
   </div>
 </div>
 </body>
