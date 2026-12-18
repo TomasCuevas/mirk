@@ -3530,7 +3530,7 @@ dependencies = [
 
 [[package]]
 name = "mirk-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mirk-core",
  "mirk-platform",
@@ -3542,25 +3542,25 @@ dependencies = [
 
 [[package]]
 name = "mirk-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "mirk-i18n"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "mirk-library-model"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mirk-i18n",
 ]
 
 [[package]]
 name = "mirk-platform"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "inotify",
  "mirk-core",
@@ -3570,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "mirk-scan"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "lopdf",
  "mirk-core",
@@ -3582,7 +3582,7 @@ dependencies = [
 
 [[package]]
 name = "mirk-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mirk-core",
  "rusqlite",
@@ -3591,7 +3591,7 @@ dependencies = [
 
 [[package]]
 name = "mirk-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "gpui",
@@ -3616,7 +3616,7 @@ dependencies = [
 
 [[package]]
 name = "mirk-ui-model"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mirk-i18n",
  "mirk-library-model",
