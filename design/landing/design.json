@@ -1,0 +1,34 @@
+{
+  "title": "Mirk · Landing",
+  "brief": "Presentar Mirk a quienes leen PDF. Comparar cómo cada propuesta presenta la biblioteca, los hábitos de lectura y el acceso a las descargas.",
+  "artboards": [
+    {
+      "file": "01-entre-paginas.html",
+      "title": "Entre páginas",
+      "tradeoff": "El paisaje nocturno y las tapas ilustradas invitan a explorar antes de explicar las funciones. Prioriza probar la biblioteca sobre la descarga directa.",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "02-el-senalador.html",
+      "title": "El señalador",
+      "tradeoff": "Un libro ilustrado muestra dónde quedó la lectura y lleva directo a los paquetes para Linux. La interfaz completa cede protagonismo a la metáfora del señalador.",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "03-el-hilo.html",
+      "title": "El hilo de tu lectura",
+      "tradeoff": "El paisaje nocturno enmarca la biblioteca y la descarga. Las secciones compactas muestran cómo retomar una lectura de Evince y distinguen lo disponible de lo que viene.",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "04-volver-a-leer.html",
+      "title": "Volver a leer",
+      "tradeoff": "Los títulos y elementos entran una sola vez para no distraer al releer. El paisaje del pie queda fijo; las respuestas y el botón de regreso se animan al interactuar. Con movimiento reducido, los cambios son instantáneos.",
+      "width": 1440,
+      "height": 1000
+    }
+  ]
+}

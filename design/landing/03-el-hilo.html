@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mirk — El hilo de tu lectura</title>
+<style>
+:root {
+  color-scheme:dark;
+  --canvas:#0a0714; --surface:rgba(255,255,255,.035); --surface-1:rgba(255,255,255,.05);
+  --surface-2:rgba(255,255,255,.075); --surface-3:rgba(255,255,255,.11);
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.13); --line-focus:#a9b8f0;
+  --fg:#f2eef9; --fg-muted:#a79fbb; --fg-subtle:#7b7391; --fg-on-loud:#0b0714;
+  --brand:#e6a3c9; --brand-mid:#c47aa8; --brand-mid-soft:rgba(196,122,168,.22);
+  --success:#8fd6b4; --warning:#e0b78d; --info:#a9b8f0; --danger:#e58a95;
+  --font-sans:system-ui,-apple-system,"Segoe UI",sans-serif; --font-display:Georgia,serif;
+  --shadow-modal:0 30px 80px rgba(4,2,10,.55),0 0 0 1px rgba(255,255,255,.1);
+  --pearl:color-mix(in srgb,var(--fg) 68%,var(--brand-mid));
+  --cloth:color-mix(in srgb,var(--info) 23%,var(--canvas));
+  --section:clamp(2.375rem,3.85vw,3.625rem);
+  --fast:120ms; --ease:cubic-bezier(.2,.8,.2,1);
+}
+body {margin:0;background:var(--canvas);color:var(--fg);font:400 1rem/1.55 var(--font-sans);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,figure {margin:0}
+a {color:inherit;text-decoration:none}
+button,input,select {font:inherit;color:inherit;border:none;background:none;padding:0;min-inline-size:0}
+button,select,summary {cursor:pointer}
+:focus-visible {outline:2px solid var(--line-focus);outline-offset:4px}
+svg {display:block;flex:none}
+.icon {inline-size:1.25rem;block-size:1.25rem;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.wrap {inline-size:min(83%,72rem);margin-inline:auto}
+header,nav,.logo,.primary,.open,.tools,.search,.select,.stats,.back,footer {display:flex;align-items:center}
+header,footer {justify-content:space-between;gap:1rem;flex-wrap:wrap}
+header {padding-block:1.25rem;position:relative;z-index:1}
+.logo {font:400 2rem/1 var(--font-display);letter-spacing:-.045em;gap:.625rem;min-block-size:2.75rem}
+.mark {display:grid;place-items:center;background:var(--brand);color:var(--fg-on-loud);inline-size:1.75rem;aspect-ratio:1;font:400 1.25rem/1 var(--font-display);letter-spacing:0;clip-path:polygon(0 0,100% 0,100% 68%,68% 100%,0 100%)}
+nav {gap:clamp(1.25rem,2.5vw,2.5rem);font-size:.875rem;color:var(--fg-muted)}
+nav a,footer a {display:flex;align-items:center;min-block-size:2.75rem}
+nav a:hover,footer a:hover,.back:hover {color:var(--fg);text-decoration:underline;text-underline-offset:5px}
+.open {position:relative;gap:.65rem;padding:.625rem 1.125rem;border-radius:8px;color:var(--fg);font-weight:600;font-size:.875rem;background:linear-gradient(115deg,var(--brand-mid-soft),var(--surface-1)) padding-box,linear-gradient(115deg,var(--brand-mid),var(--line-strong) 60%,var(--info)) border-box;border:1px solid transparent;box-shadow:0 4px 24px var(--brand-mid-soft)}
+.open::before {content:"";position:absolute;inset:0;background:linear-gradient(115deg,var(--brand-mid-soft),var(--surface-1)),var(--canvas);border-radius:7px;z-index:-1}
+.open {isolation:isolate;padding:.5rem 1.125rem .5rem .625rem}
+.open .icon {inline-size:1rem;block-size:1rem;padding:.375rem;background:linear-gradient(120deg,var(--pearl),var(--info));clip-path:polygon(0 0,100% 0,100% 72%,72% 100%,0 100%);color:var(--fg-on-loud);stroke-width:2}
+.open:hover::before {background:var(--cloth)}
+.intro {position:relative;isolation:isolate;display:flow-root;text-align:center;padding:clamp(3rem,4.25vw,4.5rem) 1rem clamp(3rem,4vw,4rem)}
+#night {position:absolute;z-index:-1;inset-inline:0;inset-block-end:-23rem;inline-size:100%;block-size:calc(100% + 29rem);pointer-events:none;mask-image:linear-gradient(to bottom,transparent,var(--canvas) 10%,var(--canvas) 80%,transparent)}
+.moon {position:absolute;inset:18% 12% auto auto;inline-size:clamp(2.25rem,3.25vw,4rem);filter:drop-shadow(0 0 12px var(--fg-muted));fill:var(--fg)}
+@media(max-width:75rem) {
+  #night {object-fit:cover;object-position:35% center}
+  .moon {inset:7% 10% auto auto;inline-size:2rem}
+}
+h1 {font:400 clamp(3rem,1.25rem + 5.55vw,6.75rem)/1.04 var(--font-display);letter-spacing:-.052em;text-wrap:balance}
+h1 em {font-weight:400;letter-spacing:-.055em;color:color-mix(in srgb,var(--fg) 73%,var(--brand-mid))}
+.intro p {max-inline-size:32rem;margin:1.4rem auto 1.875rem;font-size:clamp(1rem,.85rem + .32vw,1.1875rem);line-height:1.55;text-wrap:balance;color:color-mix(in srgb,var(--fg) 80%,var(--fg-muted))}
+.primary {inline-size:fit-content;justify-content:center;gap:.75rem;background:var(--fg);color:var(--fg-on-loud);min-block-size:3.125rem;padding-inline:1.375rem;border-radius:8px;font-size:.9375rem;font-weight:600;margin-inline:auto;box-shadow:0 4px 20px var(--brand-mid-soft)}
+.primary:hover {opacity:.92}
+.primary .icon {inline-size:1.125rem}
+.library {position:relative;max-inline-size:62rem;inline-size:86%;margin-inline:auto;scroll-margin-block:2rem;container:library / inline-size}
+.window {display:grid;grid-template-columns:3.625rem minmax(0,1fr);background:var(--canvas);border-radius:16px;border:1px solid var(--line-strong);box-shadow:var(--shadow-modal),inset 0 1px var(--surface-3)}
+.rail {display:flex;flex-direction:column;align-items:center;border-inline-end:1px solid var(--line);padding-block:1.125rem;gap:1.25rem;color:var(--fg-muted)}
+.rail .mark {inline-size:1.625rem;font-size:1.0625rem;margin-block-end:.875rem}
+.rail .icon:last-child {margin-block-start:auto}
+.current {position:relative;padding:.5625rem;border-radius:6px;background:var(--surface-1);color:var(--fg)}
+.current::before {content:"";position:absolute;inset:20% auto auto -10px;inline-size:2px;block-size:60%;background:var(--brand-mid)}
+.viewport {padding:0 clamp(1rem,3.35cqi,2.25rem) 2rem;min-inline-size:0}
+.chrome {display:flex;justify-content:end;gap:1rem;margin-inline-end:-.75rem;align-items:center;min-block-size:2.75rem;color:var(--fg-muted)}
+.chrome svg {inline-size:1rem}
+.viewport h2 {font:400 2rem/1.12 var(--font-display);letter-spacing:-.025em}
+.count,.author,.stats,figcaption,.note {color:var(--fg-muted);font-size:.8125rem}
+.count {margin-block-start:.275rem}
+.tools {margin-block:1.125rem 1.375rem;gap:.75rem;flex-wrap:wrap}
+.search,.select {position:relative;box-sizing:border-box;gap:.625rem;font-size:.8125rem;padding-inline:.875rem;min-block-size:2.5rem;background:var(--surface);border-radius:6px;border:1px solid var(--line-strong);color:var(--fg-muted)}
+.tools .icon,.back .icon {inline-size:1rem;block-size:1rem}
+.search {flex:1 1 15rem;min-inline-size:0}
+.search input {inline-size:100%;color:var(--fg);min-block-size:2.375rem}
+.search input::placeholder {color:var(--fg-muted);opacity:1}
+.select {padding:0;gap:0}
+.select .icon {position:absolute;inset-inline-start:.75rem;pointer-events:none}
+.select .icon:last-child {inset-inline:auto .625rem;inline-size:.875rem}
+select {appearance:none;color:var(--fg);padding-inline:2.25rem 1.875rem;min-block-size:2.375rem;inline-size:100%}
+option {background:var(--canvas)}
+.select:hover,.search:hover {background:var(--surface-2)}
+.shelf {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1.5rem clamp(.875rem,2.25cqi,1.5rem)}
+.book {text-align:start;align-self:start;min-inline-size:0;border-radius:4px}
+.cover {display:block;inline-size:100%;aspect-ratio:2/3;position:relative;border-radius:2px 4px 4px 2px;overflow:clip;background:var(--surface-2);box-shadow:0 6px 16px rgba(4,2,10,.55)}
+.cover::after {content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--surface-2),transparent 2%,rgba(4,2,10,.55) 4%,var(--surface-3) 6%,transparent 8%);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.cover svg {inline-size:100%;block-size:100%;font-family:var(--font-display)}
+.cover text {text-anchor:middle;fill:currentColor}
+.cover .writer {font:500 9px var(--font-sans);letter-spacing:1.6px}
+.bar {display:block;block-size:2px;background:var(--surface-3);border-radius:4px;margin-block:.625rem .75rem}
+.bar i {display:block;block-size:100%;background:var(--brand-mid)}
+.book strong {display:block;font-size:.875rem;font-weight:500;line-height:1.3}
+.author {display:block;font-size:.75rem;margin-block:.25rem .5rem}
+.stats {font-size:.6875rem;gap:.375rem;font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.stats::before {content:"";inline-size:6px;aspect-ratio:1;border-radius:50%;background:var(--brand-mid)}
+.stats span {margin-inline-start:auto}
+.finished .bar i,.finished .stats::before {background:var(--success)}
+.book:hover strong {text-decoration:underline;text-underline-offset:3px}
+@media(prefers-reduced-motion:no-preference) {
+  .cover {transition:transform var(--fast) var(--ease)}
+  .book:hover .cover {transform:translateY(-3px)}
+}
+.back {min-block-size:2.75rem;gap:.5rem;font-size:.875rem;color:var(--fg-muted)}
+.record {display:grid;grid-template-columns:minmax(7rem,13rem) 1fr;align-items:center;gap:clamp(1.5rem,5cqi,4rem);padding:1.5rem 5% 2rem}
+.record h3 {font:400 2rem/1.1 var(--font-display);margin-block:1rem .5rem}
+.record p {color:var(--fg-muted);font-size:.9375rem;max-inline-size:36ch}
+.record .page {color:var(--fg);margin-block-start:1.5rem}
+.record .bar {max-inline-size:21rem}
+.empty {text-align:center;padding-block:4rem;color:var(--fg-muted)}
+figcaption {text-align:center;margin-block:1.125rem var(--section);text-wrap:balance;line-height:1.65;font-size:.9375rem}
+[hidden] {display:none}
+section {padding-block:var(--section);inline-size:min(84%,62rem);margin-inline:auto;border-block-start:1px solid var(--line-strong)}
+section h2,dialog h2 {font:400 clamp(2.125rem,1.15rem + 2vw,3rem)/1.06 var(--font-display);letter-spacing:-.04em;text-wrap:balance}
+.split {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:6%;align-items:center}
+section p,dialog p {color:var(--fg-muted);text-wrap:pretty;line-height:1.65;font-size:1rem;margin-block-start:1rem}
+.recovery {display:flex;gap:clamp(1.25rem,2.75vw,2.5rem);align-items:center;justify-content:center;padding:1.625rem 1.5rem;border-radius:12px;background:radial-gradient(ellipse at 28% 45%,var(--brand-mid-soft),transparent 65%),var(--surface);border:1px solid var(--line-strong)}
+#recovered-cover {inline-size:28%;max-inline-size:7.75rem;flex:none;transform:rotate(-7deg);box-shadow:var(--shadow-modal)}
+.recovery .progress {flex:1;max-inline-size:15rem}
+.recovery h3 {font:400 1.65rem/1.15 var(--font-display);letter-spacing:-.025em;color:var(--fg)}
+.recovery .author {margin-block:.375rem 1.375rem;font-size:.875rem}
+.recovery .stats {font-size:.8125rem;color:var(--fg)}
+.recovery .stats::before {display:none}
+.recovery .bar i {inline-size:82%}
+.source {display:flex;align-items:center;gap:.375rem;color:var(--fg-muted);font-size:.8125rem}
+.source .icon {inline-size:1rem;color:var(--success)}
+#descargar {position:relative;isolation:isolate;scroll-margin-block:1rem}
+#descargar h2 {margin-block-end:1.25rem}
+#descargar p {font-size:.9375rem;margin-block:0}
+#descargar .available {color:var(--fg);font-weight:500;margin-block-end:.25rem}
+#descargar .soon {margin-block:1.625rem .625rem;font-size:.8125rem}
+.platforms {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1.25rem;font-size:.875rem}
+.platforms span {display:flex;align-items:center;gap:.5rem}
+.platforms svg {inline-size:1.125rem;block-size:1.125rem}
+.package {display:flex;align-items:center;gap:1rem;padding-block:1.125rem}
+.package:not(:last-child) {border-block-end:1px solid var(--line-strong)}
+.package h3 {font-size:1rem;font-weight:500;line-height:1.4}
+.package small {color:var(--fg-muted);font-size:.8125rem}
+.distribution {inline-size:1.875rem;block-size:1.875rem}
+button.action {display:flex;justify-content:center;align-items:center;gap:.625rem;min-block-size:2.75rem;border:1px solid var(--line-strong);background:var(--surface-1);font-size:.875rem;font-weight:500;border-radius:8px;padding-inline:1rem;flex:none;margin-inline-start:auto}
+button.action:hover {background:var(--surface-3)}
+button.action svg {inline-size:1rem}
+#futuro h2 {margin-block-end:2rem}
+.roadmap {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2rem}
+.roadmap h3 {font-size:1rem;font-weight:500;line-height:1.4;margin-block-start:1rem}
+.roadmap p {font-size:.90625rem;margin-block-start:.5rem}
+.roadmap .icon {color:var(--pearl);inline-size:1.625rem;block-size:1.625rem;stroke-width:1.5}
+#preguntas {align-items:start}
+summary {list-style:none;display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-block:1rem;font-weight:500;cursor:pointer}
+summary::-webkit-details-marker {display:none}
+summary::after {content:"+";font-size:1.375rem;font-weight:400;line-height:1;color:var(--fg-muted)}
+details[open] summary::after {content:"−"}
+details:not(:last-child) {border-block-end:1px solid var(--line-strong)}
+details p {padding-block-end:1rem;margin:0;max-inline-size:55ch;font-size:.9375rem}
+dialog {inline-size:min(80%,24rem);padding:1.5rem;border:1px solid var(--line-strong);border-radius:12px;background:var(--canvas);color:var(--fg);box-shadow:var(--shadow-modal)}
+dialog::backdrop {background:rgba(4,2,10,.55)}
+dialog h2 {font-size:2rem}
+dialog p {color:var(--fg-muted);margin-block:1rem 1.5rem}
+dialog .action {min-block-size:2.75rem;font-size:.875rem;margin-inline-start:auto}
+.recovery .progress {margin:0;text-align:start;font-size:1rem;line-height:1.4}
+#dawn {display:block;inline-size:100%;block-size:7rem;object-fit:cover;object-position:center 52%;opacity:.65;mask-image:linear-gradient(transparent,var(--canvas) 70%,transparent)}
+footer {padding-block:1.75rem;border-block-start:1px solid var(--line-strong);font-size:.875rem;color:var(--fg-muted)}
+footer .logo {font-size:1.625rem;color:var(--fg)}
+footer .icon {margin-inline-start:.5rem;inline-size:1rem}
+@container library (width < 49rem) {
+  .shelf {grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:clamp(7rem,35cqi,10rem);overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x proximity;scroll-padding-inline:.375rem;scrollbar-width:thin;scrollbar-color:var(--fg-subtle) transparent;margin-inline:-.375rem;padding:.375rem .375rem .875rem}
+  .book {scroll-snap-align:start}
+  .viewport {padding-block-end:.75rem}
+  .search {flex-basis:100%}
+  .select {flex:1}
+}
+@container library (width < 33rem) {
+  .window {display:block}
+  .rail {display:none}
+  .chrome {margin-inline-end:0}
+  .shelf {grid-auto-columns:clamp(7rem,38cqi,9.5rem)}
+  .tools {gap:.5rem}
+  .select .icon:first-child {display:none}
+  select {padding-inline:.625rem 1.75rem;min-block-size:2.75rem}
+  .record {display:block;padding-inline:0}
+  .record .cover {inline-size:46%;margin:0 auto 1.75rem}
+}
+@media(max-width:48rem) {
+  .wrap,section,.library {inline-size:90%}
+  header {padding-block:1rem}
+  .logo {font-size:1.625rem}
+  nav {display:none}
+  .open {font-size:.8125rem;padding-inline:.5rem .75rem}
+  .intro {padding-block:2.625rem 3rem}
+  #night {object-position:14% center}
+  .moon {inset:3% 12% auto auto;inline-size:1.625rem}
+  h1 {font-size:clamp(2.6rem,1.125rem + 9vw,5rem)}
+  h1 em {display:block}
+  .intro p {max-inline-size:26rem}
+  .split {grid-template-columns:minmax(0,1fr);gap:1.5rem}
+  .roadmap {grid-template-columns:repeat(2,minmax(0,1fr));gap:1.75rem}
+  #dawn {block-size:4rem}
+  footer .note {display:none}
+}
+@media(min-width:48.01rem) and (max-width:62rem) {
+  .wrap,section {inline-size:91%}
+  nav {gap:1rem;font-size:.8125rem}
+  .split {gap:4%;grid-template-columns:4fr 5fr}
+  .distribution {display:none}
+  .package {gap:.5rem}
+  .package h3 {font-size:.9375rem}
+  .package button.action {padding-inline:.625rem}
+}
+@media(max-width:30rem) {
+  .package {flex-wrap:wrap;gap:.75rem}
+  .package .action {inline-size:100%}
+  .recovery {padding:1.25rem .875rem;gap:1rem}
+  .recovery h3 {font-size:1.25rem}
+  .recovery .author {margin-block-end:1rem}
+  .recovery .source,.recovery .stats,.recovery .author {font-size:.75rem}
+  .roadmap {grid-template-columns:1fr;gap:1.375rem}
+  .roadmap article {display:grid;grid-template-columns:1.625rem 1fr;column-gap:1.125rem}
+  .roadmap h3 {margin:0}
+  .roadmap p {grid-column:2;margin-block-start:.25rem}
+}
+</style>
+</head>
+<body id="arriba">
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <path id="arrow" d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/>
+    <path id="chevron" d="m5 9 7 7 7-7"/>
+    <path id="shelves" d="M2 4h4v16H2ZM9 4h3.5v16H9ZM15.5 5l3.5-1 3 15-3.5 1ZM2 15.5h4"/>
+    <g id="sliders"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></g>
+  </defs>
+</svg>
+<header class="wrap">
+  <a class="logo" href="#arriba"><span class="mark" aria-hidden="true">m</span>mirk</a>
+  <nav aria-label="Principal">
+    <a href="#biblioteca">Biblioteca</a><a href="#lectura">Lectura</a><a href="#futuro">Lo que viene</a><a href="#preguntas">Preguntas frecuentes</a>
+  </nav>
+  <a class="open" href="#descargar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>Descargar</a>
+</header>
+<main>
+  <div class="intro">
+    <canvas id="night" width="1920" height="1100" aria-hidden="true"></canvas>
+    <svg class="moon" viewBox="0 0 64 64" aria-hidden="true"><path d="M59 42A29 29 0 1 1 24 4a27 27 0 0 0 35 38"/></svg>
+    <h1>Seguí <em>donde dejaste.</em></h1>
+    <p>Mirk reúne tus PDF en una biblioteca y recuerda la última página que leíste en cada libro.</p>
+    <a class="primary" href="#descargar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>Descargar Mirk</a>
+  </div>
+  <figure class="library" id="biblioteca" aria-label="Biblioteca de ejemplo" tabindex="-1">
+    <div class="window">
+      <div class="rail" aria-hidden="true">
+        <span class="mark">m</span>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5"/></svg>
+        <span class="current"><svg class="icon" viewBox="0 0 24 24"><use href="#shelves"/></svg></span>
+        <svg class="icon" viewBox="0 0 24 24"><use href="#sliders"/></svg>
+      </div>
+      <div class="viewport">
+        <div class="chrome" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><svg class="icon" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg><svg class="icon" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></div>
+        <div id="list">
+          <h2>Biblioteca</h2>
+          <p class="count" role="status"></p>
+          <div class="tools" role="search" aria-label="Filtrar la biblioteca">
+            <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l5 5"/></svg><input type="search" aria-label="Buscar título o autor" placeholder="Buscar título o autor"></label>
+            <label class="select"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#sliders"/></svg><select aria-label="Estado de lectura" id="state"><option value="all">Todos</option><option value="reading">En curso</option><option value="done">Terminados</option></select><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#chevron"/></svg></label>
+            <label class="select"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m-3-3 3 3 3-3M16 19V5m-3 3 3-3 3 3"/></svg><select aria-label="Orden" id="sort"><option value="recent">Recientes</option><option value="title">Título</option><option value="progress">Progreso</option></select><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#chevron"/></svg></label>
+          </div>
+          <div class="shelf" role="group" aria-label="Libros de ejemplo"></div>
+          <p class="empty" hidden>No hay coincidencias. Probá con otro título o cambiá el filtro.</p>
+        </div>
+        <div id="detail" hidden><button class="back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg>Volver a la biblioteca</button><div class="record"></div></div>
+      </div>
+    </div>
+    <figcaption>Elegí tus carpetas. Mirk reúne los PDF que hay dentro, sin mover ni modificar tus archivos.</figcaption>
+  </figure>
+  <section class="split" id="lectura">
+    <div><h2>Cambiá de lector, no de página.</h2><p>¿Ya ibas por la página 79 en Evince? Si el visor guardó tu avance, Mirk puede recuperarlo para que sigas leyendo desde ahí.</p></div>
+    <figure class="recovery">
+      <div id="recovered-cover"></div>
+      <figcaption class="progress">
+        <h3>Noches blancas</h3><span class="author">Fiódor Dostoyevski</span>
+        <span class="stats">Página 79 de 96<span>82 %</span></span><span class="bar"><i></i></span>
+        <span class="source"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Progreso de Evince</span>
+      </figcaption>
+    </figure>
+  </section>
+  <section class="split" id="descargar">
+    <div>
+      <h2>Descargá Mirk.</h2>
+      <p class="available">Disponible para Linux de 64 bits</p>
+      <p>Elegí el paquete para tu distribución.</p>
+      <p class="soon">Próximamente</p>
+      <div class="platforms">
+        <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M1 3.5 10 2.2V11H1ZM12 2l11-1.5V11H12ZM1 13h9v8.8l-9-1.3ZM12 13h11v10.5L12 22Z"/></svg>Windows</span>
+        <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.6 1c0 2.3-1.8 4.7-4.5 4.7C12.1 3.3 14.3 1 16.6 1ZM20.8 8.6c-4.2 2.5-3.4 7.4.6 9-1.1 2.8-2.9 5.6-5 5.5-1.4-.1-2.2-1-4.2-1-1.7 0-2.7 1-4.1 1C5 23.1.6 14.6 3.6 9.3 5.4 6 8.3 5.7 10 6.2c1.4.5 2.2.9 2.7.9 1.1 0 2.6-1.3 4.6-1 1.6.2 2.7 1 3.5 2.5Z"/></svg>macOS</span>
+        <span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M11 19h2"/></svg>App móvil</span>
+      </div>
+    </div>
+    <div>
+      <div class="package">
+        <svg class="distribution" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="16" cy="16" r="10" stroke-width="4"/><g fill="currentColor" stroke="var(--canvas)" stroke-width="2"><circle cx="4" cy="16" r="4.5"/><circle cx="22" cy="5.6" r="4.5"/><circle cx="22" cy="26.4" r="4.5"/></g><path d="M23 16h6M9 5l4 7M9 27l4-7" stroke="var(--canvas)" stroke-width="2"/></svg>
+        <div><h3>Ubuntu y Debian</h3><small>También Linux Mint</small></div>
+        <button class="action outline" data-extension=".deb"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>Descargar .deb</button>
+      </div>
+      <div class="package">
+        <svg class="distribution" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M3 16a13 13 0 1 1 13 13H3Z"/><path d="M23 9q-7-3-7 4v7a4 4 0 1 1-4-4h8"/></svg>
+        <div><h3>Fedora</h3><small>Paquete RPM</small></div>
+        <button class="action outline" data-extension=".rpm"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>Descargar .rpm</button>
+      </div>
+      <div class="package">
+        <svg class="distribution" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l13-7 13 7v14l-13 7-13-7zM3 9l13 7 13-7M16 16v14M10 5l13 7"/></svg>
+        <div><h3>Otras distribuciones</h3><small>Archivo portátil</small></div>
+        <button class="action outline" data-extension=".AppImage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>Descargar AppImage</button>
+      </div>
+    </div>
+  </section>
+  <section id="futuro">
+    <h2>Lo que viene en Mirk.</h2>
+    <div class="roadmap">
+      <article><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9a6.5 6.5 0 1 1 13 0c0 5.5 2.5 6 2.5 8H3c0-2 2.5-2.5 2.5-8ZM10 20a2.2 2.2 0 0 0 4 0M2 8q0-3 2-5M22 8q0-3-2-5"/></svg><h3>Recordatorios</h3><p>Elegí a qué hora recibir una notificación para volver a leer.</p></article>
+      <article><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 17v-2m5 2v-4m5 4v-1"/></svg><h3>Historial por día</h3><p>Volvé a cualquier fecha para ver qué libros leíste ese día.</p></article>
+      <article><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1Z"/></svg><h3>Calificaciones</h3><p>Puntuá tus lecturas para recordar cuáles recomendarías.</p></article>
+      <article><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M11 19h2M9 2v8l3-2 3 2V2"/></svg><h3>App móvil</h3><p>Llevá tus libros en el celular para leer también fuera de casa.</p></article>
+    </div>
+  </section>
+  <section class="split" id="preguntas">
+    <h2>Preguntas frecuentes</h2>
+    <div>
+      <details><summary>¿Mirk modifica mis PDF?</summary><p>No. Mirk lee los documentos de las carpetas que elegís y guarda el progreso por separado. No mueve ni reescribe tus archivos.</p></details>
+      <details><summary>¿Tengo que cambiar de lector?</summary><p>Podés seguir usando tu visor. Si es compatible y deja un registro de lectura, Mirk intenta recuperarlo. En el lector integrado, el avance se guarda página por página.</p></details>
+      <details><summary>¿Y si la página no es la correcta?</summary><p>Podés corregirla a mano en la ficha del documento. Mirk distingue el progreso que cargaste vos del que obtuvo de un lector.</p></details>
+      <details><summary>¿Puedo usarlo con otros formatos?</summary><p>Por ahora, Mirk solo incluye archivos PDF. Los demás archivos de la carpeta quedan fuera de la biblioteca.</p></details>
+    </div>
+  </section>
+  <canvas id="dawn" width="1440" height="825" aria-hidden="true"></canvas>
+</main>
+<footer class="wrap"><a class="logo" href="#arriba"><span class="mark" aria-hidden="true">m</span>mirk</a><span class="note">Lector y biblioteca de PDF para Linux</span><a href="#arriba">Volver arriba <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V4m-7 7 7-7 7 7"/></svg></a></footer>
+<dialog aria-labelledby="package-title">
+  <h2 id="package-title"></h2>
+  <p>Elegiste <strong id="format"></strong> para Linux de 64 bits. Esta vista previa no descarga archivos.</p>
+  <form method="dialog"><button class="action">Entendido</button></form>
+</dialog>
+<script>
+// Static illustration. All tints come from the interface palette.
+const tokens = getComputedStyle(document.documentElement);
+const color = name => tokens.getPropertyValue('--'+name).trim();
+const ink = color('canvas'), paper = color('fg'), rose = color('brand-mid'), blue = color('info');
+function randomStream(seed) {
+  return () => ((seed = Math.imul(1664525,seed) + 1013904223 >>> 0) / 4294967296);
+}
+function landscape() {
+  const canvas = document.querySelector('#night');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const random = randomStream(287);
+  const w = canvas.width, h = canvas.height;
+  const tint = (hex,opacity) => hex + Math.round(255*opacity).toString(16).padStart(2,'0');
+  const sky = ctx.createLinearGradient(0,0,0,h);
+  ctx.fillStyle = ink; ctx.fillRect(0,0,w,h);
+  for (const [y,c,a] of [[0,blue,0],[.18,blue,.06],[.32,blue,.22],[.46,rose,.54],[.58,rose,.94],[.7,ink,1]]) sky.addColorStop(y,tint(c,a));
+  ctx.fillStyle = sky; ctx.fillRect(0,0,w,h);
+  function glow(x,y,rx,ry,c,a) {
+    ctx.save(); ctx.translate(x,y); ctx.scale(rx,ry);
+    const wash = ctx.createRadialGradient(0,0,0,0,0,1);
+    wash.addColorStop(0,tint(c,a)); wash.addColorStop(1,tint(c,0));
+    ctx.fillStyle = wash; ctx.fillRect(-1,-1,2,2); ctx.restore();
+  }
+  glow(280,524,650,320,rose,.38); glow(1590,510,690,340,rose,.42);
+  glow(200,555,580,150,color('warning'),.42); glow(1640,544,545,175,color('warning'),.38);
+  glow(954,346,698,408,ink,.92);
+  for(let i=0;i<1250;i++) {
+    const x=random()*w, y=random()*515, radius=.3+Math.pow(random(),6)*1.55;
+    ctx.fillStyle=tint(paper,(.15+random()*.78)*(Math.abs(x-960)<470 ? .45 : 1));
+    ctx.beginPath();ctx.arc(x,y,radius,0,2*Math.PI);ctx.fill();
+    if (radius>1.76) glow(x,y,8,8,paper,.32);
+  }
+  // The last streaks of daylight.
+  for (let i=0;i<110;i++) {
+    const x=random()*w, y=343+random()*199;
+    if (Math.abs(x-960)>390) glow(x,y,40+random()*210,1+random()*5,paper,.025+random()*.075);
+  }
+  // Subdivide a skyline into steep ridges, then add smaller outcrops.
+  function ridge(points,shade,trees) {
+    const heights = new Float32Array(w+1);
+    function subdivide(x,y,u,v,noise) {
+      if (u-x<=1) {heights[x]=y;heights[u]=v;return}
+      const mid=(x+u)>>1, z=(y+v)/2+(random()-.5)*noise;
+      subdivide(x,y,mid,z,noise*.59);subdivide(mid,z,u,v,noise*.59);
+    }
+    for (let i=1;i<points.length;i++) subdivide(...points[i-1],...points[i],Math.min(64,(points[i][0]-points[i-1][0])*.39));
+    ctx.fillStyle=tint(ink,shade);ctx.beginPath();ctx.moveTo(0,h);
+    for(let x=0;x<=w;x++) ctx.lineTo(x,heights[x]);
+    ctx.lineTo(w,h);ctx.fill();
+    if (!trees) return;
+    ctx.beginPath();
+    for (let x=0;x<w;x+=1+random()*trees*.085) {
+      const base=heights[Math.floor(x)]+6, size=trees*(.22+random()**2*.94);
+      const tip=base-size;
+      ctx.moveTo(x,tip);ctx.lineTo(x+size*.014,base);ctx.lineTo(x-size*.014,base);
+      for(let j=1;j<=16;j++) {
+        const y=tip+size*j/17, spread=size*(.012+j*.009)*(.55+random()*.65);
+        ctx.moveTo(x,y-size*.12);ctx.lineTo(x+spread,y);ctx.lineTo(x,y-size*.036);ctx.lineTo(x-spread,y+random()*size*.03);
+      }
+    }
+    ctx.fill();
+  }
+  ridge([[0,454],[131,509],[280,442],[343,480],[410,469],[585,559],[785,532],[1035,627],[1275,543],[1345,560],[1510,464],[1580,501],[1740,424],[1920,505]],.34,0);
+  ridge([[0,545],[154,492],[216,519],[298,498],[558,605],[634,576],[965,648],[1350,613],[1510,548],[1615,577],[1810,483],[1920,463]],.43,0);
+  ridge([[0,490],[160,570],[334,622],[436,591],[695,699],[1160,747],[1530,628],[1740,560],[1830,566],[1920,508]],.57,16);
+  ridge([[0,557],[158,645],[258,638],[620,740],[1070,830],[1460,729],[1720,619],[1920,562]],.72,38);
+  ridge([[0,635],[245,728],[630,895],[1240,946],[1630,789],[1920,644]],.9,94);
+  ridge([[0,812],[362,942],[1400,1090],[1690,889],[1920,778]],1,206);
+  const grain=ctx.getImageData(0,0,w,h);
+  for(let i=0;i<grain.data.length;i+=4) {
+    const n=(random()-.5)*Math.min(22,grain.data[i]*.3);
+    for(let j=0;j<3;j++) grain.data[i+j]+=n;
+  }
+  ctx.putImageData(grain,0,0);
+  document.querySelector('#dawn').getContext('2d')?.drawImage(canvas,0,0,1440,825);
+}
+landscape();
+</script>
+<script>
+// Five original jacket illustrations for the sample books, not app chrome.
+const repeat = (n,draw) => Array.from({length:n},(_,i)=>draw(i)).join('');
+const warm = color('warning'), green = color('success'), red = color('danger');
+function jacket(background,foreground,art) {
+  return `<span class="cover" aria-hidden="true"><svg viewBox="0 0 200 300" color="${foreground}"><rect width="200" height="300" fill="${background}"/>${art}</svg></span>`;
+}
+const beetle = `<g stroke="${ink}" fill="none" stroke-linecap="round">
+  <path d="M-4-51Q-15-79-45-84M-16-25-37-46-43-70-63-85M-19-4-49-17-56-36-73-42M-17 21-40 38-52 63-74 68" stroke-width="2"/>
+  <path d="M-8-28-37-46-43-71M-15-3-49-17-56-37M-12 19-40 38-52 63" stroke-width="5"/>
+  <path fill="${ink}" d="M0-56Q-17-56-17-37Q-29-31-29-17Q-42 44 0 58Z"/>
+  ${repeat(11,i=>`<path d="M${-3-i*2.1}-15 Q${-4-i*3.6} 26 -4 ${51-i*.75}" stroke="${warm}" opacity=".72" stroke-width=".75"/>`)}
+  <path d="M-25-19Q-14-23 0-20M-15-37Q-5-34 0-35" stroke="${warm}"/></g>`;
+const kafka = jacket(`color-mix(in srgb,${red} 54%,${warm})`,ink,`
+  <text y="28" x="103" class="writer">FRANZ KAFKA</text><text y="61" x="103" font-size="21">La metamorfosis</text>
+  <g transform="translate(105 177) rotate(23)">${beetle}<g transform="scale(-1 1)">${beetle}</g></g>
+  <path d="M21 272h158M21 276h158" stroke="${ink}"/>`);
+const rng = randomStream(782);
+const nights = jacket(`color-mix(in srgb,${ink} 65%,${blue})`,paper,`
+  ${repeat(90,()=>`<circle cx="${rng()*200}" cy="${rng()*215}" r="${rng()*.85}" fill="${paper}"/>`)}
+  <text x="103" y="29" class="writer">FIÓDOR DOSTOYEVSKI</text>
+  <text x="102" y="71" font-size="39">Noches</text><text x="102" y="105" font-size="39" font-style="italic">blancas</text>
+  <circle cx="115" cy="186" r="57" fill="${paper}"/>
+  <g fill="${ink}"><path d="M0 189l37 18v-23q13-30 26 0v27h58v-19h15v20l64-19v107H0zM47 175l3-33 3 33M125 194l4-58 4 58"/>
+  ${repeat(22,i=>`<rect x="${i*10}" y="${197+rng()*18}" width="13" height="30"/>`)}
+  ${repeat(56,()=>`<rect x="${rng()*200}" y="${213+rng()*15}" width="2" height="3" fill="${warm}"/>`)}
+  ${repeat(72,i=>`<rect x="${42+rng()*88}" y="${234+i*.93}" width="${rng()*50}" height=".8" opacity="${rng()}" fill="${blue}"/>`)}
+  <path d="M0 205v95h66l-49-95M200 205v95h-39l31-95"/></g>`);
+const leaf = `color-mix(in srgb,${ink} 67%,${green})`;
+function sprig() {
+  return `<path d="M0 0Q21-40 0-90" stroke="${leaf}" fill="none" stroke-width="1.8"/>`+
+    repeat(9,i=>`<g transform="translate(${10*Math.sin(i*.35)} ${-i*9-7}) rotate(${i%2?48:-58})"><path d="M0 0Q-11-10 0-25Q9-10 0 0" fill="${leaf}"/><path d="M0 0v-21" stroke="${green}" stroke-width=".6"/></g>`)+
+    `<g transform="translate(0 -92)">${repeat(7,i=>`<ellipse transform="rotate(${i*51})" cy="-8" rx="5" ry="9" fill="${rose}"/>`)}<circle r="5" fill="${warm}"/></g>`;
+}
+const garden = jacket(`color-mix(in srgb,${paper} 65%,${warm})`,leaf,`
+  <g>${repeat(8,i=>`<g transform="translate(${i%2?194:10} ${[96,96,198,198,300,300,275,275][i]}) rotate(${i%2?-14:14})">${sprig()}</g>`)}</g>
+  <g transform="translate(101 325) rotate(-29)">${sprig()}</g><g transform="translate(103 325) rotate(29)">${sprig()}</g>
+  <g transform="translate(100 -31) rotate(141)">${sprig()}</g><g transform="translate(107 -31) rotate(219)">${sprig()}</g>
+  <text x="104" y="91" class="writer">F. H. BURNETT</text><g font-size="36" font-style="italic"><text x="102" y="131">El</text><text x="102" y="164">jardín</text><text x="102" y="196">secreto</text></g>`);
+const sea = `color-mix(in srgb,${blue} 51%,${green})`;
+const whale = jacket(sea,ink,`
+  <text x="103" y="30" class="writer">HERMAN MELVILLE</text><text x="103" y="79" font-size="37" letter-spacing="-2">Moby Dick</text>
+  <circle cx="145" cy="135" r="32" fill="${paper}"/>
+  <path fill="${ink}" d="M67 252Q126 166 68 158Q27 153 15 123Q44 115 97 139Q132 102 180 102Q172 122 131 146Q101 164 144 243Z"/>
+  ${repeat(16,i=>`<path d="M${25+i*3} 129 Q${60+i*3} 155 100 151Q${96+i} 172 ${85+i*3} 215" stroke="${sea}" stroke-width=".6" fill="none" opacity=".65"/>`)}
+  ${repeat(28,i=>`<path transform="translate(${-rng()*95} ${189+i*4.2})" d="M0 4q17-12 34 0t34 0t34 0t34 0t34 0t34 0t34 0t34 0t34 0v120H0Z" fill="${ink}" stroke="${sea}" stroke-width="1.6"/>`)} `);
+const blood = `color-mix(in srgb,${red} 77%,${ink})`;
+const castle = jacket(ink,blood,`
+  <text x="103" y="31" class="writer">BRAM STOKER</text><text x="103" y="81" font-size="47" letter-spacing="-2">Drácula</text>
+  <circle cx="103" cy="198" r="78" fill="${blood}"/>
+  <path fill="${ink}" d="M0 185l53 56 15-28 14-4v-36l-5 2 12-38 10 36-5-2v19l10-7v-29l-3 3 10-48 10 48-4-3v37l9 6v-22l-3 3 8-28 8 28-3-3v41l14 13 50-41v112H0Z"/>
+  ${repeat(12,i=>`<path d="M0 0Q8-6 13 1Q19-7 26 0Q16-2 13 6Q11-1 0 0" fill="${ink}" transform="translate(${34+rng()*42} ${128+rng()*69}) scale(${rng()*.57+.24}) rotate(-20)"/>`)}
+  <path d="M89 180v9m22-23v7m0 9v8m20-3v7m-20 10v9" stroke="${warm}" stroke-width="2"/>`);
+const books = [
+  {title:'La metamorfosis',author:'Franz Kafka',art:kafka,page:48,total:112,source:'Mirk guardó esta página mientras leías en el lector integrado.'},
+  {title:'Noches blancas',author:'Fiódor Dostoyevski',art:nights,page:79,total:96,source:'Evince registró esta página la última vez que abriste el PDF con ese visor.'},
+  {title:'El jardín secreto',author:'Frances Hodgson Burnett',art:garden,page:65,total:320,source:'Cargaste esta página a mano en la ficha del libro.'},
+  {title:'Moby Dick',author:'Herman Melville',art:whale,page:402,total:624,source:'Mirk guardó esta página mientras leías en el lector integrado.'},
+  {title:'Drácula',author:'Bram Stoker',art:castle,page:418,total:418,source:'Llegaste a la última página en el lector de Mirk.'}
+];
+const $ = selector => document.querySelector(selector);
+const fold = text => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'');
+function showLibrary() {
+  const query = fold($('input').value.trim());
+  const state = $('#state').value;
+  const matches = books.filter(book => fold(`${book.title} ${book.author}`).includes(query) &&
+    (state==='all' || (state==='done')===(book.page===book.total)));
+  if ($('#sort').value==='title') matches.sort((a,b)=>a.title.localeCompare(b.title,'es'));
+  if ($('#sort').value==='progress') matches.sort((a,b)=>b.page/b.total-a.page/a.total);
+  const done = matches.filter(book=>book.page===book.total).length;
+  $('.count').textContent = `${matches.length} documento${matches.length===1?'':'s'} · ${matches.length-done} en curso · ${done} terminado${done===1?'':'s'}`;
+  $('.empty').hidden = matches.length>0;
+  $('.shelf').replaceChildren();
+  for (const book of matches) {
+    const percent = Math.round(100*book.page/book.total);
+    const bar = `<span class="bar"><i style="inline-size:${percent}%"></i></span>`;
+    const button = document.createElement('button');
+    button.className = book.page===book.total?'book finished':'book';
+    button.innerHTML = `${book.art}${bar}<strong>${book.title}</strong><span class="author">${book.author}</span><span class="stats">${percent} % <span>${book.total} págs.</span></span>`;
+    button.onclick = () => {
+      $('#list').hidden=true;
+      $('#detail').hidden=false;
+      $('.record').innerHTML = `${book.art}<div class="${book.page===book.total?'finished':''}"><p>Progreso de lectura</p><h3>${book.title}</h3><p>${book.author}</p><p class="page">Página ${book.page} de ${book.total} · ${percent} %</p>${bar}<p>${book.source}</p></div>`;
+      $('.back').focus();
+      if ($('#biblioteca').getBoundingClientRect().top < 0) $('#biblioteca').scrollIntoView();
+      $('.back').onclick = () => {$('#list').hidden=false;$('#detail').hidden=true;button.focus()};
+    };
+    $('.shelf').append(button);
+  }
+}
+$('.tools').addEventListener('input',showLibrary);
+showLibrary();
+$('#recovered-cover').innerHTML = nights;
+const preview=document.querySelector('dialog');
+for (const button of document.querySelectorAll('.package button')) {
+  button.addEventListener('click',()=>{
+    document.querySelector('#package-title').textContent=button.closest('.package').querySelector('h3').textContent;
+    document.querySelector('#format').textContent=button.dataset.extension;
+    preview.showModal();
+  });
+}
+</script>
+</body>
+</html>
