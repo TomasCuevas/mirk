@@ -3,8 +3,9 @@
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The cover stored in a PDF's Mirk-owned Info keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,36 +64,50 @@ pub fn read_file_metadata(path: &Path) -> Result<FileMetadata, FileWriteError> {
 
 /// Writes `/Info` title, author and Mirk cover keys atomically into `path`.
 pub fn write_file_metadata(path: &Path, metadata: &FileMetadata) -> Result<(), FileWriteError> {
-    let original_bytes = std::fs::read(path).map_err(FileWriteError::Io)?;
-    let mut document = lopdf::Document::load_mem(&original_bytes).map_err(map_parse_error)?;
+    let entry_sha256 = sha256_file(path)?;
+    let permissions = std::fs::metadata(path).map_err(FileWriteError::Io)?.permissions();
+    let mut document = lopdf::Document::load(path).map_err(map_parse_error)?;
     if document.is_encrypted() {
         return Err(FileWriteError::Encrypted);
     }
-    if contains_signature_marker(&original_bytes) {
+    if has_active_signature(&document) {
         return Err(FileWriteError::Signed);
     }
     apply_metadata(&mut document, metadata);
 
-    let temp_path = sibling_temp_path(path)?;
-    if let Err(error) = write_temp_file(&mut document, &temp_path) {
+    let (temp_path, mut temp_file) = create_temp_file(path)?;
+    let written = document.save_to(&mut temp_file).map_err(FileWriteError::Io)
+        .and_then(|_| temp_file.sync_all().map_err(FileWriteError::Io));
+    drop(temp_file);
+    let committed = written
+        .and_then(|_| verify_temp_file(&temp_path, metadata))
+        .and_then(|_| std::fs::set_permissions(&temp_path, permissions).map_err(FileWriteError::Io))
+        .and_then(|_| match sha256_file(path)? {
+            current if current == entry_sha256 => Ok(()),
+            _ => Err(FileWriteError::Io(io::Error::other("the PDF changed outside Mirk during the write"))),
+        })
+        .and_then(|_| std::fs::rename(&temp_path, path).map_err(FileWriteError::Io));
+    if committed.is_err() {
         let _ = std::fs::remove_file(&temp_path);
-        return Err(error);
     }
-    if let Err(error) = verify_temp_file(&temp_path, metadata) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(&temp_path, path) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(FileWriteError::Io(error));
-    }
+    committed?;
+    sync_parent_directory(path);
     Ok(())
 }
 
-/// Returns the lowercase hex SHA-256 digest of the bytes in `path`.
+/// Returns the lowercase hex SHA-256 digest of the bytes in `path`, streamed in chunks.
 pub fn sha256_file(path: &Path) -> Result<String, FileWriteError> {
-    let bytes = std::fs::read(path).map_err(FileWriteError::Io)?;
-    let digest = Sha256::digest(&bytes);
+    let mut file = File::open(path).map_err(FileWriteError::Io)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(FileWriteError::Io)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
     const LOWER_HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(64);
     for byte in digest {
@@ -118,9 +133,9 @@ fn metadata_from_document(document: &lopdf::Document) -> FileMetadata {
         };
     };
     FileMetadata {
-        title: read_text(info, b"Title"),
-        author: read_text(info, b"Author"),
-        cover: read_cover(info),
+        title: read_text(document, info, b"Title"),
+        author: read_text(document, info, b"Author"),
+        cover: read_cover(document, info),
     }
 }
 
@@ -130,24 +145,23 @@ fn info_dictionary(document: &lopdf::Document) -> Option<&lopdf::Dictionary> {
     resolved.as_dict().ok()
 }
 
-fn read_text(info: &lopdf::Dictionary, key: &[u8]) -> Option<String> {
-    info.get(key)
-        .ok()
-        .and_then(|object| lopdf::decode_text_string(object).ok())
+fn read_text(document: &lopdf::Document, info: &lopdf::Dictionary, key: &[u8]) -> Option<String> {
+    let (_, resolved) = document.dereference(info.get(key).ok()?).ok()?;
+    lopdf::decode_text_string(resolved).ok()
 }
 
-fn read_cover(info: &lopdf::Dictionary) -> Option<MirkCover> {
-    let image = read_text(info, b"MirkCoverSource")
+fn read_cover(document: &lopdf::Document, info: &lopdf::Dictionary) -> Option<MirkCover> {
+    let image = read_text(document, info, b"MirkCoverSource")
         .filter(|source| source == "image")
-        .and_then(|_| read_text(info, b"MirkCoverImage"))
+        .and_then(|_| read_text(document, info, b"MirkCoverImage"))
         .map(|data_url| MirkCover::Image { data_url });
     if image.is_some() {
         return image;
     }
-    info.get(b"MirkCoverPage")
-        .ok()
-        .and_then(cover_page_from_object)
-        .map(MirkCover::Page)
+    info.get(b"MirkCoverPage").ok().and_then(|object| {
+        let (_, resolved) = document.dereference(object).ok()?;
+        cover_page_from_object(resolved)
+    }).map(MirkCover::Page)
 }
 
 fn cover_page_from_object(object: &lopdf::Object) -> Option<u32> {
@@ -160,9 +174,20 @@ fn cover_page_from_object(object: &lopdf::Object) -> Option<u32> {
     }
 }
 
-fn contains_signature_marker(bytes: &[u8]) -> bool {
-    let marker = b"/ByteRange";
-    bytes.windows(marker.len()).any(|window| window == marker)
+/// Whether the parsed document holds an active signature dictionary (parsed objects, so compressed
+/// object streams and hex-escaped names are covered and payload text is not mistaken for one).
+fn has_active_signature(document: &lopdf::Document) -> bool {
+    document.objects.values().any(|object| {
+        let dictionary = match object {
+            lopdf::Object::Dictionary(dictionary) => dictionary,
+            lopdf::Object::Stream(stream) => &stream.dict,
+            _ => return false,
+        };
+        dictionary.has(b"ByteRange")
+            || [b"Type".as_slice(), b"FT".as_slice()].iter().any(|key| {
+                matches!(dictionary.get(key), Ok(lopdf::Object::Name(name)) if name == b"Sig")
+            })
+    })
 }
 
 fn apply_metadata(document: &mut lopdf::Document, metadata: &FileMetadata) {
@@ -213,27 +238,48 @@ fn set_or_remove_text(info: &mut lopdf::Dictionary, key: &[u8], value: Option<&s
     }
 }
 
-fn sibling_temp_path(path: &Path) -> Result<PathBuf, FileWriteError> {
-    let file_name = path.file_name().ok_or_else(|| {
-        FileWriteError::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the PDF path has no file name",
-        ))
-    })?;
-    let mut temp_name = file_name.to_os_string();
-    temp_name.push(".mirk-tmp");
-    Ok(path.with_file_name(temp_name))
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
 
-fn write_temp_file(
-    document: &mut lopdf::Document,
-    temp_path: &Path,
-) -> Result<(), FileWriteError> {
-    let mut file = File::create(temp_path).map_err(FileWriteError::Io)?;
-    document.save_to(&mut file).map_err(FileWriteError::Io)?;
-    file.flush().map_err(FileWriteError::Io)?;
-    Ok(())
+/// Creates a fresh, exclusive sibling temp file: unique name, `create_new` (no symlink following).
+fn create_temp_file(path: &Path) -> Result<(PathBuf, File), FileWriteError> {
+    let file_name = path.file_name().ok_or_else(|| {
+        FileWriteError::Io(io::Error::new(io::ErrorKind::InvalidInput, "the PDF path has no file name"))
+    })?;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..32 {
+        let mut temp_name = file_name.to_os_string();
+        temp_name.push(format!(".mirk-tmp-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let candidate = parent_directory(path).join(temp_name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(FileWriteError::Io(error)),
+        }
+    }
+    Err(FileWriteError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "could not create a unique temporary file next to the PDF")))
 }
+
+/// Flushes the parent directory entry so the rename survives power loss (Unix, best effort).
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) {
+    if let Ok(directory) = File::open(parent_directory(path)) {
+        let _ = directory.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent_directory(_path: &Path) {}
 
 fn verify_temp_file(temp_path: &Path, metadata: &FileMetadata) -> Result<(), FileWriteError> {
     lopdf::Document::load(temp_path).map_err(map_parse_error)?;
