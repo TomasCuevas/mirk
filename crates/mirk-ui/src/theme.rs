@@ -24,6 +24,10 @@ pub fn illustration(bytes: &'static [u8]) -> gpui::Img {
     )))
 }
 
+/// The multicolour Vigía mark (the chosen icon: an owl whose open book wings end in a bookmark
+/// tail). It is an SVG image rather than a mask, because it carries its own palette.
+pub const BRAND_MARK: &[u8] = include_bytes!("../assets/brand-mark.svg");
+
 /// The canvas: the wallpaper's near-black indigo.
 pub const CANVAS: u32 = 0x0a0714;
 
