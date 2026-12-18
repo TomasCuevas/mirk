@@ -28,7 +28,7 @@ fn icon_for(screen: Screen) -> &'static [u8] {
     }
 }
 
-/// The brand mark at the rail's top: the brand surface with the display-face `m`.
+/// The brand mark at the rail's top: Vigía, the owl that is a bookmark.
 fn brand_mark() -> impl IntoElement {
     div()
         .flex()
@@ -37,13 +37,11 @@ fn brand_mark() -> impl IntoElement {
         .justify_center()
         .size(px(MARK_SIZE))
         .mb(px(18.0))
-        .rounded(theme::r_xs())
-        .bg(theme::brand())
-        .text_color(theme::fg_on_loud())
-        .font_family(theme::FONT_DISPLAY)
-        .text_size(px(17.0))
-        .line_height(px(17.0))
-        .child("m")
+        .child(
+            theme::illustration(theme::BRAND_MARK)
+                .w(px(MARK_SIZE))
+                .h(px(MARK_SIZE)),
+        )
 }
 
 /// The floating label shown when a rail destination is hovered.

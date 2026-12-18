@@ -108,14 +108,13 @@ fn brand(t: Translate) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .size(px(26.0))
-                .rounded(theme::r_xs())
-                .bg(theme::brand())
+                .rounded(px(13.0))
                 .shadow(theme::brand_mark_shadow())
-                .text_color(theme::fg_on_loud())
-                .font_family(theme::FONT_DISPLAY)
-                .text_size(px(17.0))
-                .line_height(px(17.0))
-                .child("m"),
+                .child(
+                    theme::illustration(theme::BRAND_MARK)
+                        .w(px(26.0))
+                        .h(px(26.0)),
+                ),
         )
         .child(
             div()
