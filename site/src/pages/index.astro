@@ -1,0 +1,30 @@
+---
+import Base from "../layouts/Base.astro";
+import Header from "../components/Header.astro";
+import Hero from "../components/Hero.astro";
+import Library from "../components/Library.astro";
+import WhyMirk from "../components/WhyMirk.astro";
+import Download from "../components/Download.astro";
+import Future from "../components/Future.astro";
+import Faq from "../components/Faq.astro";
+import Footer from "../components/Footer.astro";
+---
+
+<Base
+  title="mirk — Seguí donde dejaste."
+  description="Mirk reúne tus PDF en una biblioteca y recuerda la última página que leíste en cada libro. Disponible para Linux."
+>
+  <Header />
+  <main>
+    <Hero />
+    <Library />
+    <WhyMirk />
+    <Download />
+    <Future />
+    <Faq />
+  </main>
+  <Footer />
+  <script>
+    import "../scripts/main";
+  </script>
+</Base>

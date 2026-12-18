@@ -1,0 +1,104 @@
+---
+import { books, castle, garden, kafka, whale } from "../data/books";
+import { fragments, readingWeek } from "../data/previews";
+
+const log = `${books[1].art}<div><strong>${books[1].title}</strong><output>10 de abril · 16 páginas</output></div>`;
+const reviewBook = `${castle}<div><strong>Drácula</strong> Bram Stoker · Terminado</div>`;
+const fan = kafka + garden + whale;
+const stars = Array.from({ length: 5 }, (_, index) => index);
+---
+
+<section id="futuro" aria-labelledby="future-title">
+  <h2 id="future-title">Lo que viene en Mirk.</h2>
+  <p>Abrí cada tarjeta para probar un adelanto. Estas funciones todavía no están disponibles.</p>
+  <div class="roadmap">
+    <details class="feature">
+      <summary>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 9a6.5 6.5 0 1 1 13 0c0 5.5 2.5 6 2.5 8H3c0-2 2.5-2.5 2.5-8ZM10 20a2.2 2.2 0 0 0 4 0M2 8q0-3 2-5M22 8q0-3-2-5" /></svg>
+        <span><strong>Recordatorios</strong><small>Un ratito para vos, a la hora que elijas.</small></span>
+      </summary>
+      <div class="preview">
+        <p>¿Cuándo te gustaría leer?</p>
+        <div class="choices" id="times" role="group" aria-label="Horario de ejemplo">
+          <button aria-pressed="false">08:00</button><button aria-pressed="false">17:30</button><button aria-pressed="true">21:00</button>
+        </div>
+        <div class="message">
+          <span class="mark" aria-hidden="true">m</span>
+          <div>
+            <small>Mirk <output id="clock">21:00</output></small>
+            <span id="prompt">¿Un capítulo antes de dormir?</span> Te quedan 17 páginas de <i>Noches blancas</i>.
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <details class="feature">
+      <summary>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18M7 17v-2m5 2v-4m5 4v-1" /></svg>
+        <span><strong>Historial de lectura</strong><small>Volvé a lo que leíste cada día.</small></span>
+      </summary>
+      <div class="preview">
+        <p>Tu semana de lectura · Abril</p>
+        <div class="choices" id="days" role="group" aria-label="Día de abril">
+          {readingWeek.map((day, index) => (
+            <button aria-pressed={index === 4 ? "true" : "false"}><span>{day.label}</span>{day.date}</button>
+          ))}
+        </div>
+        <div class="entry" id="log" aria-live="polite" set:html={log}></div>
+      </div>
+    </details>
+
+    <details class="feature">
+      <summary>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1Z" /></svg>
+        <span><strong>Calificaciones</strong><small>Que no se te olvide cuál recomendarías.</small></span>
+      </summary>
+      <div class="preview">
+        <div class="entry" id="review-book" set:html={reviewBook}></div>
+        <div class="stars" id="stars" role="group" aria-label="Calificá Drácula del 1 al 5">
+          {stars.map((index) => (
+            <button aria-label={`${index + 1} de 5`} aria-pressed="false">☆</button>
+          ))}
+        </div>
+        <output id="rating">Elegí cuántas estrellas le darías.</output>
+      </div>
+    </details>
+
+    <details class="feature">
+      <summary>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="2.5" /><path d="M11 19h2M9 2v8l3-2 3 2V2" /></svg>
+        <span><strong>Android e iOS</strong><small>Que el viaje en colectivo te dure un capítulo.</small></span>
+      </summary>
+      <div class="preview mobile">
+        <div class="phone">
+          <div class="status" aria-hidden="true">
+            9:41
+            <svg viewBox="0 0 36 12" fill="currentColor"><path d="M0 8h2v3H0zm4-2h2v5H4zm4-2h2v7H8zm4-3h2v10h-2zM21 4h10v4H21zM35 5h1v2h-1z" /><rect x="19" y="2" width="14" height="8" rx="2" stroke="currentColor" fill="none" /></svg>
+          </div>
+          <div id="shelf-view">
+            <canvas id="pocket-night" width="720" height="412" aria-hidden="true"></canvas>
+            <p class="eyebrow">Un capítulo en el camino</p>
+            <div class="fan" aria-hidden="true" set:html={fan}></div>
+            <strong>Moby Dick</strong><small>Herman Melville</small>
+            <button id="read-sample">Leer fragmento</button>
+          </div>
+          <div id="reader-view" hidden>
+            <button id="close-sample" aria-label="Volver a la portada de Moby Dick">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>Moby Dick
+            </button>
+            <p id="excerpt" class="first">{fragments[0]}</p>
+            <div class="paging">
+              <button id="previous" aria-label="Página anterior" disabled>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7" /></svg>
+              </button>
+              <output id="page-number">Página 1 de {fragments.length}</output>
+              <button id="next" aria-label="Página siguiente">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
