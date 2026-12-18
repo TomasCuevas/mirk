@@ -75,6 +75,22 @@ use crate::text_input::{
 /// alt-tab group the window with the installed entry and draw its icon and "Mirk" name.
 pub(crate) const APP_ID: &str = "mirk";
 
+/// The application identifier a debug build presents to the desktop instead.
+///
+/// A development run is not the installed package: it must not resolve `mirk.desktop` or the
+/// installed `mirk` icons. `scripts/install-dev-desktop.sh` registers `mirk-dev.desktop` for this
+/// id, so both applications stay separate in the dock and neither shadows the other.
+pub(crate) const DEV_APP_ID: &str = "mirk-dev";
+
+/// The app id for a build: release packages use `mirk`, development builds use `mirk-dev`.
+pub(crate) fn app_id(debug_build: bool) -> &'static str {
+    if debug_build {
+        DEV_APP_ID
+    } else {
+        APP_ID
+    }
+}
+
 /// The product name the desktop entry and the window title carry (T20, S2).
 const APP_NAME: &str = "Mirk";
 
@@ -2933,7 +2949,7 @@ fn main_window_options(bounds: Bounds<gpui::Pixels>) -> WindowOptions {
             appears_transparent: true,
             traffic_light_position: None,
         }),
-        app_id: Some(APP_ID.to_string()),
+        app_id: Some(app_id(cfg!(debug_assertions)).to_string()),
         window_min_size: Some(size(px(430.0), px(844.0))),
         ..Default::default()
     }
@@ -3023,7 +3039,7 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
             theme::load_fonts(cx);
-            cx.set_app_identity(APP_ID, APP_NAME);
+            cx.set_app_identity(app_id(cfg!(debug_assertions)), APP_NAME);
             open_main_window(cx);
         });
 }
@@ -3039,7 +3055,12 @@ mod tests {
             size: size(px(634.0), px(844.0)),
         };
         let options = main_window_options(bounds);
-        assert_eq!(options.app_id.as_deref(), Some("mirk"));
+        assert_eq!(app_id(false), "mirk");
+        assert_eq!(app_id(true), "mirk-dev");
+        assert_eq!(
+            options.app_id.as_deref(),
+            Some(app_id(cfg!(debug_assertions)))
+        );
         assert_eq!(
             options
                 .titlebar

@@ -116,20 +116,19 @@ mod tests {
     }
 
     #[test]
-    fn the_dev_desktop_helper_writes_the_same_entry_and_icon_for_a_development_build() {
-        // A development run has no installed desktop entry, so GNOME has nowhere to resolve
-        // `Icon=mirk` from. The helper writes the same identity into the user's own XDG data
-        // directory; this pins that it is the same name, comment, category and icon identity as the
-        // packaged entry, and that the header says how to remove it again.
+    fn the_dev_desktop_helper_uses_its_own_identity_instead_of_shadowing_the_package() {
+        // A development run is not the installed application. Its helper must write
+        // `mirk-dev.desktop` and `mirk-dev.png` under the debug build's own app id, and clean up
+        // the old development artifacts that used to shadow `mirk.desktop` and `apps/mirk.png`.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../scripts/install-dev-desktop.sh");
         let script = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{} could not be read: {error}", path.display()));
         for line in [
-            "Name=Mirk",
-            "Comment=Track how far you have read in every PDF you own.",
-            "Icon=mirk",
-            "StartupWMClass=mirk",
+            "Name=Mirk (dev)",
+            "Comment=Development build of Mirk; installs and updates never touch the packaged application.",
+            "Icon=mirk-dev",
+            "StartupWMClass=mirk-dev",
             "Categories=Office;",
         ] {
             assert!(
@@ -137,9 +136,8 @@ mod tests {
                 "the dev desktop entry must carry `{line}`"
             );
         }
-        assert!(script.contains("mirk.desktop"));
-        assert!(script.contains("hicolor"));
-        assert!(script.contains("apps/mirk.png"));
+        assert!(script.contains("mirk-dev.desktop"));
+        assert!(script.contains("apps/mirk-dev.png"));
         assert!(
             script.contains("gtk-update-icon-cache"),
             "the icon cache has to be refreshed when the tool is installed"
@@ -148,5 +146,73 @@ mod tests {
             script.contains("Uninstall"),
             "the header has to say how to remove what it installed"
         );
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            use std::process::Command;
+
+            let scratch = Scratch::new("dev-desktop");
+            let data_home = scratch.0.join("data");
+            let applications = data_home.join("applications");
+            let icon_dir = data_home.join("icons/hicolor/512x512/apps");
+            std::fs::create_dir_all(&applications).unwrap();
+            std::fs::create_dir_all(&icon_dir).unwrap();
+
+            let root = std::fs::canonicalize(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            )
+            .unwrap();
+            let legacy_entry = applications.join("mirk.desktop");
+            std::fs::write(
+                &legacy_entry,
+                format!(
+                    "[Desktop Entry]\nType=Application\nName=Mirk\nExec=\"{}/target/debug/mirk-ui\"\nIcon=mirk\nStartupWMClass=mirk\n",
+                    root.display()
+                ),
+            )
+            .unwrap();
+            let legacy_icon = icon_dir.join("mirk.png");
+            std::fs::copy(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/app-icons/icon.png"),
+                &legacy_icon,
+            )
+            .unwrap();
+
+            let binary = scratch.0.join("mirk-ui");
+            std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let output = Command::new("bash")
+                .arg(&path)
+                .arg("--binary")
+                .arg(&binary)
+                .env("XDG_DATA_HOME", &data_home)
+                .output()
+                .expect("run the dev desktop helper");
+            assert!(
+                output.status.success(),
+                "helper failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+
+            let entry = std::fs::read_to_string(applications.join("mirk-dev.desktop"))
+                .expect("the development entry is installed under its own name");
+            assert!(entry.contains(&format!("Exec=\"{}\"", binary.display())));
+            assert!(entry.contains("Icon=mirk-dev"));
+            assert!(entry.contains("StartupWMClass=mirk-dev"));
+            assert!(
+                !legacy_entry.exists(),
+                "the old entry that shadowed mirk.desktop must be removed"
+            );
+            assert!(
+                !icon_dir.join("mirk.png").exists(),
+                "the old icon copy must be removed"
+            );
+            assert!(
+                icon_dir.join("mirk-dev.png").is_file(),
+                "the dev icon is installed under mirk-dev"
+            );
+        }
     }
 }

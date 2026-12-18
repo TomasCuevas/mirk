@@ -70,6 +70,10 @@ MIRK_DATA_DIR="$PWD/.dev/data" cargo run -p mirk-ui
 Mirk builds for Wayland by default. On an X11 session, enable the opt-in backend with
 `cargo build -p mirk-ui --features x11`.
 
+The optional development launcher (`scripts/install-dev-desktop.sh`) registers a separate
+**Mirk (dev)** entry with `mirk-dev` icons. Debug builds present the `mirk-dev` desktop id, so a
+development run never shadows an installed Mirk, its icons or its updater.
+
 ## Test
 
 ```bash
