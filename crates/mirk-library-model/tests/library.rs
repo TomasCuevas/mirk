@@ -2435,7 +2435,7 @@ fn error_codes() -> Vec<String> {
 #[test]
 fn translates_every_error_code_in_the_catalogue_to_its_own_sentence_in_both_languages() {
     let codes = error_codes();
-    assert_eq!(codes.len(), 24);
+    assert_eq!(codes.len(), 25);
     for locale in LOCALES {
         let t = locale.translate();
         for code in &codes {
