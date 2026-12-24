@@ -277,7 +277,8 @@ impl EditorState {
         self.write_to_file = !self.write_to_file;
     }
 
-    /// Cancelar: puts the text group's draft back to what the store holds, keeping the editor open.
+    /// Puts the text group's draft back to what the store holds, keeping the editor open (test helper).
+    #[cfg(test)]
     pub fn discard_text(&mut self) {
         self.draft = self.saved_title.clone();
         self.draft_edit.jump_to_end(&self.draft);
@@ -1101,6 +1102,25 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
                 .text_color(theme::fg_muted())
                 .child(SharedString::from(t.get("card.fileWriteHint"))),
         );
+    let file_write_section = if state.has_file_original {
+        file_write_section.child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                    cx.stop_propagation()
+                })
+                .child(quiet_action_button(
+                    "editor-revert-file",
+                    t.get("card.fileRevert"),
+                    ICON_UNDO,
+                    actions.ask_revert_file.clone(),
+                )),
+        )
+    } else {
+        file_write_section
+    };
     let metadata = metadata
         .child(title_block)
         .child(author_block)
@@ -1133,7 +1153,6 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         .flex()
         .flex_row()
         .items_center()
-        .flex_wrap()
         .gap(theme::space_2())
         .w_full()
         .flex_none()
@@ -1148,14 +1167,6 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
             t.get("card.titleRestore"),
             ICON_UNDO,
             actions.ask_restore.clone(),
-        ));
-    }
-    if state.has_file_original {
-        quiet_actions = quiet_actions.child(quiet_action_button(
-            "editor-revert-file",
-            t.get("card.fileRevert"),
-            ICON_UNDO,
-            actions.ask_revert_file.clone(),
         ));
     }
     let mut footer_actions = div().flex().flex_row().items_center().gap(theme::space_2());
