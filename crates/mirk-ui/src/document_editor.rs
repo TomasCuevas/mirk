@@ -1173,6 +1173,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
     footer_actions = footer_actions.child(footer_button(
         "editor-discard-text",
         t.get("card.titleCancel"),
+        ICON_CANCEL,
         false,
         actions.close.clone(),
     ));
@@ -1180,6 +1181,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         footer_actions = footer_actions.child(footer_button(
             "editor-save-text",
             t.get("card.titleSave"),
+            ICON_CHECK,
             true,
             actions.save_title.clone(),
         ));
@@ -1447,18 +1449,32 @@ fn upload_button(id: &str, label: String, on_click: WindowAction) -> impl IntoEl
 }
 
 /// One footer control: quiet Cancel or the one loud save action.
-fn footer_button(id: &str, label: String, loud: bool, on_click: WindowAction) -> impl IntoElement {
+fn footer_button(
+    id: &str,
+    label: String,
+    icon: &'static [u8],
+    loud: bool,
+    on_click: WindowAction,
+) -> impl IntoElement {
+    let icon_color = if loud {
+        theme::fg_on_loud()
+    } else {
+        theme::fg_muted()
+    };
     let base = div()
         .id(SharedString::from(id.to_string()))
         .flex()
+        .flex_row()
         .items_center()
         .justify_center()
+        .gap(px(6.0))
         .min_h(px(36.0))
         .px(px(if loud { 16.0 } else { 12.0 }))
         .rounded(theme::r_sm())
         .text_size(theme::text_sm())
         .cursor_pointer()
         .on_click(move |_event, window, cx| on_click(window, cx))
+        .child(svg().data(icon).size(px(14.0)).text_color(icon_color))
         .child(SharedString::from(label));
     if loud {
         base.bg(theme::fg())
