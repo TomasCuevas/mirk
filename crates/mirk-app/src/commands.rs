@@ -639,9 +639,7 @@ pub fn set_cover_image(
 /// is touched, and an encrypted or signed PDF is refused by the file writer with both the file and
 /// the database unchanged.
 ///
-/// After the PDF is replaced the document's own `title` and `author` facts are updated to what was
-/// written, so the library shows the file's new facts. Nothing is recorded in SQLite until the PDF
-/// write has succeeded.
+/// The first edit records originals before replacing the file; a later SQLite failure restores both.
 pub fn write_file_metadata(
     store: &Store,
     id: i64,
@@ -701,35 +699,32 @@ pub fn write_file_metadata(
 
     let current_hash =
         sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?;
-    let originals = match store.file_original(id)? {
-        Some(original) => {
-            if current_hash != original.written_sha256 {
-                return Err(changed_outside_mirk(&path));
-            }
-            original
-        }
+    let previous_original = store.file_original(id)?;
+    check_hash(previous_original.as_ref(), &path, &current_hash)?;
+    let before = read_pdf_metadata(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+    let first_edit = previous_original.is_none();
+    let originals = match &previous_original {
+        Some(original) => original.clone(),
         None => {
-            let found =
-                read_pdf_metadata(&path).map_err(|error| map_pdf_write_error(error, &path))?;
-            let (cover_page, cover_source, cover_image) = match found.cover {
-                Some(MirkCover::Page(page)) => {
-                    (Some(page), Some(CoverSource::Page), None)
-                }
+            let (cover_page, cover_source, cover_image) = match &before.cover {
+                Some(MirkCover::Page(page)) => (Some(*page), Some(CoverSource::Page), None),
                 Some(MirkCover::Image { data_url }) => {
-                    (None, Some(CoverSource::Image), Some(data_url))
+                    (None, Some(CoverSource::Image), Some(data_url.clone()))
                 }
                 None => (None, None, None),
             };
-            FileOriginal {
-                title: found.title,
-                author: found.author,
+            let original = FileOriginal {
+                title: before.title.clone(),
+                author: before.author.clone(),
                 cover_page,
                 cover_source,
                 cover_image,
                 original_sha256: current_hash.clone(),
                 written_sha256: current_hash,
                 edited_at: unix_now_seconds(),
-            }
+            };
+            store.record_file_original(id, &original)?;
+            original
         }
     };
 
@@ -738,8 +733,10 @@ pub fn write_file_metadata(
         author: desired_author.clone(),
         cover: Some(cover),
     };
-    write_pdf_metadata(&path, &file_metadata)
-        .map_err(|error| map_pdf_write_error(error, &path))?;
+    if let Err(error) = write_pdf_metadata(&path, &file_metadata).map_err(|e| map_pdf_write_error(e, &path)) {
+        if first_edit { let _ = store.clear_file_original(id); }
+        return Err(error);
+    }
 
     let new_hash = sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?;
     let recorded = FileOriginal {
@@ -747,8 +744,16 @@ pub fn write_file_metadata(
         edited_at: unix_now_seconds(),
         ..originals
     };
-    store.record_file_original(id, &recorded)?;
-    store.set_document_file_facts(id, desired_title.as_deref(), desired_author.as_deref())?;
+    if let Err(error) = store.record_file_original(id, &recorded).and_then(|()| store.set_document_file_facts(id, desired_title.as_deref(), desired_author.as_deref())) {
+        let _ = write_pdf_metadata(&path, &before);
+        if first_edit {
+            let _ = store.clear_file_original(id);
+        } else if let Some(previous) = &previous_original {
+            let _ = store.record_file_original(id, previous);
+        }
+        let _ = store.set_document_file_facts(id, record.document.title.as_deref(), record.document.author.as_deref());
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -801,9 +806,34 @@ pub fn restore_file_metadata(
     write_pdf_metadata(&path, &file_metadata)
         .map_err(|error| map_pdf_write_error(error, &path))?;
 
-    store.set_document_file_facts(id, original.title.as_deref(), original.author.as_deref())?;
-    store.clear_file_original(id)?;
+    let restored_hash = sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+    if let Err(error) = store.set_document_file_facts(id, original.title.as_deref(), original.author.as_deref()).and_then(|()| store.clear_file_original(id)) {
+        let restored = FileOriginal { written_sha256: restored_hash, edited_at: unix_now_seconds(), ..original };
+        let _ = store.record_file_original(id, &restored);
+        return Err(error);
+    }
     Ok(())
+}
+
+fn check_hash(original: Option<&FileOriginal>, path: &Path, current_hash: &str) -> Result<(), MirkError> {
+    original.filter(|o| current_hash != o.written_sha256).map_or(Ok(()), |_| Err(changed_outside_mirk(path)))
+}
+
+/// Checks that `id`'s PDF can be rewritten before an app-side save persists new values (S5).
+pub fn check_file_writable(store: &Store, id: i64) -> Result<(), MirkError> {
+    let record = store.document_by_id(id)?.ok_or_else(|| MirkError::Storage(format!("no document with id {id} to write file metadata on")))?;
+    let path = record.document.path;
+    let current_hash = sha256_file(&path).map_err(|error| map_pdf_write_error(error, &path))?; check_hash(store.file_original(id)?.as_ref(), &path, &current_hash)?;
+    let metadata = read_pdf_metadata(&path).map_err(|error| map_pdf_write_error(error, &path))?;
+    check_signed_gate(&path, &metadata).map_err(|error| map_pdf_write_error(error, &path))
+}
+
+fn check_signed_gate(path: &Path, metadata: &FileMetadata) -> Result<(), FileWriteError> {
+    let probe = std::env::temp_dir().join(format!("mirk-gate-{}-{}.pdf", std::process::id(), unix_now_seconds()));
+    fs::File::create_new(&probe).map_err(FileWriteError::Io)?;
+    let outcome = fs::copy(path, &probe).map_err(FileWriteError::Io).and_then(|_| write_pdf_metadata(&probe, metadata));
+    let _ = fs::remove_file(&probe);
+    outcome.map(|_| ())
 }
 
 /// The refusal shared by write and restore when the file no longer matches the stored hash.
@@ -3368,6 +3398,52 @@ mod tests {
         assert_eq!(answer, None);
         assert!(store.folders().expect("list folders").is_empty());
         assert_eq!(store.document_count().expect("document count"), 0);
+    }
+
+    #[test]
+    fn check_file_writable_and_write_refuse_signed_encrypted_and_changed_files() {
+        fn pdf(extra: &str, trailer: &str) -> Vec<u8> {
+            let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R >>", extra];
+            let mut bytes = b"%PDF-1.4\n".to_vec();
+            let offsets: Vec<_> = objects.iter().enumerate().map(|(i, body)| {
+                let at = bytes.len();
+                bytes.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+                at
+            }).collect();
+            let start = bytes.len();
+            bytes.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+            offsets.iter().for_each(|offset| bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes()));
+            bytes.extend_from_slice(format!("trailer\n<< /Size 5 /Root 1 0 R {trailer}>>\nstartxref\n{start}\n%%EOF\n").as_bytes());
+            bytes
+        }
+        let dir = TempDir::new("refuse-write"); let path = dir.path.join("work.pdf");
+        let store = in_memory_store();
+        let mut doc = document(&display_path(&path), 9, 1);
+        doc.title = Some("Stored Title".to_string());
+        doc.author = Some("Stored Author".to_string());
+        let id = store.upsert_document(&doc).expect("insert");
+        for (label, bytes) in [
+            ("signed", pdf("<< /Type /Sig /ByteRange [0 0 0 0] >>", "")),
+            ("encrypted", pdf("<< /Filter /Standard /V 1 /R 2 >>", "/Encrypt 4 0 R ")),
+        ] {
+            std::fs::write(&path, &bytes).expect("write fixture");
+            let before = store.document_by_id(id).expect("read");
+            assert!(check_file_writable(&store, id).is_err(), "{label}");
+            assert!(write_file_metadata(&store, id, &dir.path).is_err(), "{label}");
+            assert_eq!(std::fs::read(&path).expect("read"), bytes, "{label}");
+            assert_eq!(store.document_by_id(id).expect("read"), before, "{label}");
+            assert_eq!(store.file_original(id).expect("originals"), None, "{label}");
+        }
+        std::fs::write(&path, pdf("<< >>", "")).expect("write valid fixture");
+        write_file_metadata(&store, id, &dir.path).expect("first write");
+        let changed = b"%PDF-1.4\n% changed\n".to_vec(); std::fs::write(&path, &changed).expect("change externally");
+        let before = store.document_by_id(id).expect("read");
+        let originals = store.file_original(id).expect("originals");
+        assert!(check_file_writable(&store, id).is_err());
+        assert!(write_file_metadata(&store, id, &dir.path).is_err());
+        assert_eq!(std::fs::read(&path).expect("read"), changed);
+        assert_eq!(store.document_by_id(id).expect("read"), before);
+        assert_eq!(store.file_original(id).expect("originals"), originals);
     }
 
     #[test]

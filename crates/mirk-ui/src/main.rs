@@ -2417,8 +2417,22 @@ fn write_editor_file_if_opted_in(shell: &mut Shell) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses an app-side save when the opted-in file write would be refused (S5).
+fn refuse_unwritable_file(shell: &mut Shell, cover: bool) -> bool {
+    let Some(editor) = shell.editor.as_ref() else { return false; };
+    if !editor.state.write_to_file { return false; }
+    let Some(store) = shell.store.as_ref() else { return false; };
+    let Err(error) = commands::check_file_writable(store, editor.state.id()) else { return false; };
+    let message = error.to_string();
+    if let Some(editor) = shell.editor.as_mut() {
+        if cover { editor.state.cover_error = Some(message); } else { editor.state.title_error = Some(message); }
+    }
+    true
+}
+
 /// Saves the editor's title and chips through the one command the store offers (R31, R42).
 fn save_editor_title(shell: &mut Shell, t: &Translate) {
+    if refuse_unwritable_file(shell, false) { return; }
     let Some((title, chips)) = shell
         .editor
         .as_mut()
@@ -2470,6 +2484,7 @@ fn run_editor_cover_action(
     operation: impl FnOnce(&Store, &Path, i64) -> Result<(), String>,
     image_state: Option<(bool, bool)>,
 ) {
+    if refuse_unwritable_file(shell, true) { return; }
     let Some(editor) = shell.editor.as_ref() else {
         return;
     };
@@ -2505,6 +2520,7 @@ fn run_editor_cover_action(
 
 /// Saves the cover page the editor's field means (R32, R20).
 fn save_editor_cover_page(shell: &mut Shell, t: &Translate) {
+    if refuse_unwritable_file(shell, true) { return; }
     let Some(page) = shell
         .editor
         .as_mut()
@@ -2773,6 +2789,10 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
                     let Some(id) = shell.editor.as_ref().map(|editor| editor.state.id()) else {
                         return;
                     };
+                    if refuse_unwritable_file(shell, true) {
+                        cx.notify();
+                        return;
+                    }
                     let Some(directory) = shell.data_directory.clone() else {
                         let message = shell.t().get("app.outsideTauri");
                         if let Some(editor) = shell.editor.as_mut() {
