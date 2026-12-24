@@ -38,7 +38,9 @@ impl fmt::Display for FileWriteError {
         match self {
             FileWriteError::Encrypted => write!(formatter, "the PDF is encrypted"),
             FileWriteError::Signed => write!(formatter, "the PDF is digitally signed"),
-            FileWriteError::NotPdf(reason) => write!(formatter, "the file is not a valid PDF: {reason}"),
+            FileWriteError::NotPdf(reason) => {
+                write!(formatter, "the file is not a valid PDF: {reason}")
+            }
             FileWriteError::Io(error) => write!(formatter, "PDF file I/O failed: {error}"),
         }
     }
@@ -65,7 +67,9 @@ pub fn read_file_metadata(path: &Path) -> Result<FileMetadata, FileWriteError> {
 /// Writes `/Info` title, author and Mirk cover keys atomically into `path`.
 pub fn write_file_metadata(path: &Path, metadata: &FileMetadata) -> Result<(), FileWriteError> {
     let entry_sha256 = sha256_file(path)?;
-    let permissions = std::fs::metadata(path).map_err(FileWriteError::Io)?.permissions();
+    let permissions = std::fs::metadata(path)
+        .map_err(FileWriteError::Io)?
+        .permissions();
     let mut document = lopdf::Document::load(path).map_err(map_parse_error)?;
     if document.is_encrypted() {
         return Err(FileWriteError::Encrypted);
@@ -77,10 +81,14 @@ pub fn write_file_metadata(path: &Path, metadata: &FileMetadata) -> Result<(), F
 
     let (temp_path, mut temp_file) = create_temp_file(path)?;
     let committed = (|| {
-        document.save_to(&mut temp_file).map_err(FileWriteError::Io)?;
+        document
+            .save_to(&mut temp_file)
+            .map_err(FileWriteError::Io)?;
         temp_file.sync_all().map_err(FileWriteError::Io)?;
         verify_temp_file(&mut temp_file, metadata)?;
-        temp_file.set_permissions(permissions).map_err(FileWriteError::Io)?;
+        temp_file
+            .set_permissions(permissions)
+            .map_err(FileWriteError::Io)?;
         copy_extended_attributes(path, &temp_file)?;
         match sha256_file(path)? {
             current if current == entry_sha256 => Ok(()),
@@ -211,10 +219,13 @@ fn read_cover(document: &lopdf::Document, info: &lopdf::Dictionary) -> Option<Mi
     if image.is_some() {
         return image;
     }
-    info.get(b"MirkCoverPage").ok().and_then(|object| {
-        let (_, resolved) = document.dereference(object).ok()?;
-        cover_page_from_object(resolved)
-    }).map(MirkCover::Page)
+    info.get(b"MirkCoverPage")
+        .ok()
+        .and_then(|object| {
+            let (_, resolved) = document.dereference(object).ok()?;
+            cover_page_from_object(resolved)
+        })
+        .map(MirkCover::Page)
 }
 
 fn cover_page_from_object(object: &lopdf::Object) -> Option<u32> {
@@ -306,12 +317,19 @@ fn parent_directory(path: &Path) -> &Path {
 /// Creates a fresh, exclusive sibling temp file: unique name, `create_new` (no symlink following).
 fn create_temp_file(path: &Path) -> Result<(PathBuf, File), FileWriteError> {
     let file_name = path.file_name().ok_or_else(|| {
-        FileWriteError::Io(io::Error::new(io::ErrorKind::InvalidInput, "the PDF path has no file name"))
+        FileWriteError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the PDF path has no file name",
+        ))
     })?;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     for _ in 0..32 {
         let mut temp_name = file_name.to_os_string();
-        temp_name.push(format!(".mirk-tmp-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        temp_name.push(format!(
+            ".mirk-tmp-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         let candidate = parent_directory(path).join(temp_name);
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create_new(true);
@@ -326,7 +344,10 @@ fn create_temp_file(path: &Path) -> Result<(PathBuf, File), FileWriteError> {
             Err(error) => return Err(FileWriteError::Io(error)),
         }
     }
-    Err(FileWriteError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "could not create a unique temporary file next to the PDF")))
+    Err(FileWriteError::Io(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary file next to the PDF",
+    )))
 }
 
 /// Flushes the parent directory entry so the rename survives power loss (Unix, best effort).
@@ -355,10 +376,7 @@ fn verify_temp_file(file: &mut File, metadata: &FileMetadata) -> Result<(), File
     Ok(())
 }
 
-fn ensure_temp_path_matches_file(
-    temp_file: &File,
-    temp_path: &Path,
-) -> Result<(), FileWriteError> {
+fn ensure_temp_path_matches_file(temp_file: &File, temp_path: &Path) -> Result<(), FileWriteError> {
     let handle = temp_file.metadata().map_err(FileWriteError::Io)?;
     let path = std::fs::symlink_metadata(temp_path).map_err(FileWriteError::Io)?;
     let matches = if handle.is_file() && path.file_type().is_file() {
@@ -387,10 +405,7 @@ fn ensure_temp_path_matches_file(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn copy_extended_attributes(
-    source_path: &Path,
-    destination: &File,
-) -> Result<(), FileWriteError> {
+fn copy_extended_attributes(source_path: &Path, destination: &File) -> Result<(), FileWriteError> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::AsRawFd;
@@ -447,8 +462,7 @@ fn list_xattr_names(path: &std::ffi::CStr) -> Result<Vec<Vec<u8>>, FileWriteErro
             return Ok(Vec::new());
         }
         let mut buffer = vec![0 as libc::c_char; size as usize];
-        let actual =
-            unsafe { list_xattrs(path.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
+        let actual = unsafe { list_xattrs(path.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
         if actual < 0 {
             let error = io::Error::last_os_error();
             if is_xattr_unsupported(&error) {
@@ -480,9 +494,7 @@ fn get_xattr_value(
     path: &std::ffi::CStr,
     name: &std::ffi::CStr,
 ) -> Result<Option<Vec<u8>>, FileWriteError> {
-    let size = unsafe {
-        get_xattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0)
-    };
+    let size = unsafe { get_xattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
     if size < 0 {
         let error = io::Error::last_os_error();
         if is_xattr_unsupported(&error) || error.raw_os_error() == Some(libc::ENODATA) {
@@ -631,9 +643,7 @@ mod tests {
         let mut document = minimal_document();
         let info_id = document.add_object(Object::Dictionary(info));
         document.trailer.set("Info", info_id);
-        document
-            .save(path)
-            .expect("save the PDF fixture with Info");
+        document.save(path).expect("save the PDF fixture with Info");
     }
 
     fn info_of(path: &Path) -> lopdf::Dictionary {
@@ -867,7 +877,9 @@ mod tests {
             "Subtype" => "Widget",
             "T" => text_string("Signature1"),
         });
-        document.save(&path).expect("save unsigned signature field fixture");
+        document
+            .save(&path)
+            .expect("save unsigned signature field fixture");
 
         let metadata = FileMetadata {
             title: Some("Changed".to_string()),
@@ -979,9 +991,8 @@ mod tests {
         fn get_user_xattr(path: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
             let path = CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
             let name = CString::new(name).expect("name without NUL");
-            let size = unsafe {
-                libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0)
-            };
+            let size =
+                unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
             if size < 0 {
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() == Some(libc::ENODATA) {

@@ -15,8 +15,7 @@ use mirk_scan::pdf_write::{
 use mirk_scan::Scanner;
 use mirk_store::Store;
 
-const INFO_FIXTURE: &[u8] =
-    include_bytes!("../../mirk-scan/tests/fixtures/with-info-metadata.pdf");
+const INFO_FIXTURE: &[u8] = include_bytes!("../../mirk-scan/tests/fixtures/with-info-metadata.pdf");
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const PNG_SIGNATURE_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgo=";
 
@@ -26,10 +25,8 @@ struct TempDir {
 
 impl TempDir {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "mirk-pdf-metadata-{label}-{}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("mirk-pdf-metadata-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create the temporary directory");
         Self { path }
@@ -79,10 +76,7 @@ fn minimal_pdf(fourth_object: Option<&str>, trailer_extra: &str) -> Vec<u8> {
 }
 
 fn signed_pdf() -> Vec<u8> {
-    minimal_pdf(
-        Some("<< /Type /Sig /ByteRange [0 0 0 0] >>"),
-        "",
-    )
+    minimal_pdf(Some("<< /Type /Sig /ByteRange [0 0 0 0] >>"), "")
 }
 
 fn encrypted_pdf() -> Vec<u8> {
@@ -99,11 +93,13 @@ fn fixture_with_metadata(label: &str, metadata: &FileMetadata) -> (TempDir, Stor
     let dir = TempDir::new(label);
     let path = dir.path.join("work.pdf");
     fs::write(&path, minimal_pdf(None, "")).expect("write the PDF fixture");
-    if *metadata != (FileMetadata {
-        title: None,
-        author: None,
-        cover: None,
-    }) {
+    if *metadata
+        != (FileMetadata {
+            title: None,
+            author: None,
+            cover: None,
+        })
+    {
         write_pdf_metadata(&path, metadata).expect("write the fixture metadata");
     }
     let store = Store::open(dir.path.join("mirk.sqlite3")).expect("open the store");
@@ -151,7 +147,10 @@ fn writing_updates_pdf_and_document_facts_and_keeps_first_originals() {
             }),
         }
     );
-    let record = store.document_by_id(id).expect("read").expect("the document");
+    let record = store
+        .document_by_id(id)
+        .expect("read")
+        .expect("the document");
     assert_eq!(record.document.title.as_deref(), Some("App Title"));
     assert_eq!(record.document.author.as_deref(), Some("Ada, Alan"));
 
@@ -170,8 +169,13 @@ fn writing_updates_pdf_and_document_facts_and_keeps_first_originals() {
     assert!(stored.edited_at > 0);
 
     // A second edit keeps the first originals and advances only the written hash and timestamp.
-    set_document_naming(&store, id, Some("Second Title"), Some(vec!["Ada".to_string()]))
-        .expect("save the second naming");
+    set_document_naming(
+        &store,
+        id,
+        Some("Second Title"),
+        Some(vec!["Ada".to_string()]),
+    )
+    .expect("save the second naming");
     set_cover_page(&store, id, Some(3)).expect("choose a page cover");
     write_file_metadata(&store, id, &dir.path).expect("write the second edit");
 
@@ -232,8 +236,8 @@ fn restoring_rewrites_the_original_metadata_and_deletes_the_originals_row() {
     );
 
     // With the originals gone, a second revert is refused as an invalid input.
-    let failure = restore_file_metadata(&store, id, &dir.path)
-        .expect_err("nothing left to restore");
+    let failure =
+        restore_file_metadata(&store, id, &dir.path).expect_err("nothing left to restore");
     assert!(
         matches!(&failure, MirkError::InvalidInput { expected, .. } if expected.contains("no original file metadata recorded")),
         "got {failure:?}"
@@ -290,18 +294,21 @@ fn a_file_changed_outside_mirk_refuses_both_write_and_restore_without_changes() 
     let external_bytes = b"%PDF-1.4\n% changed outside Mirk\n".to_vec();
     fs::write(&path, &external_bytes).expect("change the file externally");
 
-    let write_failure = write_file_metadata(&store, id, &dir.path)
-        .expect_err("a changed file refuses a write");
+    let write_failure =
+        write_file_metadata(&store, id, &dir.path).expect_err("a changed file refuses a write");
     assert!(
         matches!(&write_failure, MirkError::InvalidInput { expected, .. } if expected.contains("changed outside Mirk") && expected.contains("nothing was modified")),
         "got {write_failure:?}"
     );
     assert_eq!(fs::read(&path).expect("read"), external_bytes);
-    assert_eq!(store.document_by_id(id).expect("read"), Some(record_before.clone()));
+    assert_eq!(
+        store.document_by_id(id).expect("read"),
+        Some(record_before.clone())
+    );
     assert_eq!(store.file_original(id).expect("read"), originals_before);
 
-    let restore_failure = restore_file_metadata(&store, id, &dir.path)
-        .expect_err("a changed file refuses a restore");
+    let restore_failure =
+        restore_file_metadata(&store, id, &dir.path).expect_err("a changed file refuses a restore");
     assert!(
         matches!(&restore_failure, MirkError::InvalidInput { .. }),
         "got {restore_failure:?}"
@@ -313,10 +320,7 @@ fn a_file_changed_outside_mirk_refuses_both_write_and_restore_without_changes() 
 
 #[test]
 fn encrypted_and_signed_files_are_refused_leaving_file_and_database_unchanged() {
-    for (label, bytes) in [
-        ("encrypted", encrypted_pdf()),
-        ("signed", signed_pdf()),
-    ] {
+    for (label, bytes) in [("encrypted", encrypted_pdf()), ("signed", signed_pdf())] {
         let dir = TempDir::new(&format!("refuse-{label}"));
         let path = dir.path.join("work.pdf");
         fs::write(&path, &bytes).expect("write the refusal fixture");
@@ -327,13 +331,17 @@ fn encrypted_and_signed_files_are_refused_leaving_file_and_database_unchanged() 
         let id = store.upsert_document(&document).expect("insert document");
         let record_before = store.document_by_id(id).expect("read").expect("document");
 
-        let failure = write_file_metadata(&store, id, &dir.path)
-            .expect_err("the file must be refused");
+        let failure =
+            write_file_metadata(&store, id, &dir.path).expect_err("the file must be refused");
         assert!(
             matches!(&failure, MirkError::InvalidInput { field, .. } if *field == "PDF file"),
             "{label}: got {failure:?}"
         );
-        assert_eq!(fs::read(&path).expect("read"), bytes, "{label}: PDF unchanged");
+        assert_eq!(
+            fs::read(&path).expect("read"),
+            bytes,
+            "{label}: PDF unchanged"
+        );
         assert_eq!(
             store.document_by_id(id).expect("read"),
             Some(record_before),
@@ -397,7 +405,10 @@ fn importing_a_pdf_applies_its_mirk_cover_only_when_the_document_is_new() {
         .expect("find")
         .expect("the imported document");
     let expected_name = format!("{}-cover.png", record.id);
-    assert_eq!(record.document.cover_image.as_deref(), Some(expected_name.as_str()));
+    assert_eq!(
+        record.document.cover_image.as_deref(),
+        Some(expected_name.as_str())
+    );
     assert_eq!(record.cover_source, Some(CoverSource::Image));
     assert_eq!(
         fs::read(covers_directory(&dir.path).join(&expected_name)).expect("read imported cover"),
@@ -439,7 +450,11 @@ fn importing_a_page_cover_works_without_a_data_directory_and_image_covers_are_sk
     let outcome = scanner
         .count_and_persist(&[page_pdf.clone(), image_pdf.clone()])
         .expect("count and persist");
-    assert!(outcome.failures.is_empty(), "no failures: {:?}", outcome.failures);
+    assert!(
+        outcome.failures.is_empty(),
+        "no failures: {:?}",
+        outcome.failures
+    );
 
     let page_record = store
         .find_document_by_identity(&identity.identity(&page_pdf).expect("identity"))

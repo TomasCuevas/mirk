@@ -1268,13 +1268,8 @@ impl Shell {
                         .as_ref()
                         .map(|store| store.file_original(entry.id).ok().flatten().is_some())
                         .unwrap_or(false);
-                    let editor = Editor::open(
-                        &shell.state.entries,
-                        &entry,
-                        file_modified,
-                        cx,
-                        links,
-                    );
+                    let editor =
+                        Editor::open(&shell.state.entries, &entry, file_modified, cx, links);
                     window.focus(&editor.modal_focus, cx);
                     shell.library.open_select = None;
                     shell.editor = Some(editor);
@@ -2419,20 +2414,34 @@ fn write_editor_file_if_opted_in(shell: &mut Shell) -> Result<(), String> {
 
 /// Refuses an app-side save when the opted-in file write would be refused (S5).
 fn refuse_unwritable_file(shell: &mut Shell, cover: bool) -> bool {
-    let Some(editor) = shell.editor.as_ref() else { return false; };
-    if !editor.state.write_to_file { return false; }
-    let Some(store) = shell.store.as_ref() else { return false; };
-    let Err(error) = commands::check_file_writable(store, editor.state.id()) else { return false; };
+    let Some(editor) = shell.editor.as_ref() else {
+        return false;
+    };
+    if !editor.state.write_to_file {
+        return false;
+    }
+    let Some(store) = shell.store.as_ref() else {
+        return false;
+    };
+    let Err(error) = commands::check_file_writable(store, editor.state.id()) else {
+        return false;
+    };
     let message = error.to_string();
     if let Some(editor) = shell.editor.as_mut() {
-        if cover { editor.state.cover_error = Some(message); } else { editor.state.title_error = Some(message); }
+        if cover {
+            editor.state.cover_error = Some(message);
+        } else {
+            editor.state.title_error = Some(message);
+        }
     }
     true
 }
 
 /// Saves the editor's title and chips through the one command the store offers (R31, R42).
 fn save_editor_title(shell: &mut Shell, t: &Translate) {
-    if refuse_unwritable_file(shell, false) { return; }
+    if refuse_unwritable_file(shell, false) {
+        return;
+    }
     let Some((title, chips)) = shell
         .editor
         .as_mut()
@@ -2484,7 +2493,9 @@ fn run_editor_cover_action(
     operation: impl FnOnce(&Store, &Path, i64) -> Result<(), String>,
     image_state: Option<(bool, bool)>,
 ) {
-    if refuse_unwritable_file(shell, true) { return; }
+    if refuse_unwritable_file(shell, true) {
+        return;
+    }
     let Some(editor) = shell.editor.as_ref() else {
         return;
     };
@@ -2520,7 +2531,9 @@ fn run_editor_cover_action(
 
 /// Saves the cover page the editor's field means (R32, R20).
 fn save_editor_cover_page(shell: &mut Shell, t: &Translate) {
-    if refuse_unwritable_file(shell, true) { return; }
+    if refuse_unwritable_file(shell, true) {
+        return;
+    }
     let Some(page) = shell
         .editor
         .as_mut()
@@ -2565,8 +2578,9 @@ fn revert_editor_file(shell: &mut Shell, t: &Translate) {
     };
     let id = editor.state.id();
     let outcome = match (shell.store.as_ref(), shell.data_directory.as_deref()) {
-        (Some(store), Some(directory)) => commands::restore_file_metadata(store, id, directory)
-            .map_err(|error| error.to_string()),
+        (Some(store), Some(directory)) => {
+            commands::restore_file_metadata(store, id, directory).map_err(|error| error.to_string())
+        }
         _ => Err(t.get("app.outsideTauri")),
     };
     match outcome {

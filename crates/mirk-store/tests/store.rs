@@ -6554,10 +6554,7 @@ fn a_file_original_round_trips_and_later_edits_keep_the_first_originals() {
         store
             .record_file_original(first, &original)
             .expect("record the original");
-        assert_eq!(
-            store.file_original(first).expect("read"),
-            Some(original)
-        );
+        assert_eq!(store.file_original(first).expect("read"), Some(original));
 
         // A later edit keeps the first originals and only advances the written hash and the edit
         // time, so a revert always returns to the file as it was before the first write.
@@ -6727,7 +6724,13 @@ fn a_file_original_cascades_with_its_document_and_refuses_an_absent_document() {
             )
             .expect_err("an absent document must be refused");
         assert!(
-            matches!(refused, MirkError::InvalidInput { field: "document", .. }),
+            matches!(
+                refused,
+                MirkError::InvalidInput {
+                    field: "document",
+                    ..
+                }
+            ),
             "unexpected refusal: {refused:?}"
         );
         assert_eq!(store.file_original(9_999).expect("read"), None);
@@ -6753,10 +6756,7 @@ fn setting_file_facts_updates_the_document_title_and_author_and_clears_them_to_n
     let doc_id;
     {
         let store = Store::open(&path).expect("open");
-        let mut initial = document(
-            "/library/facts.pdf",
-            FileId::Posix { dev: 53, ino: 1 },
-        );
+        let mut initial = document("/library/facts.pdf", FileId::Posix { dev: 53, ino: 1 });
         initial.title = Some("Original title".to_string());
         initial.author = Some("Original author".to_string());
         doc_id = store.upsert_document(&initial).expect("insert document");
@@ -6764,10 +6764,7 @@ fn setting_file_facts_updates_the_document_title_and_author_and_clears_them_to_n
         store
             .set_document_file_facts(doc_id, Some("New title"), Some("New author"))
             .expect("set file facts");
-        let updated = store
-            .document_by_id(doc_id)
-            .expect("read")
-            .expect("row");
+        let updated = store.document_by_id(doc_id).expect("read").expect("row");
         assert_eq!(updated.document.title.as_deref(), Some("New title"));
         assert_eq!(updated.document.author.as_deref(), Some("New author"));
 
@@ -6775,10 +6772,7 @@ fn setting_file_facts_updates_the_document_title_and_author_and_clears_them_to_n
         store
             .set_document_file_facts(doc_id, None, None)
             .expect("clear file facts");
-        let cleared = store
-            .document_by_id(doc_id)
-            .expect("read")
-            .expect("row");
+        let cleared = store.document_by_id(doc_id).expect("read").expect("row");
         assert_eq!(cleared.document.title, None);
         assert_eq!(cleared.document.author, None);
 
@@ -6793,10 +6787,7 @@ fn setting_file_facts_updates_the_document_title_and_author_and_clears_them_to_n
     }
 
     let store = Store::open(&path).expect("reopen");
-    let stored = store
-        .document_by_id(doc_id)
-        .expect("read")
-        .expect("row");
+    let stored = store.document_by_id(doc_id).expect("read").expect("row");
     assert_eq!(stored.document.title, None);
     assert_eq!(stored.document.author, None);
 }
