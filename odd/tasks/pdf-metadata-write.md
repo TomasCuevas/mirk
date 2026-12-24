@@ -12,10 +12,11 @@ Feature for the document editor: when the user ticks a checkbox, the edited titl
 
 ## Tasks
 
-- T1 (S4, S5) mirk-store schema v15 `document_file_originals` + store methods. Route: writer. Commit: `feat(store): keep original PDF metadata and hashes for file edits`
-- T2 (S2, S3, S5) mirk-scan `pdf_write` module: read/write `/Info`, Mirk cover keys, refusal gates, atomic replacement; lopdf promoted to a production dependency. Route: writer. Commit: `feat(scan): read and rewrite PDF metadata and Mirk cover keys`
-- T3 (S2, S4, S5) mirk-app commands: `write_file_metadata`, `restore_file_metadata`; scan import applies Mirk cover keys. Route: writer. Commit: `feat(app): write and restore PDF file metadata`
-- T4 (S1, S2, S4) UI checkbox in the document editor, revert button + confirm, i18n keys, README/docs update. Route: writer. Commit: `feat(ui): opt-in file metadata write in the document editor`
+- T1 (S4, S5) mirk-store schema v15 `document_file_originals` + store methods. Route: writer. Commit: `1009aa7` `feat(store): keep original PDF metadata and hashes for file edits`
+- T2 (S2, S3, S5) mirk-scan `pdf_write` module: read/write `/Info`, Mirk cover keys, refusal gates, atomic replacement; lopdf promoted to a production dependency. Route: writer. Commit: `1053be4` `feat(scan): read and rewrite PDF metadata and Mirk cover keys`
+- T3 (S2, S4, S5) mirk-app commands: `write_file_metadata`, `restore_file_metadata`; scan import applies Mirk cover keys. Route: writer. Commit: `c405f0e` `feat(app): write and restore PDF file metadata`
+- T4 (S1, S2, S4) UI checkbox in the document editor, revert button + confirm, i18n keys, README/docs update. Route: writer. Commit: `fa770bb` `feat(ui): opt-in file metadata write in the document editor`
+- T5 (S5) correction of native review findings: signature gate on parsed `ByteRange` keys only, temp handle kept open with inode recheck before rename, POSIX ACL/xattr preservation. Route: writer. Commit: pending
 
 ## Log
 
@@ -23,3 +24,5 @@ Feature for the document editor: when the user ticks a checkbox, the edited titl
 - L2 (user decision, cover semantics, verbatim): "Algun tipo de metadata que pueda leer la aplicacion en caso de que el usuario quite el pdf y luego lo vuelva agregar"
 - L3 (user decision, revert storage, verbatim): "Metadatos originales + hash en SQLite"
 - L4 (user approval, verbatim): "dale" — approves the proposal in the previous assistant turn: Mirk metadata block in the PDF read back on re-import, SQLite v15 originals table, safety gates, app-side commands and editor UI.
+- L5 (native review, T1+T2 slice): lineage review-4581f37561bc4b3b raised 8 CRITICAL findings (raw-byte signature gate, predictable temp symlink, lost permissions, indirect-object metadata reads, missing fsync, concurrent temp collision, no pre-rename revalidation). First correction commit `1987fda` was rejected by the targeted validator: REG-001 (/FT /Sig false refusal on empty signature fields), signature dicts nested in other dicts still missed, temp file verified by pathname after the handle was dropped, POSIX ACLs/xattrs not copied. Lineage ended in native stop (`native_stop_required`); findings carried into T5.
+- L6 (T4 delivered + T5): commit `fa770bb` delivers the editor checkbox, revert action, 7 i18n keys (catalogue 269) and README update; T5 fixes the validator-rejected items before a fresh review of the whole committed candidate.
