@@ -1036,7 +1036,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         .bg(if write_checked {
             theme::brand_mid()
         } else {
-            theme::surface_1()
+            theme::surface_2()
         });
     if write_checked {
         write_checkbox = write_checkbox.child(
@@ -1047,20 +1047,30 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         );
     }
     let file_write_section = div()
+        .id("editor-write-file")
         .flex()
         .flex_col()
-        .gap(theme::space_1())
+        .gap(theme::space_2())
+        .p(theme::space_3())
+        .border_1()
+        .border_color(if write_checked {
+            theme::brand_mid()
+        } else {
+            theme::line()
+        })
+        .rounded(theme::r_sm())
+        .bg(theme::surface_1())
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_2()))
+        .aria_label(SharedString::from(t.get("card.fileWriteLabel")))
+        .aria_selected(write_checked)
+        .on_click(move |_event, window, cx| toggle_write_to_file(window, cx))
         .child(
             div()
-                .id("editor-write-file")
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(theme::space_2())
-                .cursor_pointer()
-                .aria_label(SharedString::from(t.get("card.fileWriteLabel")))
-                .aria_selected(write_checked)
-                .on_click(move |_event, window, cx| toggle_write_to_file(window, cx))
                 .child(write_checkbox)
                 .child(
                     div()
@@ -1071,6 +1081,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         )
         .child(
             div()
+                .pl(px(26.0))
                 .text_size(theme::text_xs())
                 .text_color(theme::fg_muted())
                 .child(SharedString::from(t.get("card.fileWriteHint"))),
