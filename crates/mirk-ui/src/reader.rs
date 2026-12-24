@@ -58,7 +58,7 @@ use mirk_ui_model::reader_pages::{
     anchor_at, clamp_scale, fit_scale, offset_for_anchor, page_layout, page_window, with_page_size,
     CanvasBuffer, CanvasId, CleanupOutcome, LayoutOptions, PageBox, PageLayout, PageOwnership,
     PageRenderSnapshot, PageSession, PageSessionOptions, PageSize, PageWindow, PageWindowOptions,
-    ReaderHost, ScrollAnchor, DEFAULT_OVERSCAN, DEFAULT_WINDOW_PAGES, PAGE_STACK_PADDING,
+    ReaderHost, ScrollAnchor, DEFAULT_OVERSCAN, DEFAULT_WINDOW_PAGES, PAGE_GAP, PAGE_STACK_PADDING,
 };
 use mirk_ui_model::reader_progress::{PageRecorder, RecorderClock};
 use mirk_ui_model::reader_session::{ReadingSession, SessionFacts};
@@ -92,6 +92,12 @@ const LADDER: [f64; 10] = [
 
 /// The three fit rules the menu offers, in the order the reader meets them.
 const FITS: [ReaderFit; 3] = [ReaderFit::Page, ReaderFit::Width, ReaderFit::Auto];
+
+/// The symmetric band `fit_scale` subtracts for the page fit so the next page never peeks below the
+/// sheet: `fit_scale` doubles it, and the stack puts `PAGE_STACK_PADDING` above the page and a full
+/// `PAGE_GAP` below it, so half of `padding + gap` makes a page that exactly fits end where the next
+/// page begins.
+const PAGE_FIT_PADDING: f64 = (PAGE_STACK_PADDING + PAGE_GAP) / 2.0;
 
 /// The human reason a cancelled page settle carries; the model never shows it, the failure is not a
 /// defect in the page (`PageRenderSet`: cancellation is not failure).
@@ -196,7 +202,7 @@ pub fn reading_area(
     let inner_width = (window_width - 2.0 * padding).max(0.0);
     let available_column = (inner_width - gap - gutter).max(0.0);
     let sheet_max = if fill_width {
-        // "Fit width" fills the application: the sheet takes every pixel the gutter leaves.
+        // Fitted rules fill the application: the sheet takes every pixel the gutter leaves.
         available_column
     } else if concentrating {
         SHEET_MAX_CONCENTRATION
@@ -1577,10 +1583,12 @@ impl Reader {
         }
     }
 
-    /// The fit rule the page view starts under, or `None` when a percentage pins the zoom.
+    /// The fit rule the page view starts under, or `None` when a percentage pins the zoom or
+    /// `auto` pins it at 100 %.
     fn initial_fit_rule(&self) -> Option<ReaderFit> {
         match self.pinned {
             Some(_) => None,
+            None if self.fit_mode == ReaderFit::Auto => None,
             None => Some(self.fit_mode),
         }
     }
@@ -1609,8 +1617,9 @@ impl Reader {
         layout: WindowLayout,
     ) -> Vec<RenderRequest> {
         self.window_layout = layout;
-        let fill_width =
-            self.pinned.is_none() && resolved_fit_rule(self.fit_mode, layout) == FitRule::Width;
+        // Both fitted rules use the whole window: "fit width" fills it, and "fit page" needs every
+        // pixel to make the height the binding constraint instead of the old sheet cap.
+        let fill_width = self.pinned.is_none() && self.fit_mode != ReaderFit::Auto;
         self.area = reading_area(
             viewport.width.to_f64(),
             viewport.height.to_f64(),
@@ -1698,7 +1707,7 @@ impl Reader {
                         &doc.sizes,
                         doc.viewport_width,
                         doc.viewport_height,
-                        PAGE_STACK_PADDING,
+                        PAGE_FIT_PADDING,
                     ) {
                         doc.fitted_for = Some(key);
                         if let Some(updated) = doc.apply_scale(fitted) {
@@ -1869,6 +1878,9 @@ impl Reader {
     }
 
     /// Applies one of the three fit rules; the menu that named it closes itself.
+    ///
+    /// `auto` means the page's actual size (100 %): it pins the scale instead of following the window,
+    /// so it cannot be the same thing as fitting the width.
     pub fn choose_fit(&mut self, mode: ReaderFit) {
         self.zooming = false;
         self.zoom_highlight = None;
@@ -1876,8 +1888,14 @@ impl Reader {
         self.fit_mode = mode;
         self.pinned = None;
         if let Some(doc) = self.doc.as_mut() {
-            doc.fit_rule = Some(mode);
-            doc.fitted_for = None;
+            if mode == ReaderFit::Auto {
+                doc.fit_rule = None;
+                doc.fitted_for = None;
+                doc.apply_scale(1.0);
+            } else {
+                doc.fit_rule = Some(mode);
+                doc.fitted_for = None;
+            }
         }
         let zoom = self.current_zoom();
         self.bookkeeping
@@ -2853,6 +2871,32 @@ mod tests {
         let second = &layout.boxes[1];
         assert!((second.top - middle - PAGE_STACK_PADDING).abs() < 0.001);
         assert!(fit_page_scroll_offset(&layout, 99, height).is_none());
+    }
+
+    #[test]
+    fn a_page_fit_never_shows_the_next_page_below_the_sheet() {
+        let sizes: Vec<Option<PageSize>> = (0..2)
+            .map(|_| {
+                Some(PageSize {
+                    width: 596.0,
+                    height: 842.0,
+                })
+            })
+            .collect();
+        let height = 800.0;
+        let scale =
+            fit_scale(FitRule::Page, &sizes, 900.0, height, PAGE_FIT_PADDING).expect("a page fits");
+        let layout = page_layout(
+            &sizes,
+            LayoutOptions::new(scale).with_padding(PAGE_STACK_PADDING),
+        )
+        .expect("the pages lay out");
+        let second = &layout.boxes[1];
+        assert!(
+            second.top >= height - 0.001,
+            "page 2 starts at {} which is above the viewport {height}",
+            second.top
+        );
     }
 
     #[test]
