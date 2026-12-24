@@ -1126,35 +1126,42 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         .border_color(theme::line())
         .px(footer_pad)
         .py(theme::space_4());
+    let mut quiet_actions = div().flex().flex_row().items_center().gap(theme::space_1());
     if title.yours {
-        footer = footer.child(restore_button(
+        quiet_actions = quiet_actions.child(quiet_action_button(
+            "editor-restore",
             t.get("card.titleRestore"),
+            ICON_UNDO,
             actions.ask_restore.clone(),
         ));
     }
     if state.has_file_original {
-        footer = footer.child(action_button(
+        quiet_actions = quiet_actions.child(quiet_action_button(
             "editor-revert-file",
             t.get("card.fileRevert"),
             ICON_UNDO,
-            ActionKind::Secondary,
             actions.ask_revert_file.clone(),
         ));
     }
-    footer = footer.child(div().flex_1()).child(footer_button(
+    let mut footer_actions = div().flex().flex_row().items_center().gap(theme::space_2());
+    footer_actions = footer_actions.child(footer_button(
         "editor-discard-text",
         t.get("card.titleCancel"),
         false,
         actions.discard_text.clone(),
     ));
     if state.text_dirty() {
-        footer = footer.child(footer_button(
+        footer_actions = footer_actions.child(footer_button(
             "editor-save-text",
             t.get("card.titleSave"),
             true,
             actions.save_title.clone(),
         ));
     }
+    footer = footer
+        .justify_between()
+        .child(quiet_actions)
+        .child(footer_actions);
 
     let body = div()
         .id("document-editor-body")
@@ -1390,18 +1397,24 @@ fn footer_button(id: &str, label: String, loud: bool, on_click: WindowAction) ->
     }
 }
 
-/// The quiet Restore title action on the footer's left edge.
-fn restore_button(label: String, on_click: WindowAction) -> impl IntoElement {
+/// A quiet icon-and-word action on the footer's left group.
+fn quiet_action_button(
+    id: &str,
+    label: String,
+    icon: &'static [u8],
+    on_click: WindowAction,
+) -> impl IntoElement {
+    let group = SharedString::from(format!("{id}-icon"));
     div()
-        .id("editor-restore")
-        .group("editor-restore-icon")
+        .id(SharedString::from(id.to_string()))
+        .group(group.clone())
         .flex()
         .flex_row()
         .items_center()
         .justify_center()
         .gap(px(6.0))
         .min_h(px(36.0))
-        .px(theme::space_1())
+        .px(theme::space_2())
         .rounded(theme::r_sm())
         .text_size(theme::text_sm())
         .text_color(theme::fg_muted())
@@ -1411,10 +1424,10 @@ fn restore_button(label: String, on_click: WindowAction) -> impl IntoElement {
         .on_click(move |_event, window, cx| on_click(window, cx))
         .child(
             svg()
-                .data(ICON_UNDO)
-                .size(px(16.0))
+                .data(icon)
+                .size(px(14.0))
                 .text_color(theme::fg_muted())
-                .group_hover("editor-restore-icon", |style| style.text_color(theme::fg())),
+                .group_hover(group, |style| style.text_color(theme::fg())),
         )
         .child(SharedString::from(label))
 }
