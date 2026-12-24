@@ -76,10 +76,8 @@ use crate::theme;
 
 /// The four-corner glyph that enters concentration.
 const ICON_CONCENTRATE: &[u8] = include_bytes!("../assets/icons/concentrate.svg");
-
-/// What the zoom control shows in the V2 top row; its current value and meaning live in the aria
-/// label and the open menu.
-pub const ZOOM_CONTROL_TEXT: &str = "Aa";
+const ICON_ZOOM: &[u8] = include_bytes!("../assets/icons/zoom.svg");
+const ICON_CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron_down.svg");
 
 /// One flick of an inertial trackpad must not turn three pages.
 const TURN_COOLDOWN_MS: u64 = 180;
@@ -177,6 +175,7 @@ pub fn reading_area(
     window_height: f64,
     layout: WindowLayout,
     concentrating: bool,
+    fill_width: bool,
 ) -> ReadingArea {
     let bar = if concentrating {
         0.0
@@ -194,14 +193,18 @@ pub fn reading_area(
     } else {
         READER_PADDING
     };
-    let sheet_max = if concentrating {
+    let inner_width = (window_width - 2.0 * padding).max(0.0);
+    let available_column = (inner_width - gap - gutter).max(0.0);
+    let sheet_max = if fill_width {
+        // "Fit width" fills the application: the sheet takes every pixel the gutter leaves.
+        available_column
+    } else if concentrating {
         SHEET_MAX_CONCENTRATION
     } else if wide {
         SHEET_MAX_MAXIMIZED
     } else {
         SHEET_MAX_WINDOWED
     };
-    let inner_width = (window_width - 2.0 * padding).max(0.0);
     let group_width = (sheet_max + gap + gutter).min(inner_width);
     let column_width = (group_width - gap - gutter).max(0.0);
     let column_left = padding + (inner_width - group_width).max(0.0) / 2.0;
@@ -1480,7 +1483,7 @@ impl Reader {
             focus,
             jump_focus,
             window_layout: WindowLayout::Auto,
-            area: reading_area(0.0, 0.0, WindowLayout::Auto, false),
+            area: reading_area(0.0, 0.0, WindowLayout::Auto, false, false),
             initial_page,
             pixel_ratio,
             bookkeeping: Bookkeeping::new(),
@@ -1606,11 +1609,14 @@ impl Reader {
         layout: WindowLayout,
     ) -> Vec<RenderRequest> {
         self.window_layout = layout;
+        let fill_width =
+            self.pinned.is_none() && resolved_fit_rule(self.fit_mode, layout) == FitRule::Width;
         self.area = reading_area(
             viewport.width.to_f64(),
             viewport.height.to_f64(),
             layout,
             self.concentrating,
+            fill_width,
         );
         let mut requests = Vec::new();
         // A page whose real size corrected the stack invalidates the plan it was given: apply the view
@@ -2438,6 +2444,7 @@ pub fn view_controls(reader: &Reader, t: Translate, actions: &ReaderActions) -> 
         .flex()
         .items_center()
         .justify_center()
+        .gap(px(6.0))
         .h(px(28.0))
         .px(px(9.0))
         .rounded(theme::r_sm())
@@ -2449,7 +2456,19 @@ pub fn view_controls(reader: &Reader, t: Translate, actions: &ReaderActions) -> 
         .aria_expanded(reader.zooming)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_event, window, cx| toggle(window, cx))
-        .child(SharedString::from(ZOOM_CONTROL_TEXT));
+        .child(
+            svg()
+                .data(ICON_ZOOM)
+                .size(px(14.0))
+                .text_color(theme::fg_muted()),
+        )
+        .child(SharedString::from(label.clone()))
+        .child(
+            svg()
+                .data(ICON_CHEVRON_DOWN)
+                .size(px(12.0))
+                .text_color(theme::fg_muted()),
+        );
     if reader.zooming {
         let zoom_key = actions.zoom_key.clone();
         zoom_button = zoom_button.on_key_down(move |event, window, cx| {
@@ -2677,7 +2696,7 @@ mod tests {
     fn the_reading_area_draws_the_gutter_at_every_width_with_a_530_px_sheet_and_no_footer() {
         // Windowed three columns: the 28 px gutter is always drawn beside the 530 px sheet, with no
         // footer and no border around the whole reader.
-        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
+        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false, false);
         assert!(!windowed.wide);
         assert!(windowed.show_gutter);
         assert_eq!(windowed.gutter, 28.0);
@@ -2690,7 +2709,7 @@ mod tests {
 
     #[test]
     fn the_maximized_reader_uses_a_640_px_sheet_with_the_28_px_gutter_beside_it() {
-        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false);
+        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false, false);
         assert!(wide.wide && wide.show_gutter);
         assert_eq!(wide.gutter, 28.0);
         assert_eq!(wide.column_width, 640.0);
@@ -2701,8 +2720,20 @@ mod tests {
     }
 
     #[test]
+    fn fit_width_uses_the_whole_window_minus_padding_gap_and_gutter() {
+        let full = reading_area(1200.0, 844.0, WindowLayout::Auto, false, true);
+        // inner 1160; sheet = 1160 - 26 gap - 28 gutter.
+        assert_eq!(full.column_width, 1106.0);
+        assert_eq!(full.column_left, 20.0);
+        assert_eq!(full.gutter_left, 20.0 + 1106.0 + 26.0);
+        // Concentration keeps full width too, with no gutter to subtract.
+        let concentrated = reading_area(1200.0, 844.0, WindowLayout::Auto, true, true);
+        assert_eq!(concentrated.column_width, 1152.0);
+    }
+
+    #[test]
     fn a_narrow_window_shrinks_the_sheet_to_keep_the_gutter_inside_the_padding() {
-        let narrow = reading_area(430.0, 844.0, WindowLayout::Columns3, false);
+        let narrow = reading_area(430.0, 844.0, WindowLayout::Columns3, false, false);
         assert!(narrow.show_gutter);
         assert_eq!(narrow.gutter, 28.0);
         assert_eq!(narrow.column_left, 20.0);
@@ -2712,7 +2743,7 @@ mod tests {
 
     #[test]
     fn concentration_removes_the_bar_the_footer_the_gutter_and_centres_a_660_px_sheet() {
-        let concentrating = reading_area(1200.0, 844.0, WindowLayout::Auto, true);
+        let concentrating = reading_area(1200.0, 844.0, WindowLayout::Auto, true, false);
         assert_eq!(concentrating.body_height, 844.0);
         assert_eq!(concentrating.gutter, 0.0);
         assert!(!concentrating.show_gutter);
@@ -2723,8 +2754,8 @@ mod tests {
 
     #[test]
     fn the_page_scroller_is_clipped_to_the_reading_column_before_the_gutter() {
-        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
-        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false);
+        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false, false);
+        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false, false);
         for area in [windowed, wide] {
             assert!(area.column_left >= 0.0);
             assert!(
@@ -2766,10 +2797,9 @@ mod tests {
     }
 
     #[test]
-    fn the_zoom_control_shows_aa_with_the_localized_accessible_name() {
+    fn the_zoom_control_states_the_localized_accessible_name() {
         let en = mirk_i18n::Locale::En.translate();
         let es = mirk_i18n::Locale::Es.translate();
-        assert_eq!(ZOOM_CONTROL_TEXT, "Aa");
         assert_eq!(
             zoom_control_aria_label("Fit page", &en),
             "Zoom level: Fit page"
