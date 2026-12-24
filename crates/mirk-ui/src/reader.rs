@@ -103,15 +103,6 @@ const PAGE_FIT_PADDING: f64 = (PAGE_STACK_PADDING + PAGE_GAP) / 2.0;
 /// defect in the page (`PageRenderSet`: cancellation is not failure).
 const CANCELLED_PAGE: &str = "the page is no longer wanted";
 
-/// The white sheet's maximum width in the V2 windowed reader (artboard 05).
-const SHEET_MAX_WINDOWED: f64 = 530.0;
-
-/// The white sheet's maximum width in the maximized reader (artboard 06).
-const SHEET_MAX_MAXIMIZED: f64 = 640.0;
-
-/// The white sheet's maximum width while concentrating (artboard 07).
-const SHEET_MAX_CONCENTRATION: f64 = 660.0;
-
 /// The reader's horizontal padding in the windowed and maximized states.
 const READER_PADDING: f64 = 20.0;
 
@@ -181,7 +172,6 @@ pub fn reading_area(
     window_height: f64,
     layout: WindowLayout,
     concentrating: bool,
-    fill_width: bool,
 ) -> ReadingArea {
     let bar = if concentrating {
         0.0
@@ -200,20 +190,10 @@ pub fn reading_area(
         READER_PADDING
     };
     let inner_width = (window_width - 2.0 * padding).max(0.0);
-    let available_column = (inner_width - gap - gutter).max(0.0);
-    let sheet_max = if fill_width {
-        // Fitted rules fill the application: the sheet takes every pixel the gutter leaves.
-        available_column
-    } else if concentrating {
-        SHEET_MAX_CONCENTRATION
-    } else if wide {
-        SHEET_MAX_MAXIMIZED
-    } else {
-        SHEET_MAX_WINDOWED
-    };
-    let group_width = (sheet_max + gap + gutter).min(inner_width);
-    let column_width = (group_width - gap - gutter).max(0.0);
-    let column_left = padding + (inner_width - group_width).max(0.0) / 2.0;
+    // The reading column takes every pixel the gutter leaves: zooms above 100 % are never clipped by
+    // an artificial sheet cap, and the fitted rules measure the window they actually have.
+    let column_width = (inner_width - gap - gutter).max(0.0);
+    let column_left = padding;
     let gutter_left = column_left + column_width + gap;
 
     ReadingArea {
@@ -1489,7 +1469,7 @@ impl Reader {
             focus,
             jump_focus,
             window_layout: WindowLayout::Auto,
-            area: reading_area(0.0, 0.0, WindowLayout::Auto, false, false),
+            area: reading_area(0.0, 0.0, WindowLayout::Auto, false),
             initial_page,
             pixel_ratio,
             bookkeeping: Bookkeeping::new(),
@@ -1617,15 +1597,11 @@ impl Reader {
         layout: WindowLayout,
     ) -> Vec<RenderRequest> {
         self.window_layout = layout;
-        // Both fitted rules use the whole window: "fit width" fills it, and "fit page" needs every
-        // pixel to make the height the binding constraint instead of the old sheet cap.
-        let fill_width = self.pinned.is_none() && self.fit_mode != ReaderFit::Auto;
         self.area = reading_area(
             viewport.width.to_f64(),
             viewport.height.to_f64(),
             layout,
             self.concentrating,
-            fill_width,
         );
         let mut requests = Vec::new();
         // A page whose real size corrected the stack invalidates the plan it was given: apply the view
@@ -1788,12 +1764,16 @@ impl Reader {
             .unwrap_or_default();
 
         // The model names the page the reader is on: the first visible page, or the last one at the
-        // document's end even when the previous page still shows a sliver above it.
-        if let Some(current) = plan.current {
-            if doc.reported != Some(current) {
-                doc.reported = Some(current);
-                *current_page = current.saturating_sub(1);
-                bookkeeping.page_reported(*id, *current_page);
+        // document's end even when the previous page still shows a sliver above it. When the whole
+        // layout fits in the viewport there is no scroll evidence for that, so an explicit page turn
+        // or jump keeps naming the page instead of being reset to the first visible one.
+        if max_top > 0.5 {
+            if let Some(current) = plan.current {
+                if doc.reported != Some(current) {
+                    doc.reported = Some(current);
+                    *current_page = current.saturating_sub(1);
+                    bookkeeping.page_reported(*id, *current_page);
+                }
             }
         }
 
@@ -1981,9 +1961,19 @@ impl Reader {
             }
             ReaderKey::Home => {
                 self.scroll_to(0.0);
+                self.jump_current_page(1);
             }
             ReaderKey::End => {
                 self.scroll_to(f64::INFINITY);
+                let last = self
+                    .doc
+                    .as_ref()
+                    .and_then(|doc| doc.layout.as_ref())
+                    .map(|layout| layout.boxes.len() as u32)
+                    .unwrap_or(0);
+                if last > 0 {
+                    self.jump_current_page(last);
+                }
             }
         }
     }
@@ -1994,12 +1984,38 @@ impl Reader {
             return self.page_turn(direction);
         }
         let current = self.scroll_top();
-        self.scroll_to(current + direction as f64 * amount)
+        let max_top = self
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.layout.as_ref())
+            .map(|layout| (layout.height - self.viewport_height()).max(0.0))
+            .unwrap_or(0.0);
+        let target = (current + direction as f64 * amount).clamp(0.0, max_top);
+        if (target - current).abs() < 0.5 {
+            // No scroll room left in that direction (a small zoom where several pages fit): the step
+            // moves to the neighbouring page instead of doing nothing.
+            return self.page_turn(direction);
+        }
+        self.scroll_to(target)
+    }
+
+    /// Makes `page` (one-based) the current page without needing scroll movement: the layout may fit
+    /// entirely in the viewport, so the page change is reported explicitly.
+    fn jump_current_page(&mut self, page: u32) {
+        let Some(doc) = self.doc.as_mut() else {
+            return;
+        };
+        if page == 0 || doc.reported == Some(page) {
+            return;
+        }
+        doc.reported = Some(page);
+        self.current_page = page - 1;
+        self.bookkeeping.page_reported(self.id, page - 1);
     }
 
     /// A wheel gesture over the pages; only the page fit turns pages, anything else is the scroller's.
     pub fn wheel(&mut self, delta: f32) -> bool {
-        if self.fitted_rule() != Some(FitRule::Page) || delta.abs() < 4.0 {
+        if delta.abs() < 4.0 {
             return false;
         }
         {
@@ -2011,6 +2027,17 @@ impl Reader {
                     return false;
                 }
             }
+        }
+        // The page fit turns pages on the wheel; any other zoom lets the scroller scroll, except when
+        // the whole layout fits and there is nothing to scroll, where the wheel still turns pages.
+        let fits_without_scroll = self
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.layout.as_ref())
+            .map(|layout| layout.height <= self.area.body_height + 0.5)
+            .unwrap_or(false);
+        if self.fitted_rule() != Some(FitRule::Page) && !fits_without_scroll {
+            return false;
         }
         // GPUI's wheel delta is negative going down; the reader turns forward with a downward gesture.
         let direction = if delta < 0.0 { 1 } else { -1 };
@@ -2711,82 +2738,70 @@ mod tests {
     }
 
     #[test]
-    fn the_reading_area_draws_the_gutter_at_every_width_with_a_530_px_sheet_and_no_footer() {
-        // Windowed three columns: the 28 px gutter is always drawn beside the 530 px sheet, with no
-        // footer and no border around the whole reader.
-        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false, false);
+    fn the_reading_area_fills_the_window_with_the_gutter_beside_it_and_no_footer() {
+        // Windowed three columns: the 28 px gutter is always drawn beside the column, with no footer
+        // and no border around the whole reader. The column fills the inner width.
+        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
         assert!(!windowed.wide);
         assert!(windowed.show_gutter);
         assert_eq!(windowed.gutter, 28.0);
-        assert_eq!(windowed.column_width, 530.0);
-        assert_eq!(windowed.column_left, 25.0);
-        assert_eq!(windowed.gutter_left, 25.0 + 530.0 + 26.0);
+        // inner 594; column = 594 - 26 gap - 28 gutter.
+        assert_eq!(windowed.column_width, 540.0);
+        assert_eq!(windowed.column_left, 20.0);
+        assert_eq!(windowed.gutter_left, 20.0 + 540.0 + 26.0);
         // The scroller is the screen less the 44 px bar, and nothing else.
         assert_eq!(windowed.body_height, 844.0 - 44.0);
     }
 
     #[test]
-    fn the_maximized_reader_uses_a_640_px_sheet_with_the_28_px_gutter_beside_it() {
-        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false, false);
+    fn the_maximized_reader_fills_the_window_with_the_28_px_gutter_beside_it() {
+        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false);
         assert!(wide.wide && wide.show_gutter);
         assert_eq!(wide.gutter, 28.0);
-        assert_eq!(wide.column_width, 640.0);
-        // inner 1160; the 640 + 26 + 28 group is centred: left = 20 + (1160 - 694) / 2.
-        assert_eq!(wide.column_left, 20.0 + 233.0);
-        assert_eq!(wide.gutter_left, 20.0 + 233.0 + 640.0 + 26.0);
+        assert_eq!(wide.column_width, 1106.0);
+        assert_eq!(wide.column_left, 20.0);
+        assert_eq!(wide.gutter_left, 20.0 + 1106.0 + 26.0);
         assert_eq!(wide.body_height, 844.0 - 44.0);
     }
 
     #[test]
-    fn fit_width_uses_the_whole_window_minus_padding_gap_and_gutter() {
-        let full = reading_area(1200.0, 844.0, WindowLayout::Auto, false, true);
-        // inner 1160; sheet = 1160 - 26 gap - 28 gutter.
-        assert_eq!(full.column_width, 1106.0);
-        assert_eq!(full.column_left, 20.0);
-        assert_eq!(full.gutter_left, 20.0 + 1106.0 + 26.0);
-        // Concentration keeps full width too, with no gutter to subtract.
-        let concentrated = reading_area(1200.0, 844.0, WindowLayout::Auto, true, true);
-        assert_eq!(concentrated.column_width, 1152.0);
-    }
-
-    #[test]
-    fn a_narrow_window_shrinks_the_sheet_to_keep_the_gutter_inside_the_padding() {
-        let narrow = reading_area(430.0, 844.0, WindowLayout::Columns3, false, false);
+    fn a_narrow_window_shrinks_the_column_to_keep_the_gutter_inside_the_padding() {
+        let narrow = reading_area(430.0, 844.0, WindowLayout::Columns3, false);
         assert!(narrow.show_gutter);
         assert_eq!(narrow.gutter, 28.0);
         assert_eq!(narrow.column_left, 20.0);
-        // inner 390; sheet = 390 - 26 gap - 28 gutter.
+        // inner 390; column = 390 - 26 gap - 28 gutter.
         assert_eq!(narrow.column_width, 336.0);
     }
 
     #[test]
-    fn concentration_removes_the_bar_the_footer_the_gutter_and_centres_a_660_px_sheet() {
-        let concentrating = reading_area(1200.0, 844.0, WindowLayout::Auto, true, false);
+    fn concentration_removes_the_bar_the_footer_the_gutter_and_fills_the_inner_width() {
+        let concentrating = reading_area(1200.0, 844.0, WindowLayout::Auto, true);
         assert_eq!(concentrating.body_height, 844.0);
         assert_eq!(concentrating.gutter, 0.0);
         assert!(!concentrating.show_gutter);
-        // inner 1152; the 660 px sheet is centred: left = 24 + (1152 - 660) / 2.
-        assert_eq!(concentrating.column_width, 660.0);
-        assert_eq!(concentrating.column_left, 24.0 + 246.0);
+        // inner 1152 with no gutter to subtract.
+        assert_eq!(concentrating.column_width, 1152.0);
+        assert_eq!(concentrating.column_left, 24.0);
     }
 
     #[test]
     fn the_page_scroller_is_clipped_to_the_reading_column_before_the_gutter() {
-        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false, false);
-        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false, false);
+        let windowed = reading_area(634.0, 844.0, WindowLayout::Columns3, false);
+        let wide = reading_area(1200.0, 844.0, WindowLayout::Auto, false);
         for area in [windowed, wide] {
             assert!(area.column_left >= 0.0);
             assert!(
                 area.column_left + area.column_width <= area.gutter_left,
                 "the reading column must end before the gutter starts"
             );
-            // A page wider than the sheet stays centred and is clipped by the column, never in the
-            // gutter (windowed sheet 530 px, an A4 page at 100 % is about 612 px).
+            // A page wider than the column stays centred and is clipped by the column, never in the
+            // gutter.
             let overwide = stack_left_in_column(area.column_width, area.column_width + 120.0);
             assert_eq!(overwide, -60.0);
         }
         // A narrow page remains centred in the column.
-        assert_eq!(stack_left_in_column(530.0, 400.0), 65.0);
+        assert_eq!(stack_left_in_column(540.0, 400.0), 70.0);
     }
 
     #[test]
