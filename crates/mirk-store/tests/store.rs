@@ -6495,6 +6495,8 @@ fn a_v12_stamp_without_the_reading_objects_is_refused_and_left_untouched() {
 
 // --- S4, S5: original file metadata and hashes for file edits ---------------------------------
 
+// Test fixture builder: one positional argument per `FileOriginal` field keeps each row literal.
+#[allow(clippy::too_many_arguments)]
 fn file_original(
     title: Option<&str>,
     author: Option<&str>,
