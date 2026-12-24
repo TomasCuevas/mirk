@@ -81,6 +81,8 @@ pub struct EditorState {
     pub has_file_original: bool,
     /// Whether the file-revert confirmation is open over the editor.
     pub file_revert_open: bool,
+    /// Whether the discard-and-close confirmation is open over the editor.
+    pub close_confirm_open: bool,
 }
 
 impl EditorState {
@@ -112,6 +114,7 @@ impl EditorState {
             write_to_file: false,
             has_file_original: false,
             file_revert_open: false,
+            close_confirm_open: false,
         };
         // A field that opens with text already in it takes the caret after it, so typing appends.
         state.draft_edit.jump_to_end(&state.draft);
@@ -127,6 +130,12 @@ impl EditorState {
     /// The entry the editor shows: the current listing row when it is there, the opened one otherwise.
     pub fn shown<'a>(&'a self, entries: &'a [LibraryEntry]) -> &'a LibraryEntry {
         editor_entry(entries, &self.opened)
+    }
+
+    /// Whether the editor holds changes that closing would lose: unsaved text or cover page
+    /// drafts, including a typed-but-not-added author.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.text_dirty() || !same_cover_page(Some(&self.cover_page_draft), Some(&self.saved_page))
     }
 
     /// Whether the text group has something to save or discard (R18).
@@ -356,6 +365,8 @@ pub struct Editor {
     pub restore_focus: FocusHandle,
     /// The file-revert confirmation's focus handle.
     pub file_revert_focus: FocusHandle,
+    /// The discard-and-close confirmation's focus handle.
+    pub close_confirm_focus: FocusHandle,
     /// The title field's focus handle.
     pub title_focus: FocusHandle,
     /// The author field's focus handle.
@@ -394,6 +405,7 @@ impl Editor {
             modal_focus: cx.focus_handle(),
             restore_focus: cx.focus_handle(),
             file_revert_focus: cx.focus_handle(),
+            close_confirm_focus: cx.focus_handle(),
             title_focus,
             author_focus,
             page_focus,
@@ -416,7 +428,7 @@ impl Editor {
 
 /// What the editor's controls do in the shell.
 pub struct EditorActions {
-    /// Closes the editor.
+    /// Closes the editor, or asks before discarding unsaved edits.
     pub close: WindowAction,
     /// Focuses the title field.
     pub title_focus: WindowAction,
@@ -426,8 +438,10 @@ pub struct EditorActions {
     pub title_pointer: FieldPointerAction,
     /// Saves the title and the chips in one command.
     pub save_title: WindowAction,
-    /// Discards the text group's draft.
-    pub discard_text: WindowAction,
+    /// Dismisses the discard-and-close confirmation.
+    pub cancel_close: WindowAction,
+    /// Confirms closing the editor, discarding unsaved edits.
+    pub confirm_close: WindowAction,
     /// Asks before restoring the document's own title.
     pub ask_restore: WindowAction,
     /// Dismisses the restore confirmation.
@@ -735,6 +749,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         && !choices.is_empty()
         && !state.restore_open
         && !state.file_revert_open
+        && !state.close_confirm_open
     {
         let mut list = div()
             .id("editor-author-choices")
@@ -1148,7 +1163,7 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         "editor-discard-text",
         t.get("card.titleCancel"),
         false,
-        actions.discard_text.clone(),
+        actions.close.clone(),
     ));
     if state.text_dirty() {
         footer_actions = footer_actions.child(footer_button(
@@ -1284,6 +1299,54 @@ pub fn modals(view: ModalsView<'_>) -> Vec<AnyElement> {
         rendered.push(
             revert
                 .render(move |window, cx| close_revert(window, cx), revert_body)
+                .into_any_element(),
+        );
+    }
+
+    if state.close_confirm_open {
+        let confirm = Modal::new(
+            "document-close-confirm",
+            t.get("card.discardConfirmTitle"),
+            ModalSize::Narrow,
+            editor.close_confirm_focus.clone(),
+        );
+        let confirm_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(9.6))
+            .child(
+                div()
+                    .text_size(theme::text_sm())
+                    .line_height(px(19.5))
+                    .text_color(theme::fg_muted())
+                    .child(SharedString::from(t.get("card.discardConfirmBody"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(6.4))
+                    .child(action_button(
+                        "editor-cancel-close",
+                        t.get("card.titleCancel"),
+                        ICON_CANCEL,
+                        ActionKind::Secondary,
+                        actions.cancel_close.clone(),
+                    ))
+                    .child(action_button(
+                        "editor-confirm-close",
+                        t.get("card.discardConfirmAction"),
+                        ICON_TRASH,
+                        ActionKind::Primary,
+                        actions.confirm_close.clone(),
+                    )),
+            );
+        let cancel_close = actions.cancel_close.clone();
+        rendered.push(
+            confirm
+                .render(move |window, cx| cancel_close(window, cx), confirm_body)
                 .into_any_element(),
         );
     }
@@ -1890,6 +1953,22 @@ mod tests {
         // A fresh open starts unchecked every time (S1).
         let reopened = EditorState::seed(std::slice::from_ref(&opened), &opened);
         assert!(!reopened.write_to_file);
+    }
+
+    #[test]
+    fn unsaved_changes_cover_text_and_cover_page_drafts() {
+        let opened = document(7, "Original");
+        let mut state = EditorState::seed(std::slice::from_ref(&opened), &opened);
+        assert!(!state.has_unsaved_changes());
+        state.draft.push('!');
+        assert!(state.has_unsaved_changes());
+        state.discard_text();
+        assert!(!state.has_unsaved_changes());
+        state.add_author("Someone");
+        assert!(state.has_unsaved_changes());
+        state.discard_text();
+        state.cover_page_draft = "3".to_string();
+        assert!(state.has_unsaved_changes());
     }
 
     #[test]

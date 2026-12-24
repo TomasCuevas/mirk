@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 269 keys, English and Spanish key-for-key.
+//! 272 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -123,6 +123,9 @@ pub const KEYS: &[&str] = &[
     "card.fileRevertBody",
     "card.fileRevertConfirm",
     "card.fileRevertCancel",
+    "card.discardConfirmTitle",
+    "card.discardConfirmBody",
+    "card.discardConfirmAction",
     "progress.by",
     "progress.closed",
     "progress.manual",
@@ -396,6 +399,9 @@ pub fn en(key: &str) -> Option<&'static str> {
         "card.fileRevertBody" => "The PDF file is restored to the metadata it had before Mirk wrote to it, and the document's title and authors return to the original values.",
         "card.fileRevertConfirm" => "Revert file",
         "card.fileRevertCancel" => "Cancel",
+        "card.discardConfirmTitle" => "Discard the changes?",
+        "card.discardConfirmBody" => "There are unsaved changes in the form. If you close the editor now, they will be lost.",
+        "card.discardConfirmAction" => "Discard and close",
         "progress.by" => "recorded by {viewer}",
         "progress.closed" => "recorded when {viewer} closed",
         "progress.manual" => "set by you",
@@ -671,6 +677,9 @@ pub fn es(key: &str) -> Option<&'static str> {
         "card.fileRevertBody" => "El archivo PDF vuelve a los metadatos que tenía antes de que Mirk escribiera en él, y el título y los autores del documento vuelven a los valores originales.",
         "card.fileRevertConfirm" => "Revertir archivo",
         "card.fileRevertCancel" => "Cancelar",
+        "card.discardConfirmTitle" => "¿Descartar los cambios?",
+        "card.discardConfirmBody" => "Hay cambios sin guardar en el formulario. Si cerrás el editor ahora, se pierden.",
+        "card.discardConfirmAction" => "Descartar y cerrar",
         "progress.by" => "registrado por {viewer}",
         "progress.closed" => "registrado al cerrar {viewer}",
         "progress.manual" => "fijado por usted",

@@ -2632,8 +2632,23 @@ fn restore_editor_title(shell: &mut Shell, t: &Translate) {
 /// What the document editor's controls do in the shell.
 fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
     EditorActions {
-        close: window_action(weak, |shell, _window, _cx| {
-            shell.editor = None;
+        close: window_action(weak, |shell, window, cx| {
+            let dirty = shell
+                .editor
+                .as_ref()
+                .map(|editor| editor.state.has_unsaved_changes())
+                .unwrap_or(false);
+            if dirty {
+                if let Some(editor) = shell.editor.as_mut() {
+                    editor.state.suggestions_open = false;
+                    editor.state.highlighted = -1;
+                    editor.state.close_confirm_open = true;
+                    let handle = editor.close_confirm_focus.clone();
+                    window.focus(&handle, cx);
+                }
+            } else {
+                shell.editor = None;
+            }
         }),
         title_focus: window_action(weak, |shell, window, cx| {
             if let Some(editor) = shell.editor.as_ref() {
@@ -2669,10 +2684,15 @@ fn editor_actions(weak: &WeakEntity<Shell>, t: Translate) -> EditorActions {
             save_editor_title(shell, &t);
             cx.notify();
         }),
-        discard_text: window_action(weak, |shell, _window, _cx| {
+        cancel_close: window_action(weak, |shell, window, cx| {
             if let Some(editor) = shell.editor.as_mut() {
-                editor.state.discard_text();
+                editor.state.close_confirm_open = false;
+                let handle = editor.modal_focus.clone();
+                window.focus(&handle, cx);
             }
+        }),
+        confirm_close: window_action(weak, |shell, _window, _cx| {
+            shell.editor = None;
         }),
         ask_restore: window_action(weak, |shell, window, cx| {
             if let Some(editor) = shell.editor.as_mut() {

@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 269, "the catalogue key count");
+        assert_eq!(keys().len(), 272, "the catalogue key count");
     }
 
     #[test]
