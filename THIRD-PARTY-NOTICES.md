@@ -108,8 +108,10 @@ Notable direct dependencies, all permissive: `gpui` and `gpui_platform` (**Apach
 `minisign-verify` (MIT — the update signature check), `base64` (MIT OR Apache-2.0), `ureq` (MIT OR
 Apache-2.0 — the updater's HTTP client), `image` (MIT OR Apache-2.0) and `png` (MIT OR Apache-2.0 —
 the reader's page textures and the tray icon), `wgpu` / `resvg` / `cosmic-text` (MIT OR Apache-2.0,
-through GPUI), `rusqlite` and `libsqlite3-sys` (MIT), `pdfium-render` (MIT OR Apache-2.0), `serde`,
-`serde_json`, `sha2` and `thiserror` (MIT OR Apache-2.0), `inotify` (ISC).
+through GPUI), `rusqlite` and `libsqlite3-sys` (MIT), `pdfium-render` (MIT OR Apache-2.0), `lopdf` (MIT — reads and
+rewrites the PDF's own metadata when the reader opts in), `libc` (MIT OR Apache-2.0 — file flags and
+extended attributes of the rewritten PDF), `serde`, `serde_json`, `sha2` and `thiserror`
+(MIT OR Apache-2.0), `inotify` (ISC).
 
 ## How this list is produced
 
