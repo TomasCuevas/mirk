@@ -1,6 +1,6 @@
 # Reading history — the Historial screen, its day log and the year calendar
 
-Status: **planned, not started.** Owner decisions taken in the app form «Historial de lectura — decisiones»
+Status: **implemented on `feat/reading-history`**, not merged or delivered. Owner decisions taken in the app form «Historial de lectura — decisiones»
 (see L4). The built-in reader already records `reading_sessions` and `page_visits` (schema V12; current
 V15), and `progress.read_at` records when an external viewer observed reading. This feature is a read
 layer plus one screen: no migration, no new writes, nothing stored.
@@ -66,13 +66,13 @@ layer plus one screen: no migration, no new writes, nothing stored.
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T0 | Mockup in `design/historial/`: windowed, maximized and states boards reviewed before implementation. | S1–S9 | design | — |
-| T1 | Store range reads: page visits between two instants; non-native progress rows with `read_at` between two instants. Tests: inclusive start, exclusive end, native/manual rows filtered out, empty range. | S6, S8 | inline | — |
-| T2 | Aggregation in `mirk-ui-model`: local-day helper, per-day per-document page counts (S2 threshold), day time, four levels, external entries with native-wins merge, year grid buckets. | S2, S5, S6, S7 | inline | — |
-| T3 | Screen wiring: `Screen::History` and its hash, rail icon and label, render arm, nav keys, empty states. | S1, S9, S10 | inline | — |
-| T4 | History screen with the heatmap calendar (columns, month labels, levels, tooltip, click-selects-day), the Mon–Sun strip and the day's entry list with external "Leído en otro lector" rows. | S3, S4, S5, S9 | inline | — |
-| T5 | Tests: 999/1000 ms boundary, revisits sum and do not double count, visit crossing midnight, several documents in one day, external-only day and native-wins merge, year boundary (Jan 1 / Dec 31), DST day lengths, week strip alignment, empty year; screen model tests. | S2–S9 | inline | — |
-| T6 | README: "What you get" mentions the reading history with the heatmap; no other docs change. | S1 | inline | — |
+| T0 | Mockup in `design/historial/`: windowed, maximized and states boards reviewed before implementation. | S1–S9 | design | 0a03a62 |
+| T1 | Store range reads: page visits between two instants; non-native progress rows with `read_at` between two instants. Tests: inclusive start, exclusive end, native/manual rows filtered out, empty range. | S6, S8 | inline | 788f884 |
+| T2 | Aggregation in `mirk-ui-model`: local-day helper, per-day per-document page counts (S2 threshold), day time, four levels, external entries with native-wins merge, year grid buckets. | S2, S5, S6, S7 | inline | 64c1991 |
+| T3 | Screen wiring: `Screen::History` and its hash, rail icon and label, render arm, nav keys, empty states. | S1, S9, S10 | inline | a90defa |
+| T4 | History screen with the heatmap calendar (columns, month labels, levels, tooltip, click-selects-day), the Mon–Sun strip and the day's entry list with external "Leído en otro lector" rows. | S3, S4, S5, S9 | inline | a90defa |
+| T5 | Tests: 999/1000 ms boundary, revisits sum and do not double count, visit crossing midnight, several documents in one day, external-only day and native-wins merge, year boundary (Jan 1 / Dec 31), DST day lengths, week strip alignment, empty year; screen model tests. | S2–S9 | inline | 788f884, 64c1991, a90defa |
+| T6 | README: "What you get" mentions the reading history with the heatmap; no other docs change. | S1 | inline | a90defa |
 
 ## Open follow-ups (not in this feature)
 
@@ -114,3 +114,16 @@ layer plus one screen: no migration, no new writes, nothing stored.
   be capped at 53 columns while keeping every day of the year — a leap year starting on Sunday spans
   54 week columns. S4 corrected to state the calendar truth (52/53/54 columns). T1 commit `788f884`
   holds the store range reads; T2 commit adds `mirk-ui-model::history`.
+- **L12** — Implementation closed on branch `feat/reading-history`: `0a03a62` design + plan, `788f884`
+  T1, `64c1991` T2, `a90defa` T3/T4/T5/T6. Checks: `cargo test --workspace` all suites pass (221
+  `mirk-ui-model`, 115 `mirk-store`, 41 `mirk-ui`, 7 `mirk-i18n`); `cargo clippy --workspace
+  --all-targets -- -D warnings` clean after adding the project's usual
+  `#[allow(clippy::too_many_arguments)]` to the day-panel helper; `cargo fmt --all --check` clean.
+  Headless capture of the real screen: `/tmp/mirk-history-shots/08-historial.png` (windowed) and
+  `09-historial-maximizado.png` (maximized), empty year / English locale. Deviations accepted for
+  this slice: GPUI tooltips are hover/long-press (no per-cell keyboard focus or tab traversal, since
+  no existing GPUI list here has per-item focus); the selected-cell ring is a 2 px inner border
+  rather than an offset outline; `a90defa` is larger than 400 authored lines because route wiring,
+  i18n, GPUI view, tests, capture hooks and README are one reviewable screen — publishing may split
+  T3 (wiring + i18n) from T4 (screen rendering) into two PR slices. Delivery (push, PR, merge) was
+  not requested and remains the owner's decision.
