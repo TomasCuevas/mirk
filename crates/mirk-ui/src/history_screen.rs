@@ -244,7 +244,9 @@ struct CalendarMetrics {
 }
 
 fn calendar_metrics(wide: bool, weeks: usize, available: f32) -> CalendarMetrics {
-    let gap = if wide { 3.0 } else { 1.5 };
+    // Whole logical pixels on purpose: GPUI rounds a fractional column gap down (1.5 renders as
+    // 1 px, which left the 53-column grid 26 px short of its column). Keep cell + gap pitch.
+    let gap = if wide { 3.0 } else { 2.0 };
     let label_w = if wide { 26.0 } else { 18.0 };
     let col_gap = 6.0;
     let count = weeks.max(1) as f32;
@@ -462,6 +464,19 @@ fn empty_slot(metrics: &CalendarMetrics) -> AnyElement {
         .into_any_element()
 }
 
+/// A day after today reads as an empty cell of the year grid: future days stay inert but draw the
+/// same empty frame as a day with nothing read, so the calendar visibly spans the whole year.
+fn future_cell(metrics: &CalendarMetrics) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(metrics.cell))
+        .rounded(px(2.0))
+        .bg(theme::surface_1())
+        .border_1()
+        .border_color(theme::line())
+        .into_any_element()
+}
+
 fn day_cell(
     day: DayCell,
     selected: LocalDate,
@@ -470,7 +485,7 @@ fn day_cell(
     actions: &HistoryActions,
 ) -> AnyElement {
     if day.future {
-        return empty_slot(metrics);
+        return future_cell(metrics);
     }
 
     let tip = format_day_tooltip(&day, t);
@@ -942,7 +957,12 @@ mod tests {
                 (available - used).abs() < 0.01,
                 "width {width}: used {used} vs {available}"
             );
-            assert!(metrics.cell >= 8.0, "width {width}: {}", metrics.cell);
+            assert!(metrics.gap >= 2.0, "width {width}: {}", metrics.gap);
+            assert!(
+                metrics.cell >= 7.5,
+                "width {width}: cells stay near the board size: {}",
+                metrics.cell
+            );
         }
     }
 
