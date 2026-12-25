@@ -95,12 +95,10 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 .day:focus-visible{outline:2px solid var(--line-focus);outline-offset:2px}
 .day.future{background:transparent;box-shadow:none;cursor:default;pointer-events:none}
 .day.void{visibility:hidden;pointer-events:none}
-.day::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);z-index:30;
-  transform:translateX(-50%) translateY(2px);padding:5px 9px;border-radius:var(--r-sm);
+.daytip{position:fixed;z-index:50;left:0;top:0;padding:5px 9px;border-radius:var(--r-sm);
   background:var(--canvas);color:var(--fg);border:1px solid var(--line-strong);
-  font-size:var(--text-xs);line-height:1.3;white-space:nowrap;pointer-events:none;
-  opacity:0;visibility:hidden;transition:opacity var(--fast) var(--ease)}
-.day:hover::after,.day:focus-visible::after,.day.tip-on::after{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0)}
+  font-size:var(--text-xs);line-height:1.3;white-space:nowrap;pointer-events:none}
+.daytip[hidden]{display:none}
 
 /* day panel */
 .day-panel{border-left:1px solid var(--line);padding:2px 0 0 30px;min-width:0}
@@ -219,6 +217,7 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
   </div>
 </main>
 </div>
+<div class="daytip" id="day-tip" role="tooltip" hidden></div>
 <script>
 (function () {
   var MONTHS = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -327,6 +326,34 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
     external: ['2026-03-02', '2026-05-18', '2026-08-09', '2026-11-03'],
     override: { '2026-04-10': 23 }
   });
+
+  var tip = document.getElementById('day-tip');
+  var pinnedCell = document.querySelector('#cal-year .day.tip-on');
+  function showTip(cell) {
+    var label = cell.getAttribute('data-tip') || '';
+    if (!label) { return; }
+    tip.textContent = label;
+    tip.hidden = false;
+    var r = cell.getBoundingClientRect();
+    var w = tip.offsetWidth, h = tip.offsetHeight, margin = 8;
+    var x = r.left + r.width / 2 - w / 2;
+    if (x < margin) { x = margin; }
+    if (x + w > window.innerWidth - margin) { x = window.innerWidth - margin - w; }
+    var y = r.top - h - 7;
+    if (y < margin) { y = r.bottom + 7; }
+    tip.style.left = Math.round(x) + 'px';
+    tip.style.top = Math.round(y) + 'px';
+  }
+  function hideTip() {
+    if (pinnedCell) { showTip(pinnedCell); } else { tip.hidden = true; }
+  }
+  document.querySelectorAll('#cal-year .day[data-tip]').forEach(function (cell) {
+    cell.addEventListener('mouseenter', function () { showTip(cell); });
+    cell.addEventListener('mouseleave', hideTip);
+    cell.addEventListener('focus', function () { showTip(cell); });
+    cell.addEventListener('blur', hideTip);
+  });
+  if (pinnedCell) { showTip(pinnedCell); }
 })();
 </script>
 </body>

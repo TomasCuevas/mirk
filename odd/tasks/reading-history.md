@@ -28,9 +28,9 @@ layer plus one screen: no migration, no new writes, nothing stored.
 - **S4** — The screen carries a calendar like GitHub's commit history. Owner: *"un calendario similar al
   historial de commits de GitHub"* and *"Año calendario actual (enero–diciembre)"*. One cell per day,
   columns are weeks Monday–Sunday, covering the current calendar year (Jan 1 – Dec 31, local time),
-  month names above the grid; every day of the year stays present, so a year can span 53 columns (52
-  in a common year starting on Monday; 54 in the leap year starting on Sunday, e.g. 2012 or 2040);
-  future days and days with nothing read are empty cells; a day cell selects that day (S3).
+  month names above the grid; every day of the year stays present, so a common year spans 53 week
+  columns (and most leap years too), and a leap year that begins on Sunday spans 54 (e.g. 2012 or
+  2040); future days and days with nothing read are empty cells; a day cell selects that day (S3).
 - **S5** — Heatmap intensity is pages counted under S2, in four fixed levels — 1–9, 10–24, 25–49, 50+ —
   never scaled relative to the year's maximum. Tooltip of a day shows its local date, pages read, and
   reading time. Owner: *"Páginas para el color y tiempo en el tooltip"*. Time of a day = sum of
@@ -112,7 +112,8 @@ layer plus one screen: no migration, no new writes, nothing stored.
   code work units follow on `feat/reading-history`.
 - **L11** — Technical correction from implementation evidence (T2): a Monday-first year grid cannot
   be capped at 53 columns while keeping every day of the year — a leap year starting on Sunday spans
-  54 week columns. S4 corrected to state the calendar truth (52/53/54 columns). T1 commit `788f884`
+  54 week columns. S4 corrected to state the calendar truth (53 columns in a common year and most
+  leap years; 54 in a leap year starting on Sunday). T1 commit `788f884`
   holds the store range reads; T2 commit adds `mirk-ui-model::history`.
 - **L12** — Implementation closed on branch `feat/reading-history`: `0a03a62` design + plan, `788f884`
   T1, `64c1991` T2, `a90defa` T3/T4/T5/T6. Checks: `cargo test --workspace` all suites pass (221
@@ -127,3 +128,11 @@ layer plus one screen: no migration, no new writes, nothing stored.
   i18n, GPUI view, tests, capture hooks and README are one reviewable screen — publishing may split
   T3 (wiring + i18n) from T4 (screen rendering) into two PR slices. Delivery (push, PR, merge) was
   not requested and remains the owner's decision.
+- **L13** — Owner asked to fix the non-blocking review findings (*"Arregla esos errores"*) after the
+  five review slices were approved. Fix commit: `format_week_aria` now names each endpoint with its
+  own month (and both years when the week crosses a year) via new catalog keys `history.date.longYear`
+  and `history.weekAriaSpan` (339 keys), with cross-month and cross-year tests; a 54-column grid test
+  covers 2012 and 2040; the windowed and maximized design boards clamp the day tooltip inside the
+  viewport; S4/L11 state the 53/54-column truth (the earlier 52-column phrase was wrong — a common
+  year already needs 53 Monday-first columns). The level-boundary (9/10, 24/25, 49/50) and day-log
+  ordering tests already existed in `history.rs` from T2, so that design-slice note needed no code.

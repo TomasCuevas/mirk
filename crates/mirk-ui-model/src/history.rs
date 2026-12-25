@@ -504,16 +504,43 @@ pub fn format_week_heading(date: LocalDate, t: &Translate) -> String {
     t.with("history.weekHeading", &[("month", &month)])
 }
 
+/// A date with its month (`30 de marzo` / `March 30`), adding the year when the week crosses one.
+fn format_aria_endpoint(date: LocalDate, with_year: bool, t: &Translate) -> String {
+    let day = date.day.to_string();
+    let month = month_name(date.month, t);
+    if with_year {
+        let year = date.year.to_string();
+        t.with(
+            "history.date.longYear",
+            &[("day", &day), ("month", &month), ("year", &year)],
+        )
+    } else {
+        t.with("history.date.long", &[("day", &day), ("month", &month)])
+    }
+}
+
 /// The week strip's accessible label for the week that contains `date`.
+///
+/// When the week spans two months or two years, each endpoint names its own month (and both carry
+/// the year) so the announced range never borrows the selected day's month for the other endpoint.
 pub fn format_week_aria(date: LocalDate, t: &Translate) -> String {
     let week = week_dates(date);
-    let from = week[0].day.to_string();
-    let to = week[6].day.to_string();
-    let month = month_name(date.month, t);
-    t.with(
-        "history.weekAria",
-        &[("from", &from), ("to", &to), ("month", &month)],
-    )
+    let start = week[0];
+    let end = week[6];
+    if start.year == end.year && start.month == end.month {
+        let from = start.day.to_string();
+        let to = end.day.to_string();
+        let month = month_name(start.month, t);
+        t.with(
+            "history.weekAria",
+            &[("from", &from), ("to", &to), ("month", &month)],
+        )
+    } else {
+        let with_year = start.year != end.year;
+        let from = format_aria_endpoint(start, with_year, t);
+        let to = format_aria_endpoint(end, with_year, t);
+        t.with("history.weekAriaSpan", &[("from", &from), ("to", &to)])
+    }
 }
 
 /// `1 página` / `16 páginas` in the interface language.
@@ -929,6 +956,55 @@ mod tests {
         assert!(last[4].is_none());
         assert!(last[6].is_none());
         assert_eq!(history.weeks.len(), 53);
+    }
+
+    #[test]
+    fn leap_year_starting_on_sunday_spans_fifty_four_weeks() {
+        let zone = FixedZone(0);
+        for year in [2012, 2040] {
+            let history = build_history(year, date(year, 12, 31), &[], &[], &zone);
+            assert_eq!(history.weeks.len(), 54, "year {year}");
+            let first = history.weeks[0].days;
+            for day in &first[..6] {
+                assert!(day.is_none());
+            }
+            assert_eq!(first[6].unwrap().date, date(year, 1, 1));
+            let days = history
+                .weeks
+                .iter()
+                .flat_map(|week| week.days.iter().flatten())
+                .count();
+            assert_eq!(days, 366, "year {year}");
+            let last = history.weeks[53].days;
+            assert_eq!(last[0].unwrap().date, date(year, 12, 31));
+            assert!(last[1..].iter().all(Option::is_none));
+        }
+    }
+
+    #[test]
+    fn week_aria_names_each_endpoint_with_its_own_month_and_year() {
+        let es = mirk_i18n::Locale::Es.translate();
+        let en = mirk_i18n::Locale::En.translate();
+
+        let cross_month = date(2026, 4, 1);
+        assert_eq!(
+            format_week_aria(cross_month, &es),
+            "Días de la semana del 30 de marzo al 5 de abril"
+        );
+        assert_eq!(
+            format_week_aria(cross_month, &en),
+            "Days of the week from March 30 to April 5"
+        );
+
+        let cross_year = date(2025, 12, 31);
+        assert_eq!(
+            format_week_aria(cross_year, &es),
+            "Días de la semana del 29 de diciembre de 2025 al 4 de enero de 2026"
+        );
+        assert_eq!(
+            format_week_aria(cross_year, &en),
+            "Days of the week from December 29, 2025 to January 4, 2026"
+        );
     }
 
     #[test]

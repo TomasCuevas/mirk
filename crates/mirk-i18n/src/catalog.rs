@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 337 keys, English and Spanish key-for-key.
+//! 339 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -42,6 +42,8 @@ pub const KEYS: &[&str] = &[
     "history.weekAria",
     "history.date.long",
     "history.date.weekday",
+    "history.date.longYear",
+    "history.weekAriaSpan",
     "history.dayEmpty",
     "history.noReading",
     "history.noPages",
@@ -383,6 +385,8 @@ pub fn en(key: &str) -> Option<&'static str> {
         "history.weekAria" => "Days of the week from {from} to {to} of {month}",
         "history.date.long" => "{month} {day}",
         "history.date.weekday" => "{weekday}, {date}",
+        "history.date.longYear" => "{month} {day}, {year}",
+        "history.weekAriaSpan" => "Days of the week from {from} to {to}",
         "history.dayEmpty" => "No reading on {date}.",
         "history.noReading" => "No reading",
         "history.noPages" => "No pages",
@@ -726,6 +730,8 @@ pub fn es(key: &str) -> Option<&'static str> {
         "history.weekAria" => "Días de la semana del {from} al {to} de {month}",
         "history.date.long" => "{day} de {month}",
         "history.date.weekday" => "{weekday} {date}",
+        "history.date.longYear" => "{day} de {month} de {year}",
+        "history.weekAriaSpan" => "Días de la semana del {from} al {to}",
         "history.dayEmpty" => "Sin lecturas el {date}.",
         "history.noReading" => "Sin lecturas",
         "history.noPages" => "Sin páginas",
