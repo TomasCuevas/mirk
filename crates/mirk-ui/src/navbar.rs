@@ -1,7 +1,7 @@
 //! The shell's permanent V2 navigation rail (S6).
 //!
-//! One 56 px rail at every width: the 26 px brand mark at the top, Inicio and Biblioteca beneath it,
-//! and Ajustes pinned to the bottom. The destination marked current comes from `navbar_screen(view)` —
+//! One 56 px rail at every width: the 26 px brand mark at the top, Inicio, Biblioteca and Historial
+//! beneath it, and Ajustes pinned to the bottom. The destination marked current comes from `navbar_screen(view)` —
 //! never from a per-screen guess, so a category list keeps Inicio marked. There is no bottom bar and
 //! no width-dependent arrangement anymore.
 
@@ -13,6 +13,7 @@ use crate::theme;
 
 const ICON_HOME: &[u8] = include_bytes!("../assets/icons/nav_home.svg");
 const ICON_LIBRARY: &[u8] = include_bytes!("../assets/icons/nav_library.svg");
+const ICON_HISTORY: &[u8] = include_bytes!("../assets/icons/nav_history.svg");
 const ICON_SETTINGS: &[u8] = include_bytes!("../assets/icons/nav_settings.svg");
 
 const BUTTON_SIZE: f32 = 36.0;
@@ -24,6 +25,7 @@ fn icon_for(screen: Screen) -> &'static [u8] {
     match screen {
         Screen::Home => ICON_HOME,
         Screen::Library => ICON_LIBRARY,
+        Screen::History => ICON_HISTORY,
         Screen::Settings => ICON_SETTINGS,
     }
 }

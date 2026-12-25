@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mirk_i18n::Translate;
 use mirk_store::{StoredExternalReading, StoredPageVisit};
 
 /// Minimum summed visible milliseconds for a page to count as read on a local day (S2).
@@ -229,6 +230,14 @@ impl History {
             entries: Vec::new(),
         })
     }
+
+    /// Whether any day of the year recorded a counted page or an external reading (S9).
+    pub fn has_readings(&self) -> bool {
+        self.weeks
+            .iter()
+            .flat_map(|week| week.days.iter().flatten())
+            .any(|cell| cell.pages > 0 || cell.external_only)
+    }
 }
 
 #[derive(Default)]
@@ -391,6 +400,197 @@ pub fn build_history(
         weeks,
         day_logs,
     }
+}
+
+/// The Monday-to-Sunday dates of the week that contains `date`.
+pub fn week_dates(date: LocalDate) -> [LocalDate; 7] {
+    let days = days_from_civil(date.year, date.month, date.day);
+    let monday = days - weekday_monday_zero(days) as i64;
+    std::array::from_fn(|offset| civil_from_days(monday + offset as i64))
+}
+
+/// The Monday-based weekday of `date`: Monday = 0 through Sunday = 6.
+pub fn weekday_index(date: LocalDate) -> usize {
+    weekday_monday_zero(days_from_civil(date.year, date.month, date.day))
+}
+
+/// The week column where each month of `year` begins in the Monday-first year grid.
+pub fn month_columns(year: i32) -> [(u32, usize); 12] {
+    let first = days_from_civil(year, 1, 1);
+    let first_offset = weekday_monday_zero(first);
+    std::array::from_fn(|index| {
+        let month = index as u32 + 1;
+        let day_index = (days_from_civil(year, month, 1) - first) as usize;
+        (month, (first_offset + day_index) / 7)
+    })
+}
+
+const MONTH_KEYS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+const WEEKDAY_KEYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+fn month_key(month: u32) -> Option<&'static str> {
+    month
+        .checked_sub(1)
+        .and_then(|index| MONTH_KEYS.get(index as usize).copied())
+}
+
+fn weekday_key(weekday: usize) -> Option<&'static str> {
+    WEEKDAY_KEYS.get(weekday).copied()
+}
+
+/// A month's full name in the interface language.
+pub fn month_name(month: u32, t: &Translate) -> String {
+    match month_key(month) {
+        Some(key) => t.get(&format!("history.month.{key}")),
+        None => String::new(),
+    }
+}
+
+/// A month's short name for the calendar header.
+pub fn month_short(month: u32, t: &Translate) -> String {
+    match month_key(month) {
+        Some(key) => t.get(&format!("history.monthShort.{key}")),
+        None => String::new(),
+    }
+}
+
+/// A weekday's full name, Monday = 0 through Sunday = 6.
+pub fn weekday_name(weekday: usize, t: &Translate) -> String {
+    match weekday_key(weekday) {
+        Some(key) => t.get(&format!("history.weekday.{key}")),
+        None => String::new(),
+    }
+}
+
+/// A weekday's short name, Monday = 0 through Sunday = 6.
+pub fn weekday_short(weekday: usize, t: &Translate) -> String {
+    match weekday_key(weekday) {
+        Some(key) => t.get(&format!("history.weekdayShort.{key}")),
+        None => String::new(),
+    }
+}
+
+fn capitalize_first(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A date in the interface's long form: `10 de abril` / `April 10`.
+pub fn format_long_date(date: LocalDate, t: &Translate) -> String {
+    let day = date.day.to_string();
+    let month = month_name(date.month, t);
+    t.with("history.date.long", &[("day", &day), ("month", &month)])
+}
+
+/// A weekday and date: `Viernes 10 de abril` / `Friday, April 10`.
+pub fn format_weekday_date(date: LocalDate, t: &Translate) -> String {
+    let weekday = weekday_name(weekday_index(date), t);
+    let date_text = format_long_date(date, t);
+    t.with(
+        "history.date.weekday",
+        &[("weekday", &weekday), ("date", &date_text)],
+    )
+}
+
+/// The week strip heading: `Semana de lectura · Abril`.
+pub fn format_week_heading(date: LocalDate, t: &Translate) -> String {
+    let month = capitalize_first(&month_name(date.month, t));
+    t.with("history.weekHeading", &[("month", &month)])
+}
+
+/// The week strip's accessible label for the week that contains `date`.
+pub fn format_week_aria(date: LocalDate, t: &Translate) -> String {
+    let week = week_dates(date);
+    let from = week[0].day.to_string();
+    let to = week[6].day.to_string();
+    let month = month_name(date.month, t);
+    t.with(
+        "history.weekAria",
+        &[("from", &from), ("to", &to), ("month", &month)],
+    )
+}
+
+/// `1 página` / `16 páginas` in the interface language.
+pub fn page_count_label(pages: u32, t: &Translate) -> String {
+    if pages == 1 {
+        t.get("history.pagesOne")
+    } else {
+        t.with("history.pagesMany", &[("count", &pages.to_string())])
+    }
+}
+
+/// A duration in minutes or hours, matching the mockup's `45 min` / `1 h 5 min`.
+pub fn format_duration(time_ms: i64, t: &Translate) -> String {
+    let minutes = ((time_ms.max(0) as f64) / 60_000.0).round() as i64;
+    if minutes < 60 {
+        t.with("history.minutes", &[("minutes", &minutes.to_string())])
+    } else {
+        let hours = minutes / 60;
+        let rest = minutes % 60;
+        if rest == 0 {
+            t.with("history.hours", &[("hours", &hours.to_string())])
+        } else {
+            t.with(
+                "history.hoursMinutes",
+                &[
+                    ("hours", &hours.to_string()),
+                    ("minutes", &rest.to_string()),
+                ],
+            )
+        }
+    }
+}
+
+/// The one meta line of a native day entry: `10 de abril · 16 páginas`.
+pub fn format_entry_meta(date: LocalDate, pages: u32, t: &Translate) -> String {
+    let date_text = format_long_date(date, t);
+    let pages_text = page_count_label(pages, t);
+    t.with(
+        "history.entryMeta",
+        &[("date", &date_text), ("pages", &pages_text)],
+    )
+}
+
+/// The day cell's tooltip: date, pages and time, or the external reading label (S5).
+pub fn format_day_tooltip(cell: &DayCell, t: &Translate) -> String {
+    let date = format_long_date(cell.date, t);
+    if cell.external_only {
+        t.with("history.tooltipExternal", &[("date", &date)])
+    } else if cell.pages > 0 {
+        let pages = page_count_label(cell.pages, t);
+        let time = format_duration(cell.time_ms, t);
+        t.with(
+            "history.tooltipRead",
+            &[("date", &date), ("pages", &pages), ("time", &time)],
+        )
+    } else {
+        t.with("history.tooltipEmpty", &[("date", &date)])
+    }
+}
+
+/// The day log's right-aligned stat: pages and time, or the honest empty labels (S9).
+pub fn format_day_stat(log: &DayLog, t: &Translate) -> String {
+    if log.pages > 0 {
+        let pages = page_count_label(log.pages, t);
+        let time = format_duration(log.time_ms, t);
+        t.with("history.dayStat", &[("pages", &pages), ("time", &time)])
+    } else if log.entries.iter().any(DayEntry::is_external) {
+        t.get("history.noPages")
+    } else {
+        t.get("history.noReading")
+    }
+}
+
+/// The plain sentence shown for a selected day with no entries (S9).
+pub fn format_empty_day_line(date: LocalDate, t: &Translate) -> String {
+    let date = format_long_date(date, t);
+    t.with("history.dayEmpty", &[("date", &date)])
 }
 
 #[cfg(test)]
@@ -770,5 +970,184 @@ mod tests {
         let (from, to) = fetch_window_secs(2024);
         assert_eq!(from, utc(2024, 1, 1, 0, 0, 0) - 2 * 86_400);
         assert_eq!(to, utc(2025, 1, 1, 0, 0, 0) + 2 * 86_400);
+    }
+
+    #[test]
+    fn week_dates_walk_monday_to_sunday_across_month_and_year_boundaries() {
+        assert_eq!(
+            week_dates(date(2026, 4, 10)),
+            [
+                date(2026, 4, 6),
+                date(2026, 4, 7),
+                date(2026, 4, 8),
+                date(2026, 4, 9),
+                date(2026, 4, 10),
+                date(2026, 4, 11),
+                date(2026, 4, 12),
+            ]
+        );
+        assert_eq!(weekday_index(date(2026, 4, 6)), 0);
+        assert_eq!(weekday_index(date(2026, 4, 12)), 6);
+        let first_week = week_dates(date(2026, 1, 1));
+        assert_eq!(first_week[0], date(2025, 12, 29));
+        assert_eq!(first_week[3], date(2026, 1, 1));
+        assert_eq!(first_week[6], date(2026, 1, 4));
+        let last_week = week_dates(date(2024, 12, 31));
+        assert_eq!(last_week[0], date(2024, 12, 30));
+        assert_eq!(last_week[6], date(2025, 1, 5));
+    }
+
+    #[test]
+    fn month_columns_place_each_month_at_the_week_where_it_begins() {
+        assert_eq!(
+            month_columns(2026),
+            [
+                (1, 0),
+                (2, 4),
+                (3, 8),
+                (4, 13),
+                (5, 17),
+                (6, 22),
+                (7, 26),
+                (8, 30),
+                (9, 35),
+                (10, 39),
+                (11, 43),
+                (12, 48),
+            ]
+        );
+    }
+
+    #[test]
+    fn formats_dates_weeks_durations_and_empty_states_in_both_languages() {
+        let es = mirk_i18n::Locale::Es.translate();
+        let en = mirk_i18n::Locale::En.translate();
+        let april_10 = date(2026, 4, 10);
+        let april_8 = date(2026, 4, 8);
+
+        assert_eq!(
+            format_week_heading(april_10, &es),
+            "Semana de lectura · Abril"
+        );
+        assert_eq!(format_week_heading(april_10, &en), "Reading week · April");
+        assert_eq!(format_weekday_date(april_10, &es), "Viernes 10 de abril");
+        assert_eq!(format_weekday_date(april_10, &en), "Friday, April 10");
+        assert_eq!(
+            format_week_aria(april_10, &es),
+            "Días de la semana del 6 al 12 de abril"
+        );
+        assert_eq!(
+            format_entry_meta(april_10, 16, &es),
+            "10 de abril · 16 páginas"
+        );
+        assert_eq!(format_entry_meta(april_10, 1, &en), "April 10 · 1 page");
+        assert_eq!(
+            format_empty_day_line(april_8, &es),
+            "Sin lecturas el 8 de abril."
+        );
+        assert_eq!(
+            format_empty_day_line(april_8, &en),
+            "No reading on April 8."
+        );
+
+        assert_eq!(format_duration(45 * 60_000, &es), "45 min");
+        assert_eq!(format_duration(65 * 60_000, &es), "1 h 5 min");
+        assert_eq!(format_duration(60 * 60_000, &es), "1 h");
+        assert_eq!(format_duration(0, &es), "0 min");
+
+        let read_cell = DayCell {
+            date: april_10,
+            pages: 23,
+            time_ms: 45 * 60_000,
+            level: 2,
+            external_only: false,
+            future: false,
+        };
+        assert_eq!(
+            format_day_tooltip(&read_cell, &es),
+            "10 de abril · 23 páginas · 45 min"
+        );
+        assert_eq!(
+            format_day_tooltip(&read_cell, &en),
+            "April 10 · 23 pages · 45 min"
+        );
+        let external_cell = DayCell {
+            date: date(2026, 3, 2),
+            pages: 0,
+            time_ms: 0,
+            level: 0,
+            external_only: true,
+            future: false,
+        };
+        assert_eq!(
+            format_day_tooltip(&external_cell, &es),
+            "2 de marzo · Leído en otro lector"
+        );
+        let empty_cell = DayCell {
+            date: april_8,
+            pages: 0,
+            time_ms: 0,
+            level: 0,
+            external_only: false,
+            future: false,
+        };
+        assert_eq!(
+            format_day_tooltip(&empty_cell, &es),
+            "8 de abril · Sin lecturas"
+        );
+
+        let read_log = DayLog {
+            date: april_10,
+            pages: 23,
+            time_ms: 45 * 60_000,
+            entries: vec![DayEntry {
+                doc_id: 1,
+                kind: DayEntryKind::Native { pages: 23 },
+            }],
+        };
+        assert_eq!(format_day_stat(&read_log, &es), "23 páginas · 45 min");
+        let external_log = DayLog {
+            date: date(2026, 3, 2),
+            pages: 0,
+            time_ms: 0,
+            entries: vec![DayEntry {
+                doc_id: 2,
+                kind: DayEntryKind::External,
+            }],
+        };
+        assert_eq!(format_day_stat(&external_log, &es), "Sin páginas");
+        assert_eq!(
+            format_day_stat(&empty_cell_log(april_8), &es),
+            "Sin lecturas"
+        );
+    }
+
+    fn empty_cell_log(date: LocalDate) -> DayLog {
+        DayLog {
+            date,
+            pages: 0,
+            time_ms: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn has_readings_is_false_only_when_nothing_was_read_or_recorded_externally() {
+        let zone = FixedZone(0);
+        let empty = build_history(2026, date(2026, 12, 31), &[], &[], &zone);
+        assert!(!empty.has_readings());
+
+        let visits = [visit(1, 1, 0, utc(2026, 4, 10, 12, 0, 0), 1_000)];
+        let read = build_history(2026, date(2026, 12, 31), &visits, &[], &zone);
+        assert!(read.has_readings());
+
+        let external_only = build_history(
+            2026,
+            date(2026, 12, 31),
+            &[],
+            &[external(1, utc(2026, 3, 2, 12, 0, 0))],
+            &zone,
+        );
+        assert!(external_only.has_readings());
     }
 }

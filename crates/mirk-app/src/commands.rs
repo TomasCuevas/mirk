@@ -26,7 +26,8 @@ use mirk_scan::pdf_write::{
 use mirk_scan::{cover_for, CoverOutcome, ScanReport, Scanner};
 use mirk_store::{
     covering_folder, page_cover_file_name, AuthorEdit, DocumentRecord, FileOriginal, FolderRemoval,
-    LibraryEntry, PageVisit, ReadingSession, Store, WatchedFolder,
+    LibraryEntry, PageVisit, ReadingSession, Store, StoredExternalReading, StoredPageVisit,
+    WatchedFolder,
 };
 use serde::Serialize;
 
@@ -334,6 +335,24 @@ pub struct OpenedDocumentView {
     pub path: String,
     pub viewer: String,
     pub page: Option<u32>,
+}
+
+/// Every page visit whose `observed_at` falls in `[from_secs, to_secs)` (T1, S8).
+pub fn page_visits_between(
+    store: &Store,
+    from_secs: i64,
+    to_secs: i64,
+) -> Result<Vec<StoredPageVisit>, MirkError> {
+    store.page_visits_between(from_secs, to_secs)
+}
+
+/// Every non-native progress row whose `read_at` falls in `[from_secs, to_secs)` (T1, S8).
+pub fn external_reads_between(
+    store: &Store,
+    from_secs: i64,
+    to_secs: i64,
+) -> Result<Vec<StoredExternalReading>, MirkError> {
+    store.external_reads_between(from_secs, to_secs)
 }
 
 /// The library listing: every document with its latest progress and provenance.

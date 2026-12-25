@@ -8,16 +8,22 @@
 
 use mirk_i18n::Translate;
 
-/// The three destinations of the permanent left rail.
+/// The four destinations of the permanent left rail.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Home,
     Library,
+    History,
     Settings,
 }
 
 /// Every screen, in navbar order.
-pub const SCREENS: [Screen; 3] = [Screen::Home, Screen::Library, Screen::Settings];
+pub const SCREENS: [Screen; 4] = [
+    Screen::Home,
+    Screen::Library,
+    Screen::History,
+    Screen::Settings,
+];
 
 impl Screen {
     /// The screen's own name, the word the hash and the catalogue key carry.
@@ -25,6 +31,7 @@ impl Screen {
         match self {
             Screen::Home => "home",
             Screen::Library => "library",
+            Screen::History => "history",
             Screen::Settings => "settings",
         }
     }
@@ -311,6 +318,7 @@ mod tests {
     fn resolves_each_screens_own_hash() {
         assert_eq!(screen_from_hash("#/home"), Screen::Home);
         assert_eq!(screen_from_hash("#/library"), Screen::Library);
+        assert_eq!(screen_from_hash("#/history"), Screen::History);
         assert_eq!(screen_from_hash("#/settings"), Screen::Settings);
     }
 
@@ -369,13 +377,20 @@ mod tests {
     }
 
     #[test]
-    fn the_navbar_has_three_entries_and_biblioteca_stays_marked_for_its_views() {
-        assert_eq!(SCREENS.map(Screen::as_str), ["home", "library", "settings"]);
+    fn the_navbar_has_four_entries_and_biblioteca_stays_marked_for_its_views() {
+        assert_eq!(
+            SCREENS.map(Screen::as_str),
+            ["home", "library", "history", "settings"]
+        );
         assert_eq!(
             navbar_screen(View::Screen(Screen::Library)),
             Screen::Library
         );
         assert_eq!(navbar_screen(View::Screen(Screen::Home)), Screen::Home);
+        assert_eq!(
+            navbar_screen(View::Screen(Screen::History)),
+            Screen::History
+        );
     }
 
     #[test]
@@ -406,6 +421,10 @@ mod tests {
     fn reader_origin_answers_with_one_of_its_two_screens_for_a_view_that_cannot_open_a_document() {
         assert_eq!(
             reader_origin(View::Screen(Screen::Settings)),
+            ReaderOrigin::Home
+        );
+        assert_eq!(
+            reader_origin(View::Screen(Screen::History)),
             ReaderOrigin::Home
         );
     }

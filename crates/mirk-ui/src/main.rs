@@ -14,6 +14,7 @@ mod covers;
 mod dialogs;
 mod document_editor;
 mod folder_scan;
+mod history_screen;
 mod home_screen;
 mod library_screen;
 mod modal;
@@ -53,6 +54,7 @@ use mirk_library_model::library::{
     LIBRARY_REFRESH_MS, SORT_KEYS,
 };
 use mirk_store::Store;
+use mirk_ui_model::history::LocalDate;
 use mirk_ui_model::screens::{Screen, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
 use mirk_ui_model::window::{screen_padding, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
@@ -117,6 +119,8 @@ pub struct Shell {
     covers: CoverCache,
     /// Biblioteca's own controls: the query, the author, the order and the page.
     library: LibraryState,
+    /// Historial's snapshot and selected day, refreshed when the screen opens.
+    history: history_screen::HistoryState,
     /// Ajustes → Biblioteca's own controls, the scan's outcome and the confirmations it opens.
     settings_library: settings_library_screen::SettingsLibraryState,
     /// The open document editor, one dialog for the whole window (BookGrid's own editor).
@@ -293,6 +297,10 @@ impl Shell {
         } else {
             None
         };
+        let mut history = history_screen::HistoryState::new();
+        if state.view == View::Screen(Screen::History) {
+            history.open(store.as_ref(), current_unix_seconds());
+        }
 
         // T11's named gap: closing the application with a document open never passed through
         // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
@@ -349,6 +357,7 @@ impl Shell {
             data_directory,
             covers,
             library: LibraryState::new(cx, library_link),
+            history,
             settings_library: settings_library_screen::SettingsLibraryState::new(cx),
             editor: None,
             screen_scroller: ScrollHandle::new(),
@@ -1179,6 +1188,10 @@ impl Shell {
         if changed && view == View::Screen(Screen::Library) {
             self.library.reset();
         }
+        if changed && view == View::Screen(Screen::History) {
+            self.history
+                .open(self.store.as_ref(), current_unix_seconds());
+        }
     }
 
     /// Applies one keystroke to Biblioteca's open selector: the arrows walk its options, Enter
@@ -1465,6 +1478,29 @@ impl Shell {
                         actions: &actions,
                         on_navigate: &on_navigate,
                         window: &mut *window,
+                    })
+                }
+                View::Screen(Screen::History) => {
+                    let actions = history_screen::HistoryActions {
+                        select_day: Rc::new({
+                            let weak = weak.clone();
+                            move |date: LocalDate, _window: &mut Window, cx: &mut App| {
+                                weak.update(cx, |shell, cx| {
+                                    shell.history.select(date);
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        }),
+                    };
+                    history_screen::render(history_screen::HistoryView {
+                        state: &self.history,
+                        entries: &self.state.entries,
+                        layout: self.state.window_layout,
+                        window_width: self.state.window_width,
+                        t,
+                        covers: &self.covers,
+                        actions: &actions,
                     })
                 }
                 View::Screen(Screen::Settings) => {

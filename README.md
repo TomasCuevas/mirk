@@ -16,6 +16,10 @@ live, exact progress.
   Nothing is copied, renamed or modified unless you tick the document editor's checkbox to write changes into the PDF; Mirk keeps the originals and hashes in its SQLite store so you can revert them.
 - **A library that shows where you are.** Search, filter and sort your shelf; see reading progress
   as a percentage; edit titles, authors and covers in the document editor.
+- **Reading history.** The Historial screen maps the year like a contribution calendar: one cell per
+  day, four fixed levels by the pages read, the day's date, pages and reading time in its tooltip,
+  and a hollow ring for days read only in another viewer. Pick any day to see its reading week and
+  the works read: native pages beside works "leído en otro lector", without a page count.
 - **A reader built for resuming.** Rendered with `pdfium`, with continuous scrolling, zoom and a
   distraction-free concentration view.
 - **Welcome, without the homework.** First-run onboarding walks through choosing a folder,

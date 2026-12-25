@@ -351,6 +351,7 @@ pub(crate) fn view_title(view: View, t: &Translate) -> String {
     match view {
         View::Screen(Screen::Home) => t.get("home.heading"),
         View::Screen(Screen::Library) => t.get("library.heading"),
+        View::Screen(Screen::History) => t.get("history.heading"),
         View::Screen(Screen::Settings) => t.get("settings.heading"),
         View::Category(category) => category_title(category, t),
     }
@@ -451,6 +452,7 @@ mod tests {
         vec![
             View::Screen(Screen::Home),
             View::Screen(Screen::Library),
+            View::Screen(Screen::History),
             View::Screen(Screen::Settings),
             View::Category(HomeCategory::InProgress),
             View::Category(HomeCategory::Finished),

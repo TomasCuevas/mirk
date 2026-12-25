@@ -227,6 +227,20 @@ pub fn warning() -> Rgba {
     rgb(0xe0b78d)
 }
 
+/// The four fixed heat levels of the year calendar, derived from `--brand-mid` (30/55/78/100 %).
+pub fn heat_1() -> Rgba {
+    rgba(0xc47aa84d)
+}
+pub fn heat_2() -> Rgba {
+    rgba(0xc47aa88c)
+}
+pub fn heat_3() -> Rgba {
+    rgba(0xc47aa8c7)
+}
+pub fn heat_4() -> Rgba {
+    brand_mid()
+}
+
 /// The interface face and the screen's own voice.
 pub const FONT_SANS: &str = "Inter";
 pub const FONT_DISPLAY: &str = "Instrument Serif";

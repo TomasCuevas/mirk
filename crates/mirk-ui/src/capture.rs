@@ -427,6 +427,11 @@ impl Capture {
         self.settle();
         self.shot("07-ajustes.png")?;
 
+        // Historial (T3/T4): the year calendar, week strip and day log at the windowed width.
+        self.drive(|shell, _, _| shell.select_screen(Screen::History));
+        self.settle();
+        self.shot("08-historial.png")?;
+
         // The sort selector's open popover over Biblioteca: what pressing the order control leaves.
         self.drive(|shell, window, cx| {
             shell.select_screen(Screen::Library);
@@ -477,6 +482,7 @@ impl Capture {
         // fit while the permanent V2 rail stays in place.
         self.shoot_wide(1440.0, 900.0, "15-biblioteca-maximizada.png")?;
         self.shoot_settings_wide(1440.0, 900.0, "10-ajustes-maximizado.png")?;
+        self.shoot_history_wide(1440.0, 900.0, "09-historial-maximizado.png")?;
         self.shoot_reader_wide(reader_entry.clone(), "17-lector-pantalla-completa.png")?;
 
         // V2 onboarding states, captured on the same window with the app's own renderer and the
@@ -585,6 +591,29 @@ impl Capture {
             shell.state.window_layout = WindowLayout::Auto;
             shell.state.window_width = Some(width as f64);
             shell.select_screen(Screen::Settings);
+        });
+        self.settle_window(handle, &shell);
+        self.shot_window(handle, name)
+    }
+
+    /// Opens a 1440 × 900 window, shows the maximized Historial screen and shoots it.
+    fn shoot_history_wide(&mut self, width: f32, height: f32, name: &str) -> Result<(), String> {
+        let window = self
+            .cx
+            .open_window(size(px(width), px(height)), |window, cx| {
+                cx.new(|cx| Shell::new(window, cx, false))
+            })
+            .map_err(|error| {
+                format!("{name}: the wide history window could not be opened: {error}")
+            })?;
+        let handle: AnyWindowHandle = window.into();
+        let shell = window
+            .entity(&self.cx)
+            .map_err(|error| format!("{name}: the shell root could not be read: {error}"))?;
+        self.drive_window(handle, &shell, |shell, _, _| {
+            shell.state.window_layout = WindowLayout::Auto;
+            shell.state.window_width = Some(width as f64);
+            shell.select_screen(Screen::History);
         });
         self.settle_window(handle, &shell);
         self.shot_window(handle, name)
