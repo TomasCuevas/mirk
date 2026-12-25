@@ -329,11 +329,8 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 
   var tip = document.getElementById('day-tip');
   var pinnedCell = document.querySelector('#cal-year .day.tip-on');
-  function showTip(cell) {
-    var label = cell.getAttribute('data-tip') || '';
-    if (!label) { return; }
-    tip.textContent = label;
-    tip.hidden = false;
+  var shownCell = null;
+  function positionTip(cell) {
     var r = cell.getBoundingClientRect();
     var w = tip.offsetWidth, h = tip.offsetHeight, margin = 8;
     var x = r.left + r.width / 2 - w / 2;
@@ -344,15 +341,32 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
     tip.style.left = Math.round(x) + 'px';
     tip.style.top = Math.round(y) + 'px';
   }
+  function showTip(cell) {
+    var label = cell.getAttribute('data-tip') || '';
+    if (!label) { return; }
+    shownCell = cell;
+    tip.textContent = label;
+    tip.hidden = false;
+    positionTip(cell);
+  }
   function hideTip() {
-    if (pinnedCell) { showTip(pinnedCell); } else { tip.hidden = true; }
+    shownCell = null;
+    tip.hidden = true;
+  }
+  function settleTip(cell) {
+    if (document.activeElement === cell) { showTip(cell); return; }
+    if (cell.matches(':hover')) { showTip(cell); return; }
+    if (pinnedCell) { showTip(pinnedCell); return; }
+    hideTip();
   }
   document.querySelectorAll('#cal-year .day[data-tip]').forEach(function (cell) {
     cell.addEventListener('mouseenter', function () { showTip(cell); });
-    cell.addEventListener('mouseleave', hideTip);
+    cell.addEventListener('mouseleave', function () { settleTip(cell); });
     cell.addEventListener('focus', function () { showTip(cell); });
-    cell.addEventListener('blur', hideTip);
+    cell.addEventListener('blur', function () { settleTip(cell); });
   });
+  window.addEventListener('resize', function () { if (shownCell) { positionTip(shownCell); } });
+  window.addEventListener('scroll', function () { if (shownCell) { positionTip(shownCell); } }, true);
   if (pinnedCell) { showTip(pinnedCell); }
 })();
 </script>
