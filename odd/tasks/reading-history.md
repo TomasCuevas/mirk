@@ -136,3 +136,10 @@ layer plus one screen: no migration, no new writes, nothing stored.
   viewport; S4/L11 state the 53/54-column truth (the earlier 52-column phrase was wrong — a common
   year already needs 53 Monday-first columns). The level-boundary (9/10, 24/25, 49/50) and day-log
   ordering tests already existed in `history.rs` from T2, so that design-slice note needed no code.
+- **L14** — Landing updated before release: the "Historial de lectura" future card was retired; a new
+  Historial section after "¿Por qué Mirk?" shows the year heatmap, week strip and day log; the dark
+  liquid-glass surface stayed on the Historial board, "Lo que viene" cards and Descarga packages
+  (FAQ and "Por qué Mirk" reverted to plain after owner feedback); emphasized headings use
+  `--brand`; the whole landing uses the default cursor and blocks text selection; mobile download
+  buttons honor the panel with `box-sizing: border-box`. Site `npm run check` and `npm run build`
+  pass. Owner approved publishing the release.

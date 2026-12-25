@@ -1,8 +1,7 @@
 ---
-import { books, castle, garden, kafka, whale } from "../data/books";
-import { fragments, readingWeek } from "../data/previews";
+import { castle, garden, kafka, whale } from "../data/books";
+import { fragments } from "../data/previews";
 
-const log = `${books[1].art}<div><strong>${books[1].title}</strong><output>10 de abril · 16 páginas</output></div>`;
 const reviewBook = `${castle}<div><strong>Drácula</strong> Bram Stoker · Terminado</div>`;
 const fan = kafka + garden + whale;
 const stars = Array.from({ length: 5 }, (_, index) => index);
@@ -29,22 +28,6 @@ const stars = Array.from({ length: 5 }, (_, index) => index);
             <span id="prompt">¿Un capítulo antes de dormir?</span> Te quedan 17 páginas de <i>Noches blancas</i>.
           </div>
         </div>
-      </div>
-    </details>
-
-    <details class="feature">
-      <summary>
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18M7 17v-2m5 2v-4m5 4v-1" /></svg>
-        <span><strong>Historial de lectura</strong><small>Volvé a lo que leíste cada día.</small></span>
-      </summary>
-      <div class="preview">
-        <p>Tu semana de lectura · Abril</p>
-        <div class="choices" id="days" role="group" aria-label="Día de abril">
-          {readingWeek.map((day, index) => (
-            <button aria-pressed={index === 4 ? "true" : "false"}><span>{day.label}</span>{day.date}</button>
-          ))}
-        </div>
-        <div class="entry" id="log" aria-live="polite" set:html={log}></div>
       </div>
     </details>
 

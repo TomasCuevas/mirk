@@ -1,0 +1,58 @@
+---
+import { books } from "../data/books";
+import { readingWeek } from "../data/previews";
+
+const log = `${books[1].art}<div><strong>${books[1].title}</strong><output>10 de abril · 16 páginas</output></div>`;
+
+// Demo year 2026: Jan 1 is a Thursday (first column has three empty slots before it), 365 days,
+// 53 Monday-first weeks. A deterministic pattern gives the year its activity, with April 10 at
+// level 3 (23 páginas) so the demo day matches the week strip below.
+const firstCol = 3;
+const daysInYear = 365;
+const weeks = 53;
+
+function demoLevel(index: number): number {
+  const x = Math.sin(index * 127.1 + 311.7) * 43758.5453;
+  const r = x - Math.floor(x);
+  if (r < 0.34) return 0;
+  if (r < 0.56) return 1;
+  if (r < 0.8) return 2;
+  if (r < 0.95) return 3;
+  return 4;
+}
+
+const demoDay = 102; // 2026-04-10: col 14 * 7 + Friday (4)
+const cells = Array.from({ length: weeks * 7 }, (_, index) => {
+  const day = index - firstCol;
+  if (day < 0 || day >= daysInYear) return { blank: true, level: 0 };
+  return { blank: false, level: index === demoDay ? 3 : demoLevel(index) };
+});
+---
+
+<section class="split" id="historial" aria-labelledby="history-title">
+  <div>
+    <p class="eyebrow">Historial de lectura</p>
+    <h2 id="history-title">Volvé a lo que leíste. <em>Día por día.</em></h2>
+    <p>Cada página que leés queda marcada en tu calendario del año. Elegí un día y mirá qué leíste.</p>
+  </div>
+  <div class="history-board" aria-label="Demostración del historial de lectura">
+    <div class="history-top">
+      <span>Año 2026</span>
+      <span class="history-legend" aria-hidden="true">Menos <i class="lv0"></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i> Más</span>
+    </div>
+    <div class="history-grid" aria-hidden="true">
+      {cells.map((cell) => (
+        <i class={cell.blank ? "blank" : `lv${cell.level}`}></i>
+      ))}
+    </div>
+    <div class="history-week">
+      <p>Tu semana de lectura · Abril</p>
+      <div class="choices" id="days" role="group" aria-label="Día de abril">
+        {readingWeek.map((day, index) => (
+          <button aria-pressed={index === 4 ? "true" : "false"}><span>{day.label}</span>{day.date}</button>
+        ))}
+      </div>
+      <div class="entry" id="log" aria-live="polite" set:html={log}></div>
+    </div>
+  </div>
+</section>
