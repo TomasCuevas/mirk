@@ -12,8 +12,8 @@ use mirk_core::{
 };
 use mirk_store::{
     adopt_legacy_data_dir, covering_folder, database_file_in, database_path, user_data_dir_for,
-    AuthorEdit, FileOriginal, PageVisit, ReadingSession, Store, StoredPageVisit,
-    StoredReadingSession, WatchedFolder,
+    AuthorEdit, FileOriginal, PageVisit, ReadingSession, Store, StoredExternalReading,
+    StoredPageVisit, StoredReadingSession, WatchedFolder,
 };
 
 fn temp_db() -> (tempfile::TempDir, PathBuf) {
@@ -6790,4 +6790,238 @@ fn setting_file_facts_updates_the_document_title_and_author_and_clears_them_to_n
     let stored = store.document_by_id(doc_id).expect("read").expect("row");
     assert_eq!(stored.document.title, None);
     assert_eq!(stored.document.author, None);
+}
+
+// --- S6/S8: read-only range reads for the reading history --------------------------------
+
+#[test]
+fn page_visits_between_is_inclusive_start_exclusive_end_and_ordered_by_moment_then_id() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let first = store
+        .upsert_document(&document(
+            "/library/first.pdf",
+            FileId::Posix { dev: 70, ino: 1 },
+        ))
+        .expect("insert document");
+    let second = store
+        .upsert_document(&document(
+            "/library/second.pdf",
+            FileId::Posix { dev: 70, ino: 2 },
+        ))
+        .expect("insert document");
+    let first_session = store
+        .record_reading_session(&ReadingSession {
+            doc_id: first,
+            started_at: 1_700_000_000,
+            ended_at: 1_700_001_000,
+            active_ms: 60_000,
+        })
+        .expect("record the first session");
+    let second_session = store
+        .record_reading_session(&ReadingSession {
+            doc_id: second,
+            started_at: 1_700_000_000,
+            ended_at: 1_700_001_000,
+            active_ms: 60_000,
+        })
+        .expect("record the second session");
+
+    let from = 1_700_000_100_000_i64;
+    let to = 1_700_000_105_000_i64;
+    let before = PageVisit {
+        doc_id: first,
+        session_id: first_session,
+        page: 1,
+        observed_at: from - 1,
+        visible_ms: 1_000,
+    };
+    let at_start = PageVisit {
+        doc_id: first,
+        session_id: first_session,
+        page: 2,
+        observed_at: from,
+        visible_ms: 2_000,
+    };
+    let same_moment = PageVisit {
+        doc_id: first,
+        session_id: first_session,
+        page: 3,
+        observed_at: from,
+        visible_ms: 3_000,
+    };
+    let inside = PageVisit {
+        doc_id: second,
+        session_id: second_session,
+        page: 4,
+        observed_at: to - 1,
+        visible_ms: 4_000,
+    };
+    let at_end = PageVisit {
+        doc_id: first,
+        session_id: first_session,
+        page: 5,
+        observed_at: to,
+        visible_ms: 5_000,
+    };
+
+    store.record_page_visit(&before).expect("record before");
+    let at_start_id = store.record_page_visit(&at_start).expect("record at start");
+    let same_moment_id = store
+        .record_page_visit(&same_moment)
+        .expect("record same moment");
+    let inside_id = store.record_page_visit(&inside).expect("record inside");
+    store.record_page_visit(&at_end).expect("record at end");
+
+    assert_eq!(
+        visits(store.page_visits_between(from, to).expect("range visits")),
+        vec![
+            (at_start_id, at_start),
+            (same_moment_id, same_moment),
+            (inside_id, inside),
+        ],
+        "the range includes its start and excludes its end, orders by observed_at then id, and \
+         spans documents"
+    );
+}
+
+#[test]
+fn external_reads_between_lists_only_in_range_non_native_rows_with_read_at() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let first = store
+        .upsert_document(&document(
+            "/library/first.pdf",
+            FileId::Posix { dev: 71, ino: 1 },
+        ))
+        .expect("insert document");
+    let second = store
+        .upsert_document(&document(
+            "/library/second.pdf",
+            FileId::Posix { dev: 71, ino: 2 },
+        ))
+        .expect("insert document");
+
+    let from = 1_700_000_100_000_i64;
+    let to = 1_700_000_105_000_i64;
+    let external = |page: u32, read_at: Option<i64>| {
+        StoredProgress::new(
+            page,
+            Some(80),
+            ProgressSource::External("evince-gvfs"),
+            Confidence::Exact,
+        )
+        .with_read_at(read_at)
+    };
+
+    // Native progress inside the range: covered by page visits, never an external reading.
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(10, Some(80), ProgressSource::Native, Confidence::Exact)
+                .with_read_at(Some(from)),
+        )
+        .expect("record native progress");
+    // Manual progress carries no reading time; with `read_at = None` it cannot enter the range.
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(11, Some(80), ProgressSource::Manual, Confidence::Manual),
+        )
+        .expect("record manual progress");
+    // Outside the half-open range: before the start and exactly at the end.
+    store
+        .record_progress(first, &external(12, Some(from - 1)))
+        .expect("record before the range");
+    store
+        .record_progress(first, &external(13, Some(to)))
+        .expect("record at the exclusive end");
+    // Inside the range: the inclusive start and an interior row in another order of insertion.
+    store
+        .record_progress(first, &external(14, Some(from)))
+        .expect("record at the start");
+    store
+        .record_progress(second, &external(15, Some(to - 1)))
+        .expect("record inside the range");
+
+    assert_eq!(
+        store
+            .external_reads_between(from, to)
+            .expect("external readings"),
+        vec![
+            StoredExternalReading {
+                doc_id: first,
+                read_at: from,
+                source: ProgressSource::External("evince-gvfs"),
+                confidence: Confidence::Exact,
+            },
+            StoredExternalReading {
+                doc_id: second,
+                read_at: to - 1,
+                source: ProgressSource::External("evince-gvfs"),
+                confidence: Confidence::Exact,
+            },
+        ],
+        "native and manual rows never qualify, and the range includes its start and excludes its \
+         end"
+    );
+}
+
+#[test]
+fn range_reads_for_an_empty_interval_return_empty_lists() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let doc_id = store
+        .upsert_document(&document(
+            "/library/empty.pdf",
+            FileId::Posix { dev: 72, ino: 1 },
+        ))
+        .expect("insert document");
+    let session = store
+        .record_reading_session(&ReadingSession {
+            doc_id,
+            started_at: 1_700_000_000,
+            ended_at: 1_700_000_100,
+            active_ms: 60_000,
+        })
+        .expect("record session");
+    let moment = 1_700_000_100_000_i64;
+    store
+        .record_page_visit(&PageVisit {
+            doc_id,
+            session_id: session,
+            page: 0,
+            observed_at: moment,
+            visible_ms: 1_000,
+        })
+        .expect("record visit");
+    store
+        .record_progress(
+            doc_id,
+            &StoredProgress::new(
+                1,
+                Some(10),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact,
+            )
+            .with_read_at(Some(moment)),
+        )
+        .expect("record external reading");
+
+    assert!(store
+        .page_visits_between(moment, moment)
+        .expect("empty visit range")
+        .is_empty());
+    assert!(store
+        .page_visits_between(moment + 1, moment)
+        .expect("reversed visit range")
+        .is_empty());
+    assert!(store
+        .external_reads_between(moment, moment)
+        .expect("empty external range")
+        .is_empty());
+    assert!(store
+        .external_reads_between(moment + 1, moment)
+        .expect("reversed external range")
+        .is_empty());
 }

@@ -49,9 +49,10 @@ layer plus one screen: no migration, no new writes, nothing stored.
   already a dependency). A visit or read exactly on a local day's first millisecond belongs to that
   day; the screen takes a snapshot when opened and re-reads on the next opening — live refresh is not
   required.
-- **S8** — Layering stays one-way and the change is read-only. `mirk-store` gains range reads in epoch
-  milliseconds: page visits over a time range, and non-native progress rows with `read_at` over a time
-  range; per-document methods stay as they are. Local-day grouping, thresholds, counts, levels and the
+- **S8** — Layering stays one-way and the change is read-only. `mirk-store` gains range reads in the
+  schema's stored epoch unit — Unix seconds, half-open `[from_secs, to_secs)` — for page visits over
+  a time range and non-native progress rows with `read_at` over a time range; durations
+  (`visible_ms`, `active_ms`) stay milliseconds. Per-document methods stay as they are. Local-day grouping, thresholds, counts, levels and the
   external/native merge live in `mirk-ui-model`; the screen is a projection of that model. No schema
   migration, no new table, no stored section state. Existing screens and contracts are untouched.
 - **S9** — Empty states are honest: a year with no recorded reading draws the grid with every cell
@@ -99,3 +100,12 @@ layer plus one screen: no migration, no new writes, nothing stored.
   cell key, 1280 × 900). Manifest `design/historial/design.json`, linked to this feature. Tokens come
   from `design/system.md` plus a proposed heat ramp derived from `--brand-mid` that implementation
   must add to the theme.
+- **L8** — *"Muy bien, los diseños quedaros espectacular, prosigue con la implementacion"*.
+- **L9** — Technical correction from implementation evidence: the store's instants are **Unix
+  seconds**, not milliseconds (`crates/mirk-ui-model/src/reader_session.rs:16-18`,
+  `crates/mirk-app/src/commands.rs:430-433`, `crates/mirk-store/src/lib.rs:845,922`); only
+  `visible_ms`/`active_ms` are milliseconds. S8 corrected to read bounds in stored seconds
+  `[from_secs, to_secs)`; the store queries take `from_secs`/`to_secs`.
+- **L10** — Slice boundary: commit `0a03a62` holds the planning document and the three design boards
+  (1058 authored lines because the artboards are self-contained HTML). It is the docs/design slice;
+  code work units follow on `feat/reading-history`.

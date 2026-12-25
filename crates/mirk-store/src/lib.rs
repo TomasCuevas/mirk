@@ -939,6 +939,25 @@ pub struct StoredPageVisit {
     pub visit: PageVisit,
 }
 
+/// One reading observed by a source other than `mirk`'s own reader (S6).
+///
+/// Only a `progress` row whose `source` is not `native` and whose `read_at` is non-null can be
+/// represented here: a native row is covered by [`StoredPageVisit`] and is never listed through
+/// `read_at`, and a row with no reading time says nothing about when it was read. The value keeps
+/// the row's provenance (`source` and `confidence`) so a caller can present *"read in another
+/// reader"* without losing which source observed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredExternalReading {
+    /// The `documents.id` the reading belongs to.
+    pub doc_id: i64,
+    /// Unix seconds when the external source observed the reading (`progress.read_at`), non-null.
+    pub read_at: i64,
+    /// Which mechanism produced the position.
+    pub source: ProgressSource,
+    /// How much to trust the position.
+    pub confidence: Confidence,
+}
+
 /// A watched folder as stored.
 ///
 /// A folder is a source of truth for the library: the scanner walks it, and the live watcher
@@ -2551,6 +2570,112 @@ impl Store {
             });
         }
         Ok(visits)
+    }
+
+    /// Every page visit whose `observed_at` falls in the half-open range `[from_secs, to_secs)`.
+    ///
+    /// The bounds are compared directly against the stored `observed_at` epoch value (Unix
+    /// seconds in this schema), so the start is inclusive and the end is exclusive. Ordering is by
+    /// `observed_at` and then by row id, exactly like
+    /// [`Store::page_visits_for_document`], and every document's visits are included. Each item
+    /// carries the row's stable [`StoredPageVisit::id`] together with the same [`PageVisit`] shape
+    /// the per-document read returns.
+    pub fn page_visits_between(
+        &self,
+        from_secs: i64,
+        to_secs: i64,
+    ) -> Result<Vec<StoredPageVisit>, MirkError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, doc_id, session_id, page, observed_at, visible_ms FROM page_visits \
+                 WHERE observed_at >= ?1 AND observed_at < ?2 ORDER BY observed_at, id",
+            )
+            .map_err(storage_error)?;
+
+        let rows = statement
+            .query_map(params![from_secs, to_secs], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            })
+            .map_err(storage_error)?;
+
+        let mut visits = Vec::new();
+        for row in rows {
+            let (id, doc_id, session_id, page, observed_at, visible_ms) =
+                row.map_err(storage_error)?;
+            let page = u32::try_from(page).map_err(|_| {
+                MirkError::Storage(format!("stored page {page} is not a page number"))
+            })?;
+
+            visits.push(StoredPageVisit {
+                id,
+                visit: PageVisit {
+                    doc_id,
+                    session_id,
+                    page,
+                    observed_at,
+                    visible_ms,
+                },
+            });
+        }
+        Ok(visits)
+    }
+
+    /// Every non-native progress row whose `read_at` falls in the half-open range
+    /// `[from_secs, to_secs)` (S6).
+    ///
+    /// A progress row qualifies only when its `source` is not [`ProgressSource::Native`] (the
+    /// stored `native` id) and its `read_at` is non-null; manual rows carry no `read_at`, so they
+    /// cannot enter the range. Native rows are excluded because their reading is covered by
+    /// `page_visits` and must never be listed through `read_at`. The bounds are compared directly
+    /// against the stored `read_at` epoch value (Unix seconds in this schema), so the start is
+    /// inclusive and the end is exclusive. Ordering is by `read_at` and then by row id, and each
+    /// item keeps its `doc_id`, `read_at` and provenance.
+    pub fn external_reads_between(
+        &self,
+        from_secs: i64,
+        to_secs: i64,
+    ) -> Result<Vec<StoredExternalReading>, MirkError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT doc_id, read_at, source, confidence FROM progress \
+                 WHERE read_at IS NOT NULL AND read_at >= ?1 AND read_at < ?2 \
+                   AND source <> ?3 \
+                 ORDER BY read_at, id",
+            )
+            .map_err(storage_error)?;
+
+        let native = ProgressSource::Native.id();
+        let rows = statement
+            .query_map(params![from_secs, to_secs, native], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(storage_error)?;
+
+        let mut readings = Vec::new();
+        for row in rows {
+            let (doc_id, read_at, source, confidence) = row.map_err(storage_error)?;
+            readings.push(StoredExternalReading {
+                doc_id,
+                read_at,
+                source: parse_progress_source(&source),
+                confidence: parse_confidence(&confidence)?,
+            });
+        }
+        Ok(readings)
     }
 
     /// Refuses a document id this store does not hold, as an invalid argument naming the field.
