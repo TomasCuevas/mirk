@@ -6,5 +6,10 @@ license.workspace = true
 description = "The interface's pure logic: routing, window geometry, update state and reader bookkeeping"
 
 [dependencies]
+libc = { workspace = true }
 mirk-i18n = { workspace = true }
 mirk-library-model = { workspace = true }
+mirk-store = { workspace = true }
+
+[dev-dependencies]
+mirk-core = { workspace = true }

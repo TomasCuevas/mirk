@@ -28,8 +28,9 @@ layer plus one screen: no migration, no new writes, nothing stored.
 - **S4** — The screen carries a calendar like GitHub's commit history. Owner: *"un calendario similar al
   historial de commits de GitHub"* and *"Año calendario actual (enero–diciembre)"*. One cell per day,
   columns are weeks Monday–Sunday, covering the current calendar year (Jan 1 – Dec 31, local time),
-  at most 53 columns; month names above the grid; future days and days with nothing read are empty
-  cells; a day cell selects that day (S3).
+  month names above the grid; every day of the year stays present, so a year can span 53 columns (52
+  in a common year starting on Monday; 54 in the leap year starting on Sunday, e.g. 2012 or 2040);
+  future days and days with nothing read are empty cells; a day cell selects that day (S3).
 - **S5** — Heatmap intensity is pages counted under S2, in four fixed levels — 1–9, 10–24, 25–49, 50+ —
   never scaled relative to the year's maximum. Tooltip of a day shows its local date, pages read, and
   reading time. Owner: *"Páginas para el color y tiempo en el tooltip"*. Time of a day = sum of
@@ -109,3 +110,7 @@ layer plus one screen: no migration, no new writes, nothing stored.
 - **L10** — Slice boundary: commit `0a03a62` holds the planning document and the three design boards
   (1058 authored lines because the artboards are self-contained HTML). It is the docs/design slice;
   code work units follow on `feat/reading-history`.
+- **L11** — Technical correction from implementation evidence (T2): a Monday-first year grid cannot
+  be capped at 53 columns while keeping every day of the year — a leap year starting on Sunday spans
+  54 week columns. S4 corrected to state the calendar truth (52/53/54 columns). T1 commit `788f884`
+  holds the store range reads; T2 commit adds `mirk-ui-model::history`.

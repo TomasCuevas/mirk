@@ -5,6 +5,7 @@
 //! module in this crate depends on gpui or on a display, so the decisions can be tested in milliseconds
 //! instead of through a window.
 
+pub mod history;
 pub mod onboarding;
 pub mod reader_pages;
 pub mod reader_progress;

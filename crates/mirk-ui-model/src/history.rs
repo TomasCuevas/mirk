@@ -1,0 +1,774 @@
+//! Reading history aggregation (S2, S3, S4, S5, S6, S7).
+//!
+//! Turns stored page visits and external readings into the local-day facts the Historial screen
+//! projects: counted pages per document and day, day time, four fixed intensity levels, the native
+//! wins external merge, the day log and the Monday-first calendar-year grid.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mirk_store::{StoredExternalReading, StoredPageVisit};
+
+/// Minimum summed visible milliseconds for a page to count as read on a local day (S2).
+pub const PAGE_MIN_VISIBLE_MS: i64 = 1000;
+
+/// A local civil date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LocalDate {
+    pub year: i32,
+    /// 1..=12.
+    pub month: u32,
+    /// 1..=31.
+    pub day: u32,
+}
+
+/// Maps a Unix-seconds instant to the local civil date it falls on (S7).
+pub trait LocalZone {
+    fn local_date(&self, unix_secs: i64) -> LocalDate;
+}
+
+/// The host's local timezone (S7).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemZone;
+
+impl LocalZone for SystemZone {
+    fn local_date(&self, unix_secs: i64) -> LocalDate {
+        match local_civil(unix_secs) {
+            Some((year, month, day)) if (1..=12).contains(&month) && (1..=31).contains(&day) => {
+                LocalDate { year, month, day }
+            }
+            _ => utc_date(unix_secs),
+        }
+    }
+}
+
+/// Reads the host local timezone through the C runtime (S7).
+#[cfg(unix)]
+fn local_civil(unix_secs: i64) -> Option<(i32, u32, u32)> {
+    let time = libc::time_t::try_from(unix_secs).ok()?;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::localtime_r(&time, &mut tm) };
+    if result.is_null() {
+        return None;
+    }
+    let year = tm.tm_year.checked_add(1900)?;
+    let month = u32::try_from(tm.tm_mon + 1).ok()?;
+    let day = u32::try_from(tm.tm_mday).ok()?;
+    Some((year, month, day))
+}
+
+/// Reads the host local timezone through the C runtime (S7).
+#[cfg(windows)]
+fn local_civil(unix_secs: i64) -> Option<(i32, u32, u32)> {
+    let time = libc::time_t::try_from(unix_secs).ok()?;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::localtime_s(&mut tm, &time) };
+    if result != 0 {
+        return None;
+    }
+    let year = tm.tm_year.checked_add(1900)?;
+    let month = u32::try_from(tm.tm_mon + 1).ok()?;
+    let day = u32::try_from(tm.tm_mday).ok()?;
+    Some((year, month, day))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn local_civil(_unix_secs: i64) -> Option<(i32, u32, u32)> {
+    None
+}
+
+fn utc_date(unix_secs: i64) -> LocalDate {
+    civil_from_days(unix_secs.div_euclid(86_400))
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's proleptic Gregorian algorithm).
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = i64::from(year);
+    let month = i64::from(month);
+    let day = i64::from(day);
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The civil date for days since 1970-01-01.
+fn civil_from_days(days: i64) -> LocalDate {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if month <= 2 { 1 } else { 0 };
+    LocalDate {
+        year: year as i32,
+        month: month as u32,
+        day: day as u32,
+    }
+}
+
+fn is_leap_year(year: i32) -> bool {
+    let year = i64::from(year);
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_year(year: i32) -> usize {
+    if is_leap_year(year) {
+        366
+    } else {
+        365
+    }
+}
+
+/// Monday = 0 through Sunday = 6.
+fn weekday_monday_zero(days_since_epoch: i64) -> usize {
+    (days_since_epoch + 3).rem_euclid(7) as usize
+}
+
+/// The conservative UTC-seconds window for fetching one local calendar year (S4, S7).
+///
+/// Local midnight can be as much as fourteen hours ahead of or twelve hours behind UTC, and a DST
+/// transition can shift it once more, so the window starts two days before Jan 1 00:00 UTC and ends
+/// two days after Jan 1 of the next year 00:00 UTC. The model still filters every row to the
+/// requested local year, so the extra margin never leaks into the grid.
+pub fn fetch_window_secs(year: i32) -> (i64, i64) {
+    let start = days_from_civil(year, 1, 1) * 86_400;
+    let end = days_from_civil(year + 1, 1, 1) * 86_400;
+    (start - 2 * 86_400, end + 2 * 86_400)
+}
+
+/// The four fixed heat levels of S5: 0, 1–9, 10–24, 25–49, 50+.
+pub fn level_for_pages(pages: u32) -> u8 {
+    match pages {
+        0 => 0,
+        1..=9 => 1,
+        10..=24 => 2,
+        25..=49 => 3,
+        _ => 4,
+    }
+}
+
+/// One day in the year calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayCell {
+    pub date: LocalDate,
+    pub pages: u32,
+    pub time_ms: i64,
+    pub level: u8,
+    /// True when the day has no counted pages but at least one external reading (S6).
+    pub external_only: bool,
+    /// True when the day is after the supplied "today" (S4).
+    pub future: bool,
+}
+
+/// One Monday-to-Sunday week column; `None` marks padding outside the year.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeekColumn {
+    pub days: [Option<DayCell>; 7],
+}
+
+/// What a day-log entry represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DayEntryKind {
+    Native { pages: u32 },
+    External,
+}
+
+/// One document in a day's log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayEntry {
+    pub doc_id: i64,
+    pub kind: DayEntryKind,
+}
+
+impl DayEntry {
+    pub fn is_external(&self) -> bool {
+        matches!(self.kind, DayEntryKind::External)
+    }
+
+    pub fn pages(&self) -> Option<u32> {
+        match self.kind {
+            DayEntryKind::Native { pages } => Some(pages),
+            DayEntryKind::External => None,
+        }
+    }
+}
+
+/// One local day's log totals and ordered entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayLog {
+    pub date: LocalDate,
+    pub pages: u32,
+    pub time_ms: i64,
+    pub entries: Vec<DayEntry>,
+}
+
+/// One calendar year of aggregated reading history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct History {
+    pub year: i32,
+    /// Monday-to-Sunday week columns; every day of the year appears exactly once. A leap year
+    /// starting on Sunday spans 54 columns because no day may be dropped to fit a 53-column cap.
+    pub weeks: Vec<WeekColumn>,
+    day_logs: BTreeMap<LocalDate, DayLog>,
+}
+
+impl History {
+    /// The log for `date`, or an empty log when nothing was recorded that day.
+    pub fn day_log(&self, date: LocalDate) -> DayLog {
+        self.day_logs.get(&date).cloned().unwrap_or(DayLog {
+            date,
+            pages: 0,
+            time_ms: 0,
+            entries: Vec::new(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct DocAggregate {
+    page_ms: BTreeMap<u32, i64>,
+    latest_visit: Option<i64>,
+}
+
+#[derive(Default)]
+struct DayAggregate {
+    time_ms: i64,
+    documents: BTreeMap<i64, DocAggregate>,
+    external: BTreeMap<i64, i64>,
+}
+
+impl DayAggregate {
+    fn into_log(self, date: LocalDate) -> DayLog {
+        let mut entries: Vec<(i64, DayEntry)> = Vec::new();
+        let mut native_docs: BTreeSet<i64> = BTreeSet::new();
+        let mut total_pages = 0u32;
+
+        for (doc_id, document) in self.documents {
+            let pages = document
+                .page_ms
+                .values()
+                .filter(|visible_ms| **visible_ms >= PAGE_MIN_VISIBLE_MS)
+                .count() as u32;
+            if pages == 0 {
+                continue;
+            }
+            native_docs.insert(doc_id);
+            total_pages += pages;
+            entries.push((
+                document.latest_visit.unwrap_or(i64::MIN),
+                DayEntry {
+                    doc_id,
+                    kind: DayEntryKind::Native { pages },
+                },
+            ));
+        }
+
+        for (doc_id, latest_read) in self.external {
+            if native_docs.contains(&doc_id) {
+                continue;
+            }
+            entries.push((
+                latest_read,
+                DayEntry {
+                    doc_id,
+                    kind: DayEntryKind::External,
+                },
+            ));
+        }
+
+        entries.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then(left.1.doc_id.cmp(&right.1.doc_id))
+        });
+
+        DayLog {
+            date,
+            pages: total_pages,
+            time_ms: self.time_ms,
+            entries: entries.into_iter().map(|(_, entry)| entry).collect(),
+        }
+    }
+}
+
+/// Aggregates the year grid and day logs for local `year` (S2–S7).
+///
+/// Rows whose local date falls outside `year` are ignored, including any conservative fetch-window
+/// margin. `today` only sets [`DayCell::future`]; recorded facts are never discarded because their
+/// local date is after it.
+pub fn build_history(
+    year: i32,
+    today: LocalDate,
+    visits: &[StoredPageVisit],
+    external_reads: &[StoredExternalReading],
+    zone: &dyn LocalZone,
+) -> History {
+    let mut aggregates: BTreeMap<LocalDate, DayAggregate> = BTreeMap::new();
+
+    for stored in visits {
+        let visit = &stored.visit;
+        let date = zone.local_date(visit.observed_at);
+        if date.year != year {
+            continue;
+        }
+        let day = aggregates.entry(date).or_default();
+        day.time_ms += visit.visible_ms;
+        let document = day.documents.entry(visit.doc_id).or_default();
+        *document.page_ms.entry(visit.page).or_insert(0) += visit.visible_ms;
+        document.latest_visit = Some(
+            document
+                .latest_visit
+                .map_or(visit.observed_at, |latest| latest.max(visit.observed_at)),
+        );
+    }
+
+    for reading in external_reads {
+        let date = zone.local_date(reading.read_at);
+        if date.year != year {
+            continue;
+        }
+        let day = aggregates.entry(date).or_default();
+        day.external
+            .entry(reading.doc_id)
+            .and_modify(|latest| *latest = (*latest).max(reading.read_at))
+            .or_insert(reading.read_at);
+    }
+
+    let mut cells: BTreeMap<LocalDate, DayCell> = BTreeMap::new();
+    let mut day_logs: BTreeMap<LocalDate, DayLog> = BTreeMap::new();
+    for (date, aggregate) in aggregates {
+        let log = aggregate.into_log(date);
+        let external_only = log.pages == 0 && log.entries.iter().any(|entry| entry.is_external());
+        cells.insert(
+            date,
+            DayCell {
+                date,
+                pages: log.pages,
+                time_ms: log.time_ms,
+                level: level_for_pages(log.pages),
+                external_only,
+                future: date > today,
+            },
+        );
+        day_logs.insert(date, log);
+    }
+
+    let start = days_from_civil(year, 1, 1);
+    let count = days_in_year(year);
+    let first_offset = weekday_monday_zero(start);
+    let mut weeks: Vec<WeekColumn> = Vec::new();
+    let mut current = [None; 7];
+
+    for index in 0..count {
+        let slot = (first_offset + index) % 7;
+        if slot == 0 && index > 0 {
+            weeks.push(WeekColumn { days: current });
+            current = [None; 7];
+        }
+        let date = civil_from_days(start + index as i64);
+        let cell = cells.get(&date).copied().unwrap_or(DayCell {
+            date,
+            pages: 0,
+            time_ms: 0,
+            level: 0,
+            external_only: false,
+            future: date > today,
+        });
+        current[slot] = Some(cell);
+    }
+    weeks.push(WeekColumn { days: current });
+
+    History {
+        year,
+        weeks,
+        day_logs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirk_core::{Confidence, ProgressSource};
+    use mirk_store::PageVisit;
+
+    /// Independent civil-date arithmetic so test setup does not depend on the module under test.
+    fn test_days(year: i32, month: u32, day: u32) -> i64 {
+        let y = year as i64 - if month <= 2 { 1 } else { 0 };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = y - era * 400;
+        let mp = month as i64 + if month > 2 { -3 } else { 9 };
+        let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    }
+
+    fn test_civil(days: i64) -> (i32, u32, u32) {
+        let z = days + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = z - era * 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = mp + if mp < 10 { 3 } else { -9 };
+        let year = y + if m <= 2 { 1 } else { 0 };
+        (year as i32, m as u32, d as u32)
+    }
+
+    fn utc(year: i32, month: u32, day: u32, hour: i64, minute: i64, second: i64) -> i64 {
+        test_days(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second
+    }
+
+    fn date(year: i32, month: u32, day: u32) -> LocalDate {
+        LocalDate { year, month, day }
+    }
+
+    struct FixedZone(i64);
+
+    impl LocalZone for FixedZone {
+        fn local_date(&self, unix_secs: i64) -> LocalDate {
+            let (year, month, day) = test_civil((unix_secs + self.0).div_euclid(86_400));
+            LocalDate { year, month, day }
+        }
+    }
+
+    /// 2024-03-10 02:00 local springs forward: UTC-5 before 07:00 UTC, UTC-4 from then on.
+    struct DstZone;
+
+    impl LocalZone for DstZone {
+        fn local_date(&self, unix_secs: i64) -> LocalDate {
+            let jump = utc(2024, 3, 10, 7, 0, 0);
+            let offset = if unix_secs < jump {
+                -5 * 3_600
+            } else {
+                -4 * 3_600
+            };
+            let (year, month, day) = test_civil((unix_secs + offset).div_euclid(86_400));
+            LocalDate { year, month, day }
+        }
+    }
+
+    fn visit(
+        id: i64,
+        doc_id: i64,
+        page: u32,
+        observed_at: i64,
+        visible_ms: i64,
+    ) -> StoredPageVisit {
+        StoredPageVisit {
+            id,
+            visit: PageVisit {
+                doc_id,
+                session_id: 1,
+                page,
+                observed_at,
+                visible_ms,
+            },
+        }
+    }
+
+    fn external(doc_id: i64, read_at: i64) -> StoredExternalReading {
+        StoredExternalReading {
+            doc_id,
+            read_at,
+            source: ProgressSource::External("koreader"),
+            confidence: Confidence::Exact,
+        }
+    }
+
+    fn cell(history: &History, date: LocalDate) -> DayCell {
+        history
+            .weeks
+            .iter()
+            .flat_map(|week| week.days.iter().flatten())
+            .find(|cell| cell.date == date)
+            .copied()
+            .expect("day present in the year grid")
+    }
+
+    #[test]
+    fn counts_a_page_at_one_second_and_not_at_999_ms() {
+        let zone = FixedZone(0);
+        let day = utc(2024, 4, 10, 12, 0, 0);
+        let visits = [visit(1, 1, 0, day, 999), visit(2, 2, 0, day, 1_000)];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 1_999);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].doc_id, 2);
+        assert_eq!(log.entries[0].pages(), Some(1));
+        assert!(!log.entries[0].is_external());
+    }
+
+    #[test]
+    fn revisits_sum_time_and_count_one_page_once() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit(1, 1, 2, base, 600),
+            visit(2, 1, 2, base + 60, 500),
+            visit(3, 1, 2, base + 120, 700),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].pages(), Some(1));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 1_800);
+    }
+
+    #[test]
+    fn day_time_includes_visits_below_the_page_threshold() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit(1, 1, 0, base, 600),
+            visit(2, 1, 1, base + 1, 999),
+            visit(3, 2, 0, base + 2, 1_000),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 2_599);
+        assert_eq!(cell(&history, date(2024, 4, 10)).time_ms, 2_599);
+    }
+
+    #[test]
+    fn attributes_instants_to_local_days_across_midnight_and_a_fake_dst_jump() {
+        let leap = FixedZone(2 * 3_600);
+        let visits = [visit(1, 1, 0, utc(2024, 1, 1, 22, 30, 0), 1_000)];
+        let history = build_history(2023, date(2023, 12, 31), &visits, &[], &leap);
+        assert_eq!(history.day_log(date(2024, 1, 2)).pages, 0);
+        let filtered = build_history(2024, date(2024, 12, 31), &visits, &[], &leap);
+        let log = filtered.day_log(date(2024, 1, 2));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 1_000);
+
+        let dst = DstZone;
+        let visits = [
+            visit(1, 1, 0, utc(2024, 3, 10, 6, 59, 59), 1_000),
+            visit(2, 1, 1, utc(2024, 3, 10, 7, 0, 0), 1_000),
+            visit(3, 2, 0, utc(2024, 3, 11, 3, 59, 59), 1_000),
+            visit(4, 2, 1, utc(2024, 3, 11, 4, 0, 0), 1_000),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &dst);
+        let march_10 = history.day_log(date(2024, 3, 10));
+        assert_eq!(march_10.entries.len(), 2);
+        let doc_1 = march_10
+            .entries
+            .iter()
+            .find(|entry| entry.doc_id == 1)
+            .unwrap();
+        assert_eq!(doc_1.pages(), Some(2));
+        let doc_2_march_10 = march_10
+            .entries
+            .iter()
+            .find(|entry| entry.doc_id == 2)
+            .unwrap();
+        assert_eq!(doc_2_march_10.pages(), Some(1));
+        let march_11 = history.day_log(date(2024, 3, 11));
+        assert_eq!(march_11.entries.len(), 1);
+        assert_eq!(march_11.entries[0].doc_id, 2);
+        assert_eq!(march_11.entries[0].pages(), Some(1));
+    }
+
+    #[test]
+    fn several_documents_on_one_day_add_their_counted_pages() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit(1, 1, 0, base, 1_000),
+            visit(2, 1, 1, base + 1, 1_000),
+            visit(3, 2, 0, base + 2, 1_000),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 3);
+        assert_eq!(log.time_ms, 3_000);
+        assert_eq!(log.entries.len(), 2);
+        let day_cell = cell(&history, date(2024, 4, 10));
+        assert_eq!(day_cell.pages, 3);
+        assert_eq!(day_cell.level, 1);
+    }
+
+    #[test]
+    fn native_wins_over_external_and_an_external_only_day_is_flagged() {
+        let zone = FixedZone(0);
+        let native_day = utc(2024, 4, 10, 10, 0, 0);
+        let external_day = utc(2024, 4, 11, 10, 0, 0);
+        let mixed_day = utc(2024, 4, 12, 10, 0, 0);
+        let visits = [
+            visit(1, 1, 0, native_day, 1_000),
+            visit(2, 3, 0, mixed_day, 1_000),
+        ];
+        let reads = [
+            external(1, native_day + 60),
+            external(2, external_day),
+            external(4, mixed_day),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &reads, &zone);
+
+        let native_log = history.day_log(date(2024, 4, 10));
+        assert_eq!(native_log.entries.len(), 1);
+        assert_eq!(native_log.entries[0].doc_id, 1);
+        assert_eq!(native_log.entries[0].pages(), Some(1));
+        assert_eq!(native_log.pages, 1);
+        assert!(!cell(&history, date(2024, 4, 10)).external_only);
+
+        let external_log = history.day_log(date(2024, 4, 11));
+        assert_eq!(external_log.pages, 0);
+        assert_eq!(external_log.time_ms, 0);
+        assert_eq!(external_log.entries.len(), 1);
+        assert_eq!(external_log.entries[0].doc_id, 2);
+        assert!(external_log.entries[0].is_external());
+        assert_eq!(external_log.entries[0].pages(), None);
+        let external_cell = cell(&history, date(2024, 4, 11));
+        assert_eq!(external_cell.pages, 0);
+        assert_eq!(external_cell.level, 0);
+        assert!(external_cell.external_only);
+
+        let mixed_log = history.day_log(date(2024, 4, 12));
+        assert_eq!(mixed_log.pages, 1);
+        assert_eq!(mixed_log.entries.len(), 2);
+        assert_eq!(mixed_log.entries[0].doc_id, 3);
+        assert_eq!(mixed_log.entries[0].pages(), Some(1));
+        assert_eq!(mixed_log.entries[1].doc_id, 4);
+        assert!(mixed_log.entries[1].is_external());
+        assert!(!cell(&history, date(2024, 4, 12)).external_only);
+    }
+
+    #[test]
+    fn several_external_rows_for_one_document_and_day_collapse_to_the_latest_entry() {
+        let zone = FixedZone(0);
+        let reads = [
+            external(5, utc(2024, 4, 10, 10, 0, 0)),
+            external(5, utc(2024, 4, 10, 12, 0, 0)),
+            external(6, utc(2024, 4, 10, 11, 0, 0)),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &[], &reads, &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.entries.len(), 2);
+        assert_eq!(log.entries[0].doc_id, 5);
+        assert!(log.entries[0].is_external());
+        assert_eq!(log.entries[1].doc_id, 6);
+    }
+
+    #[test]
+    fn levels_are_fixed_at_the_spec_boundaries() {
+        assert_eq!(level_for_pages(0), 0);
+        assert_eq!(level_for_pages(1), 1);
+        assert_eq!(level_for_pages(9), 1);
+        assert_eq!(level_for_pages(10), 2);
+        assert_eq!(level_for_pages(24), 2);
+        assert_eq!(level_for_pages(25), 3);
+        assert_eq!(level_for_pages(49), 3);
+        assert_eq!(level_for_pages(50), 4);
+        assert_eq!(level_for_pages(500), 4);
+    }
+
+    #[test]
+    fn entries_order_by_latest_activity_then_document_id() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 9, 0, 0);
+        let visits = [
+            visit(1, 1, 0, base, 1_000),
+            visit(2, 1, 1, base + 6 * 3_600, 500),
+            visit(3, 2, 0, base + 3 * 3_600, 1_000),
+            visit(4, 4, 0, base + 3 * 3_600, 1_000),
+        ];
+        let reads = [external(3, base + 8 * 3_600), external(5, base + 8 * 3_600)];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &reads, &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        let ids: Vec<i64> = log.entries.iter().map(|entry| entry.doc_id).collect();
+        assert_eq!(ids, vec![3, 5, 1, 2, 4]);
+    }
+
+    #[test]
+    fn grid_starts_on_monday_has_53_weeks_and_pads_both_ends() {
+        let zone = FixedZone(0);
+        let history = build_history(2024, date(2024, 12, 31), &[], &[], &zone);
+        assert_eq!(history.weeks.len(), 53);
+        let first = history.weeks[0].days;
+        assert_eq!(first[0].unwrap().date, date(2024, 1, 1));
+        assert_eq!(first[6].unwrap().date, date(2024, 1, 7));
+        let last = history.weeks[52].days;
+        assert_eq!(last[0].unwrap().date, date(2024, 12, 30));
+        assert_eq!(last[1].unwrap().date, date(2024, 12, 31));
+        assert!(last[2].is_none());
+        assert!(last[6].is_none());
+        let days: Vec<LocalDate> = history
+            .weeks
+            .iter()
+            .flat_map(|week| week.days.iter().flatten().map(|cell| cell.date))
+            .collect();
+        assert_eq!(days.len(), 366);
+        assert!(days.contains(&date(2024, 2, 29)));
+    }
+
+    #[test]
+    fn grid_weeks_begin_monday_and_pad_the_first_week_of_a_thursday_year() {
+        let zone = FixedZone(0);
+        let history = build_history(2026, date(2026, 12, 31), &[], &[], &zone);
+        let first = history.weeks[0].days;
+        assert!(first[0].is_none());
+        assert!(first[1].is_none());
+        assert!(first[2].is_none());
+        assert_eq!(first[3].unwrap().date, date(2026, 1, 1));
+        let last = history.weeks.last().unwrap().days;
+        assert_eq!(last[3].unwrap().date, date(2026, 12, 31));
+        assert!(last[4].is_none());
+        assert!(last[6].is_none());
+        assert_eq!(history.weeks.len(), 53);
+    }
+
+    #[test]
+    fn flags_days_after_today_as_future() {
+        let zone = FixedZone(0);
+        let history = build_history(2024, date(2024, 1, 10), &[], &[], &zone);
+        assert!(!cell(&history, date(2024, 1, 10)).future);
+        assert!(cell(&history, date(2024, 1, 11)).future);
+        assert!(!cell(&history, date(2024, 1, 1)).future);
+    }
+
+    #[test]
+    fn an_empty_year_is_a_full_grid_of_level_zero_days_and_empty_logs() {
+        let zone = FixedZone(0);
+        let history = build_history(2024, date(2024, 12, 31), &[], &[], &zone);
+        let days: Vec<DayCell> = history
+            .weeks
+            .iter()
+            .flat_map(|week| week.days.iter().flatten().copied())
+            .collect();
+        assert_eq!(days.len(), 366);
+        assert!(days.iter().all(|cell| {
+            cell.pages == 0 && cell.time_ms == 0 && cell.level == 0 && !cell.external_only
+        }));
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(
+            log,
+            DayLog {
+                date: date(2024, 4, 10),
+                pages: 0,
+                time_ms: 0,
+                entries: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn fetch_window_is_two_conservative_days_around_the_utc_year() {
+        let (from, to) = fetch_window_secs(2024);
+        assert_eq!(from, utc(2024, 1, 1, 0, 0, 0) - 2 * 86_400);
+        assert_eq!(to, utc(2025, 1, 1, 0, 0, 0) + 2 * 86_400);
+    }
+}

@@ -3620,8 +3620,11 @@ dependencies = [
 name = "mirk-ui-model"
 version = "0.5.0"
 dependencies = [
+ "libc",
+ "mirk-core",
  "mirk-i18n",
  "mirk-library-model",
+ "mirk-store",
 ]
 
 [[package]]
