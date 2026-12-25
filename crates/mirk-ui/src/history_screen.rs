@@ -401,17 +401,21 @@ fn calendar_section(
         .flex_row()
         .items_start()
         .gap(px(metrics.gap))
+        .w(px(grid_width))
         .aria_label(SharedString::from(t.with(
             "history.calendar.aria",
             &[("year", &history.year.to_string())],
         )));
     for week in &history.weeks {
+        // Each week column shares the row's fixed grid width instead of summing its own rounded
+        // cell widths: on a 1x screen a fractional cell (e.g. 7.585 px) rounds every column up and
+        // the row overflows its container.
         let mut column = div()
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w(px(0.0))
             .flex_col()
-            .gap(px(metrics.gap))
-            .w(px(metrics.cell));
+            .gap(px(metrics.gap));
         for slot in week.days {
             column = column.child(match slot {
                 Some(day) => day_cell(day, selected, &metrics, t, actions),
@@ -459,7 +463,8 @@ fn calendar_section(
 fn empty_slot(metrics: &CalendarMetrics) -> AnyElement {
     div()
         .flex_none()
-        .size(px(metrics.cell))
+        .w_full()
+        .h(px(metrics.cell))
         .rounded(px(2.0))
         .into_any_element()
 }
@@ -469,7 +474,8 @@ fn empty_slot(metrics: &CalendarMetrics) -> AnyElement {
 fn future_cell(metrics: &CalendarMetrics) -> AnyElement {
     div()
         .flex_none()
-        .size(px(metrics.cell))
+        .w_full()
+        .h(px(metrics.cell))
         .rounded(px(2.0))
         .bg(theme::surface_1())
         .border_1()
@@ -497,7 +503,8 @@ fn day_cell(
     let mut cell = div()
         .id(SharedString::from(id))
         .flex_none()
-        .size(px(metrics.cell))
+        .w_full()
+        .h(px(metrics.cell))
         .rounded(px(2.0))
         .cursor_pointer();
 
