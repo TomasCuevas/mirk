@@ -110,8 +110,10 @@ pub struct HistoryView<'a> {
     pub actions: &'a HistoryActions,
 }
 
-/// Width of the reading-week / day-log column beside the year calendar when maximized.
-const DAY_PANEL_WIDTH: f32 = 380.0;
+/// Share of the content width the reading-week / day-log column takes when maximized.
+const DAY_PANEL_SHARE: f32 = 0.28;
+const DAY_PANEL_MIN: f32 = 380.0;
+const DAY_PANEL_MAX: f32 = 560.0;
 /// Space the layout keeps between the year calendar and the day column (S4 fills the rest).
 const HISTORY_COLUMN_GAP: f32 = 40.0;
 
@@ -151,6 +153,7 @@ pub fn render(view: HistoryView<'_>) -> AnyElement {
 
     let wide = layout == WindowLayout::Auto;
     let available = calendar_available_width(layout, window_width);
+    let panel_width = day_panel_width(history_content_width(layout, window_width));
     let calendar = calendar_section(
         &snapshot.history,
         state.selected,
@@ -184,7 +187,7 @@ pub fn render(view: HistoryView<'_>) -> AnyElement {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(DAY_PANEL_WIDTH))
+                        .w(px(panel_width))
                         .min_w(px(0.0))
                         .child(panel),
                 ),
@@ -207,15 +210,23 @@ fn heading(label: String) -> impl IntoElement {
         .child(SharedString::from(label))
 }
 
-fn calendar_available_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
+fn history_content_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
     let wide = layout == WindowLayout::Auto;
     let base = window_width
         .unwrap_or(if wide { 1440.0 } else { 634.0 })
         .max(0.0) as f32;
     let padding = screen_padding(layout) as f32;
-    let content = (base - theme::RAIL_WIDTH - 2.0 * padding).max(0.0);
-    if wide {
-        (content - DAY_PANEL_WIDTH - HISTORY_COLUMN_GAP).max(0.0)
+    (base - theme::RAIL_WIDTH - 2.0 * padding).max(0.0)
+}
+
+fn day_panel_width(content: f32) -> f32 {
+    (content * DAY_PANEL_SHARE).clamp(DAY_PANEL_MIN, DAY_PANEL_MAX)
+}
+
+fn calendar_available_width(layout: WindowLayout, window_width: Option<f64>) -> f32 {
+    let content = history_content_width(layout, window_width);
+    if layout == WindowLayout::Auto {
+        (content - day_panel_width(content) - HISTORY_COLUMN_GAP).max(0.0)
     } else {
         content
     }
@@ -238,14 +249,9 @@ fn calendar_metrics(wide: bool, weeks: usize, available: f32) -> CalendarMetrics
     let col_gap = 6.0;
     let count = weeks.max(1) as f32;
     let spare = (available - label_w - col_gap - (count - 1.0) * gap).max(0.0);
-    // Maximized: the grid grows to occupy the whole column (S4 fills the space). Windowed keeps
-    // the board's 8 px cells so the 600 px window does not look stretched.
-    let fitted = spare / count;
-    let cell = if wide {
-        fitted.max(3.0)
-    } else {
-        fitted.clamp(3.0, 8.0)
-    };
+    // The grid grows to occupy the whole column at every width: maximized beside the day panel,
+    // and the narrow layout too (S4 fills the space; only the 3 px floor stops a collapse).
+    let cell = (spare / count).max(3.0);
     CalendarMetrics {
         cell,
         gap,
@@ -908,6 +914,14 @@ mod tests {
             "cells grow on a wide window: {}",
             metrics.cell
         );
+        let content = history_content_width(WindowLayout::Auto, Some(1832.0));
+        let panel = day_panel_width(content);
+        assert!(
+            panel > 380.0 && panel <= DAY_PANEL_MAX,
+            "the day panel takes a share of a wide window: {panel}"
+        );
+        assert_eq!(day_panel_width(100.0), 380.0);
+        assert_eq!(day_panel_width(100_000.0), 560.0);
 
         let small = calendar_available_width(WindowLayout::Auto, Some(1280.0));
         let small_metrics = calendar_metrics(true, 54, small);
@@ -919,10 +933,17 @@ mod tests {
     }
 
     #[test]
-    fn windowed_calendar_keeps_its_eight_pixel_cells() {
-        let available = calendar_available_width(WindowLayout::Columns3, Some(634.0));
-        let metrics = calendar_metrics(false, 53, available);
-        assert_eq!(metrics.cell, 8.0);
+    fn windowed_calendar_fills_every_available_width() {
+        for width in [634.0, 900.0] {
+            let available = calendar_available_width(WindowLayout::Columns3, Some(width));
+            let metrics = calendar_metrics(false, 53, available);
+            let used = metrics.label_w + metrics.col_gap + 53.0 * metrics.cell + 52.0 * metrics.gap;
+            assert!(
+                (available - used).abs() < 0.01,
+                "width {width}: used {used} vs {available}"
+            );
+            assert!(metrics.cell >= 8.0, "width {width}: {}", metrics.cell);
+        }
     }
 
     #[test]
