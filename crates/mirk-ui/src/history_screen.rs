@@ -460,26 +460,13 @@ fn calendar_section(
     section.into_any_element()
 }
 
+/// A day after today is not drawn: only days already reached appear as cells of the year grid.
 fn empty_slot(metrics: &CalendarMetrics) -> AnyElement {
     div()
         .flex_none()
         .w_full()
         .h(px(metrics.cell))
         .rounded(px(2.0))
-        .into_any_element()
-}
-
-/// A day after today reads as an empty cell of the year grid: future days stay inert but draw the
-/// same empty frame as a day with nothing read, so the calendar visibly spans the whole year.
-fn future_cell(metrics: &CalendarMetrics) -> AnyElement {
-    div()
-        .flex_none()
-        .w_full()
-        .h(px(metrics.cell))
-        .rounded(px(2.0))
-        .bg(theme::surface_1())
-        .border_1()
-        .border_color(theme::line())
         .into_any_element()
 }
 
@@ -491,7 +478,7 @@ fn day_cell(
     actions: &HistoryActions,
 ) -> AnyElement {
     if day.future {
-        return future_cell(metrics);
+        return empty_slot(metrics);
     }
 
     let tip = format_day_tooltip(&day, t);
