@@ -1,0 +1,28 @@
+{
+  "title": "Mirk — Historial de lectura",
+  "brief": "Pantalla Historial: calendario anual tipo GitHub (enero–diciembre, semanas lunes a domingo, color por páginas en cuatro niveles), tira semanal lunes–domingo y registro del día elegido con lecturas nativas y lecturas en otro lector. Sigue el lenguaje de v2-screens y el sistema de design/system.md; suma la rampa de calor derivada de --brand-mid. La app habla en español impersonal.",
+  "feature": "odd/tasks/reading-history.md",
+  "artboards": [
+    {
+      "file": "01-historial-ventana.html",
+      "title": "Historial · ventana",
+      "tradeoff": "Calendario anual a lo ancho y, debajo, la semana y el registro del día; 365 celdas de 8 px para que el año entre en 530 px sin scroll horizontal.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "02-historial-maximizado.html",
+      "title": "Historial · maximizado",
+      "tradeoff": "Dos columnas: el año lidera con celdas de 12 px y la semana con el registro queda a la derecha; el globo del día seleccionado se muestra como ejemplo.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-historial-estados.html",
+      "title": "Historial · estados y piezas",
+      "tradeoff": "Galería de los estados que la pantalla real no muestra a la vez: año vacío, día sin lecturas, lectura en otro lector y la clave de niveles y focos.",
+      "width": 1280,
+      "height": 900
+    }
+  ]
+}

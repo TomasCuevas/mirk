@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Historial · estados y piezas</title>
+<style>
+:root{
+  --canvas:#0a0714; --surface:rgba(255,255,255,.035); --surface-1:rgba(255,255,255,.05);
+  --surface-2:rgba(255,255,255,.075); --surface-3:rgba(255,255,255,.11);
+  --glass:rgba(18,13,32,.5); --glass-strong:rgba(24,18,40,.68);
+  --glass-border:rgba(255,255,255,.1); --glass-highlight:rgba(255,255,255,.12); --glass-blur:20px;
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.13);
+  --line-focus:#a9b8f0; --fg:#f2eef9; --fg-muted:#a79fbb; --fg-subtle:#7b7391; --fg-on-loud:#0b0714;
+  --brand:#e6a3c9; --brand-glow:rgba(230,163,201,.35); --brand-mid:#c47aa8; --brand-mid-soft:rgba(196,122,168,.22);
+  --danger:#e58a95; --success:#8fd6b4; --warning:#e0b78d; --info:#a9b8f0;
+  --font-sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-display:Georgia,serif;
+  --text-xs:11px; --text-sm:13px; --text-base:14px; --text-lg:16px; --text-xl:18px; --display:30px;
+  --r-xs:4px; --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:16px; --r-full:999px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px;
+  --ease:cubic-bezier(.2,.8,.2,1); --fast:120ms;
+  --shadow-modal:0 30px 80px rgba(4,2,10,.55),0 0 0 1px var(--glass-border);
+  /* Proposed heat ramp, derived from --brand-mid: the four intensity levels of the year calendar. */
+  --heat-1:rgba(196,122,168,.30); --heat-2:rgba(196,122,168,.55);
+  --heat-3:rgba(196,122,168,.78); --heat-4:#c47aa8;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--canvas);color:var(--fg);font-family:var(--font-sans);font-size:var(--text-base);
+  line-height:1.45;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--line-focus);outline-offset:2px}
+svg{display:block}
+.ico{width:20px;height:20px;flex:none;pointer-events:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.app{display:grid;grid-template-columns:56px 1fr;height:100vh;min-height:0}
+.rail{position:relative;z-index:8;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 16px;gap:4px;background:var(--canvas)}
+.mark{width:26px;height:26px;flex:none;display:block;filter:drop-shadow(0 0 13px var(--brand-glow));margin-bottom:18px}
+.nav{position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r-sm);color:var(--fg-muted);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+.nav:hover{background:var(--surface-1);color:var(--fg)}
+.nav[aria-current="page"]{color:var(--fg);background:var(--surface-1)}
+.nav[aria-current="page"]::before{content:"";position:absolute;left:-10px;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--brand-mid)}
+.rail-foot{margin-top:auto}
+.main{position:relative;overflow:auto;min-height:0;padding:0 48px 32px;color-scheme:dark;
+  scrollbar-color:var(--fg-subtle) var(--canvas);scrollbar-width:thin}
+.toprow{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;height:44px;
+  background:linear-gradient(var(--canvas) 72%,transparent)}
+.wc{margin-left:auto;display:flex;gap:2px}
+.wc button{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-xs);color:var(--fg-muted)}
+.wc button:hover{background:var(--surface-2);color:var(--fg)}
+.wc .ico{width:16px;height:16px;stroke-width:1.8}
+h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);letter-spacing:-.012em;line-height:1.1;margin:2px 0 0}
+.meta{font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500;margin:0}
+
+/* gallery of states */
+.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 48px;margin-top:14px}
+.spec{border-top:1px solid var(--line);padding-top:12px;min-width:0}
+.spec h2{margin:0 0 2px;font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
+.spec .note{margin:0 0 12px;font-size:var(--text-xs);color:var(--fg-muted);line-height:1.5;max-width:56ch}
+
+/* calendar pieces */
+.cal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}
+.legend{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--fg-muted);white-space:nowrap}
+.legend .sw{width:9px;height:9px;border-radius:2px;flex:none}
+.sw[data-l="0"]{background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line)}
+.sw[data-l="1"]{background:var(--heat-1)}
+.sw[data-l="2"]{background:var(--heat-2)}
+.sw[data-l="3"]{background:var(--heat-3)}
+.sw[data-l="4"]{background:var(--heat-4)}
+.sw.ext{background:var(--surface-1);box-shadow:inset 0 0 0 1.5px var(--brand-mid)}
+.sw.sel{background:var(--heat-2);outline:2px solid var(--fg);outline-offset:1px}
+.sw.focus{background:var(--heat-2);outline:2px solid var(--line-focus);outline-offset:2px}
+.cal{--cell:8px;--gap:1.5px;display:grid;grid-template-columns:18px 1fr;row-gap:4px;column-gap:6px;justify-content:start}
+.months{grid-column:2;grid-row:1;display:grid;grid-template-columns:repeat(53,var(--cell));column-gap:var(--gap);
+  font-size:10px;line-height:1.2;color:var(--fg-muted);white-space:nowrap;overflow:visible}
+.months span{grid-row:1}
+.wlabels{grid-column:1;grid-row:2;display:grid;grid-template-rows:repeat(7,var(--cell));row-gap:var(--gap);
+  font-size:9px;line-height:var(--cell);color:var(--fg-subtle);text-align:right;overflow:visible;white-space:nowrap}
+.cells{grid-column:2;grid-row:2;display:grid;grid-template-columns:repeat(53,var(--cell));
+  grid-template-rows:repeat(7,var(--cell));grid-auto-flow:column;gap:var(--gap)}
+.day{position:relative;width:var(--cell);height:var(--cell);border-radius:2px;padding:0;
+  background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line)}
+.day[data-l="1"]{background:var(--heat-1);box-shadow:none}
+.day[data-l="2"]{background:var(--heat-2);box-shadow:none}
+.day[data-l="3"]{background:var(--heat-3);box-shadow:none}
+.day[data-l="4"]{background:var(--heat-4);box-shadow:none}
+.day.ext{background:var(--surface-1);box-shadow:inset 0 0 0 1.5px var(--brand-mid)}
+.day.future{background:transparent;box-shadow:none}
+.day.void{visibility:hidden}
+.empty-line{margin:10px 0 0;font-size:var(--text-sm);color:var(--fg-muted)}
+
+/* day panel pieces */
+.sec{display:flex;align-items:baseline;gap:10px;margin:0 0 10px}
+.sec h2{margin:0;font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
+.sec .rule{flex:1;height:1px;background:var(--line)}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:0 0 12px}
+.week button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0 5px;
+  border-radius:var(--r-sm);color:var(--fg-muted)}
+.week button:hover{background:var(--surface-1);color:var(--fg)}
+.week button[aria-pressed="true"]{background:var(--brand-mid-soft);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--fg)}
+.week .wd{font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.week b{font-size:var(--text-sm);font-weight:500;color:var(--fg);font-variant-numeric:tabular-nums}
+.daylog-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+  padding-bottom:8px;border-bottom:1px solid var(--line)}
+.daylog-head strong{font-size:var(--text-sm);font-weight:500}
+.stat{font-size:var(--text-xs);color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.log{list-style:none;margin:0;padding:0}
+.log li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.thumb{width:28px;height:40px;flex:none;display:grid;place-items:center;font-family:var(--font-display);
+  font-size:16px;line-height:1;color:var(--fg-muted);background:var(--surface-1);border:1px solid var(--line);
+  clip-path:polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,0 100%)}
+.thumb.b{background:var(--surface-2);color:var(--fg)}
+.thumb.c{background:var(--surface);color:var(--fg-subtle)}
+.log .t{min-width:0;display:flex;flex-direction:column;gap:2px}
+.log .t strong{font-size:var(--text-sm);font-weight:500;line-height:1.3}
+.meta-line{font-size:var(--text-xs);color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.ext-line{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--fg-muted)}
+.ext-dot{width:9px;height:9px;border-radius:2px;flex:none;box-shadow:inset 0 0 0 1.5px var(--brand-mid)}
+
+/* key of levels */
+.levels{list-style:none;margin:0;padding:0}
+.levels li{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:var(--text-sm)}
+.levels .sw{width:12px;height:12px;border-radius:2px;flex:none}
+.levels .lbl{flex:none;min-width:158px;color:var(--fg)}
+.levels .det{font-size:var(--text-xs);color:var(--fg-muted)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body class="wide" style="width:1280px;height:900px">
+<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <defs>
+    <linearGradient id="mirk-vigia-plumage" x2="0" y2="1">
+      <stop stop-color="#c47aa8"/><stop offset=".26" stop-color="#e6a3c9"/><stop offset="1" stop-color="#c47aa8"/>
+    </linearGradient>
+  </defs>
+  <symbol id="mirk-vigia" viewBox="0 0 256 256">
+    <path fill="#c47aa8" d="M63 127H193V230Q193 241 183 235L128 211L73 235Q63 241 63 230Z"/>
+    <path fill="#0b0714" opacity=".24" d="M63 127H193V195Q152 200 128 222Q104 200 63 195Z"/>
+    <path fill="url(#mirk-vigia-plumage)" d="M18 21C61 52 96 25 128 69C160 25 195 52 238 21L227 119C219 193 168 169 128 207C88 169 37 193 29 119Z"/>
+    <path fill="#0b0714" d="M42 65C85 78 102 62 123 115C112 163 54 167 47 112ZM214 65C171 78 154 62 133 115C144 163 202 167 209 112Z"/>
+    <g fill="#f2eef9"><circle cx="87" cy="113" r="17"/><circle cx="169" cy="113" r="17"/></g>
+    <path fill="#0b0714" d="M112 152L128 136L144 152L128 179Z"/>
+  </symbol>
+</svg>
+<div class="app">
+<nav class="rail" aria-label="Principal">
+  <svg class="mark" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk-vigia"/></svg>
+  <button class="nav" aria-label="Inicio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5"/></svg></button>
+  <button class="nav" aria-label="Biblioteca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h4v16H2ZM9 4h3.5v16H9ZM15.5 5l3.5-1 3 15-3.5 1ZM2 15.5h4"/></svg></button>
+  <button class="nav" aria-current="page" aria-label="Historial"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 17v-2m5 2v-4m5 4v-1"/></svg></button>
+  <button class="nav rail-foot" aria-label="Ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
+</nav>
+<main class="main">
+  <div class="toprow"><div class="wc">
+    <button aria-label="Minimizar" title="Minimizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.75h15"/></svg></button>
+    <button aria-label="Maximizar" title="Maximizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h12q1.5 0 1.5 1.5v12q0 1.5-1.5 1.5H6q-1.5 0-1.5-1.5V6q0-1.5 1.5-1.5Z"/></svg></button>
+    <button aria-label="Cerrar en la bandeja" title="Cerrar en la bandeja"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
+  </div></div>
+
+  <h1>Historial</h1>
+  <p class="meta" style="margin-top:6px">Estados, intensidad y piezas</p>
+
+  <div class="gallery">
+    <section class="spec" aria-labelledby="s1">
+      <h2 id="s1">Año sin lecturas</h2>
+      <p class="note">El calendario del año en blanco, una celda por día, y una línea que lo dice sin inventar entradas.</p>
+      <div class="cal" id="cal-empty">
+        <div class="months" aria-hidden="true"></div>
+        <div class="wlabels" aria-hidden="true"><span>Lun</span><span></span><span>Mié</span><span></span><span>Vie</span><span></span><span></span></div>
+        <div class="cells" role="group" aria-label="Días de lectura de 2026, sin lecturas"></div>
+      </div>
+      <p class="empty-line">Sin lecturas registradas este año.</p>
+    </section>
+
+    <section class="spec" aria-labelledby="s2">
+      <h2 id="s2">Día sin lecturas</h2>
+      <p class="note">El día elegido no tiene páginas contadas ni lecturas en otro lector: una línea en llano, sin fila de cero páginas.</p>
+      <div class="sec"><h2>Semana de lectura · Abril</h2><span class="rule"></span></div>
+      <div class="week" role="group" aria-label="Días de la semana del 6 al 12 de abril">
+        <button type="button" aria-pressed="false" aria-label="Lunes 6 de abril"><span class="wd">Lun</span><b>6</b></button>
+        <button type="button" aria-pressed="false" aria-label="Martes 7 de abril"><span class="wd">Mar</span><b>7</b></button>
+        <button type="button" aria-pressed="true" aria-label="Miércoles 8 de abril"><span class="wd">Mié</span><b>8</b></button>
+        <button type="button" aria-pressed="false" aria-label="Jueves 9 de abril"><span class="wd">Jue</span><b>9</b></button>
+        <button type="button" aria-pressed="false" aria-label="Viernes 10 de abril"><span class="wd">Vie</span><b>10</b></button>
+        <button type="button" aria-pressed="false" aria-label="Sábado 11 de abril"><span class="wd">Sáb</span><b>11</b></button>
+        <button type="button" aria-pressed="false" aria-label="Domingo 12 de abril"><span class="wd">Dom</span><b>12</b></button>
+      </div>
+      <div class="daylog-head">
+        <strong>Miércoles 8 de abril</strong>
+        <span class="stat">Sin lecturas</span>
+      </div>
+      <p class="empty-line">Sin lecturas el 8 de abril.</p>
+    </section>
+
+    <section class="spec" aria-labelledby="s3">
+      <h2 id="s3">Leído en otro lector</h2>
+      <p class="note">Una lectura externa se lista con su etiqueta, sin páginas ni tiempo. Su celda es un anillo hueco, distinto de los cuatro niveles; no colorea el día.</p>
+      <div class="sec"><h2>Semana de lectura · Marzo</h2><span class="rule"></span></div>
+      <div class="week" role="group" aria-label="Días de la semana del 2 al 8 de marzo">
+        <button type="button" aria-pressed="true" aria-label="Lunes 2 de marzo"><span class="wd">Lun</span><b>2</b></button>
+        <button type="button" aria-pressed="false" aria-label="Martes 3 de marzo"><span class="wd">Mar</span><b>3</b></button>
+        <button type="button" aria-pressed="false" aria-label="Miércoles 4 de marzo"><span class="wd">Mié</span><b>4</b></button>
+        <button type="button" aria-pressed="false" aria-label="Jueves 5 de marzo"><span class="wd">Jue</span><b>5</b></button>
+        <button type="button" aria-pressed="false" aria-label="Viernes 6 de marzo"><span class="wd">Vie</span><b>6</b></button>
+        <button type="button" aria-pressed="false" aria-label="Sábado 7 de marzo"><span class="wd">Sáb</span><b>7</b></button>
+        <button type="button" aria-pressed="false" aria-label="Domingo 8 de marzo"><span class="wd">Dom</span><b>8</b></button>
+      </div>
+      <div class="daylog-head">
+        <strong>Lunes 2 de marzo</strong>
+        <span class="stat">Sin páginas</span>
+      </div>
+      <ul class="log">
+        <li>
+          <span class="thumb c" aria-hidden="true">D</span>
+          <span class="t"><strong>Drácula</strong><span class="ext-line"><i class="ext-dot" aria-hidden="true"></i>Leído en otro lector</span></span>
+        </li>
+      </ul>
+    </section>
+
+    <section class="spec" aria-labelledby="s4">
+      <h2 id="s4">Intensidad y estados de celda</h2>
+      <p class="note">Páginas contadas por día en cuatro niveles fijos. El color mide páginas; el tiempo vive en el globo del día.</p>
+      <ul class="levels">
+        <li><i class="sw" data-l="0" aria-hidden="true"></i><span class="lbl">Sin lecturas</span><span class="det">Ninguna página alcanzó 1 s visible</span></li>
+        <li><i class="sw" data-l="1" aria-hidden="true"></i><span class="lbl">Nivel 1 · 1–9 páginas</span><span class="det">Día liviano</span></li>
+        <li><i class="sw" data-l="2" aria-hidden="true"></i><span class="lbl">Nivel 2 · 10–24 páginas</span><span class="det">Día habitual</span></li>
+        <li><i class="sw" data-l="3" aria-hidden="true"></i><span class="lbl">Nivel 3 · 25–49 páginas</span><span class="det">Día largo</span></li>
+        <li><i class="sw" data-l="4" aria-hidden="true"></i><span class="lbl">Nivel 4 · 50 páginas o más</span><span class="det">Día intenso</span></li>
+        <li><i class="sw ext" aria-hidden="true"></i><span class="lbl">Leído en otro lector</span><span class="det">Anillo hueco; sin páginas ni tiempo</span></li>
+        <li><i class="sw sel" aria-hidden="true"></i><span class="lbl">Día seleccionado</span><span class="det">Abre su semana y su registro</span></li>
+        <li><i class="sw focus" aria-hidden="true"></i><span class="lbl">Foco de teclado</span><span class="det">Anillo de foco en la celda</span></li>
+      </ul>
+    </section>
+  </div>
+</main>
+</div>
+<script>
+(function () {
+  var MONTHS_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+  var year = 2026;
+  var firstCol = (new Date(year, 0, 1).getDay() + 6) % 7;
+  var daysInYear = 365;
+  var weeks = Math.ceil((firstCol + daysInYear) / 7);
+
+  var root = document.getElementById('cal-empty');
+  var monthsEl = root.querySelector('.months');
+  var cellsEl = root.querySelector('.cells');
+
+  var leap = false;
+  var daysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  var monthStartIndex = 0;
+  for (var m = 0; m < 12; m++) {
+    var col = Math.floor((firstCol + monthStartIndex) / 7);
+    var label = document.createElement('span');
+    label.textContent = MONTHS_SHORT[m];
+    label.style.gridColumn = (col + 1);
+    monthsEl.appendChild(label);
+    monthStartIndex += daysInMonth[m];
+  }
+
+  for (var i = 0; i < weeks * 7; i++) {
+    var dayIdx = i - firstCol;
+    var cell = document.createElement('span');
+    cell.className = (dayIdx < 0 || dayIdx >= daysInYear) ? 'day void' : 'day';
+    cell.setAttribute('aria-hidden', dayIdx < 0 || dayIdx >= daysInYear ? 'true' : 'false');
+    cellsEl.appendChild(cell);
+  }
+})();
+</script>
+</body>
+</html>
