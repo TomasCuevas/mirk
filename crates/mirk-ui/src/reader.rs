@@ -129,6 +129,8 @@ static NEXT_GENERATION: AtomicU32 = AtomicU32::new(1);
 pub enum ReaderKey {
     /// Leaves concentration first, then the reader (`ReaderScreen.svelte` `onKeydown`).
     Escape,
+    /// F11 (or Fn+F11): enters or leaves concentration, the reader's focus mode.
+    ToggleConcentration,
     PageDown,
     PageUp,
     ArrowDown,
@@ -476,6 +478,11 @@ pub fn reader_key(event: &KeyDownEvent) -> Option<ReaderKey> {
     let modifiers = event.keystroke.modifiers;
     if modifiers.control || modifiers.alt || modifiers.platform {
         return None;
+    }
+    // F11 is the desktop's own focus shortcut; Fn+F11 reaches the same key with GPUI's function
+    // modifier still set, which is allowed here.
+    if event.keystroke.key.eq_ignore_ascii_case("f11") {
+        return Some(ReaderKey::ToggleConcentration);
     }
     match event.keystroke.key.as_str() {
         "escape" => Some(ReaderKey::Escape),
@@ -1946,7 +1953,7 @@ impl Reader {
     pub fn key(&mut self, key: ReaderKey) {
         let page_fit = self.fitted_rule() == Some(FitRule::Page);
         match key {
-            ReaderKey::Escape => {}
+            ReaderKey::Escape | ReaderKey::ToggleConcentration => {}
             ReaderKey::ArrowDown => {
                 self.vertical_step(1, ARROW_SCROLL_PX, page_fit);
             }
@@ -3096,10 +3103,20 @@ mod tests {
         assert_eq!(reader_key(&pressed("up", None)), Some(ReaderKey::ArrowUp));
         assert_eq!(reader_key(&pressed("home", None)), Some(ReaderKey::Home));
         assert_eq!(reader_key(&pressed("end", None)), Some(ReaderKey::End));
+        assert_eq!(
+            reader_key(&pressed("f11", None)),
+            Some(ReaderKey::ToggleConcentration)
+        );
+        let mut function = pressed("f11", None);
+        function.keystroke.modifiers.function = true;
+        assert_eq!(reader_key(&function), Some(ReaderKey::ToggleConcentration));
         assert_eq!(reader_key(&pressed("a", Some("a"))), None);
         let mut chord = pressed("down", None);
         chord.keystroke.modifiers.platform = true;
         assert_eq!(reader_key(&chord), None);
+        let mut f11_chord = pressed("f11", None);
+        f11_chord.keystroke.modifiers.control = true;
+        assert_eq!(reader_key(&f11_chord), None);
     }
 
     #[test]

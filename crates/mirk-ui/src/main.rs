@@ -1717,9 +1717,13 @@ impl Shell {
         self.spawn_reader_requests(requests, cx);
     }
 
-    /// Answers one reader key: Escape leaves concentration first and then the reader; the other keys
-    /// page or scroll the pages.
+    /// Answers one reader key: F11 toggles concentration, Escape leaves concentration first and then
+    /// the reader; the other keys page or scroll the pages.
     fn reader_key(&mut self, key: reader::ReaderKey, window: &mut Window, cx: &mut Context<Self>) {
+        if key == reader::ReaderKey::ToggleConcentration {
+            self.toggle_concentration(window);
+            return;
+        }
         let Some(reader) = self.reader.as_mut() else {
             return;
         };
@@ -1741,6 +1745,19 @@ impl Shell {
     fn reader_wheel(&mut self, delta: f32) {
         if let Some(reader) = self.reader.as_mut() {
             reader.wheel(delta);
+        }
+    }
+
+    /// F11's answer: enters concentration from the windowed reader, leaves it from concentration.
+    fn toggle_concentration(&mut self, window: &mut Window) {
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.concentrating)
+        {
+            self.leave_concentration(window);
+        } else {
+            self.enter_concentration(window);
         }
     }
 
@@ -2979,7 +2996,11 @@ impl Render for Shell {
             toggle_maximize: window_action(&weak, |shell, window, cx| {
                 shell.toggle_full_screen(window, cx)
             }),
+            install_update: window_action(&weak, |shell, _window, cx| {
+                shell.start_update_install(cx);
+            }),
         };
+        let update_chip = mirk_ui_model::update::update_chip(&self.state.update, &t);
 
         let mut root = div()
             .size_full()
@@ -3013,6 +3034,7 @@ impl Render for Shell {
                         t,
                         maximized,
                         &bar_actions,
+                        update_chip.clone(),
                         Some(window_bar::ReaderChrome {
                             title: &reader.title,
                             byline: &reader.byline,
@@ -3032,6 +3054,9 @@ impl Render for Shell {
                             on_jump_focus: actions.jump_focus.clone(),
                             on_jump_key: actions.jump_key.clone(),
                             on_jump_pointer: actions.jump_pointer.clone(),
+                            on_toggle_concentration: window_action(&weak, |shell, window, _cx| {
+                                shell.toggle_concentration(window);
+                            }),
                         }),
                         None,
                     ));
@@ -3070,6 +3095,7 @@ impl Render for Shell {
                                 t,
                                 maximized,
                                 &bar_actions,
+                                update_chip,
                                 None,
                                 screen_crumb.as_deref(),
                             ))

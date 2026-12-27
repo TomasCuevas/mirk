@@ -21,7 +21,7 @@ live, exact progress.
   and a hollow ring for days read only in another viewer. Pick any day to see its reading week and
   the works read: native pages beside works "leído en otro lector", without a page count.
 - **A reader built for resuming.** Rendered with `pdfium`, with continuous scrolling, zoom and a
-  distraction-free concentration view.
+  distraction-free concentration view; F11 (or Fn+F11) enters and leaves it.
 - **Welcome, without the homework.** First-run onboarding walks through choosing a folder,
   scanning it with a cancellable progress state, and opening the finished library — or offers one
   clear next step when a folder has no PDFs.

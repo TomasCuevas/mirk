@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 339 keys, English and Spanish key-for-key.
+//! 342 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -235,6 +235,9 @@ pub const KEYS: &[&str] = &[
     "settings.update.check",
     "settings.update.install",
     "settings.update.dot",
+    "update.chip.available",
+    "update.chip.installing",
+    "update.chip.installingUnknown",
     "settings.language.heading",
     "settings.folders.count",
     "settings.folders.countOne",
@@ -578,6 +581,9 @@ pub fn en(key: &str) -> Option<&'static str> {
         "settings.update.check" => "Check for updates",
         "settings.update.install" => "Update and restart",
         "settings.update.dot" => "A newer version of Mirk is available",
+        "update.chip.available" => "Update to {version}",
+        "update.chip.installing" => "Updating… {percent}%",
+        "update.chip.installingUnknown" => "Updating…",
         "settings.language.heading" => "Application language",
         "settings.folders.count" => "{folders} folders · {documents} PDF",
         "settings.folders.countOne" => "1 folder · {documents} PDF",
@@ -923,6 +929,9 @@ pub fn es(key: &str) -> Option<&'static str> {
         "settings.update.check" => "Buscar actualizaciones",
         "settings.update.install" => "Actualizar y reiniciar",
         "settings.update.dot" => "Hay una versión nueva de Mirk disponible",
+        "update.chip.available" => "Actualizar a {version}",
+        "update.chip.installing" => "Actualizando… {percent}%",
+        "update.chip.installingUnknown" => "Actualizando…",
         "settings.language.heading" => "Idioma de la aplicación",
         "settings.folders.count" => "{folders} carpetas · {documents} PDF",
         "settings.folders.countOne" => "1 carpeta · {documents} PDF",

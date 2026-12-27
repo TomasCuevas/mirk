@@ -20,9 +20,11 @@ use gpui::{
     SharedString, Window,
 };
 use mirk_i18n::Translate;
+use mirk_ui_model::update::UpdateChip;
 use mirk_ui_model::window::{reader_wide_mode, WindowLayout};
 
 use crate::actions::WindowAction;
+use crate::reader;
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
 
@@ -31,6 +33,7 @@ const ICON_MAXIMIZE: &[u8] = include_bytes!("../assets/icons/maximize.svg");
 const ICON_RESTORE: &[u8] = include_bytes!("../assets/icons/restore.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
 const ICON_BACK: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
+const ICON_DOWNLOAD: &[u8] = include_bytes!("../assets/icons/download.svg");
 const COVER_PLACEHOLDER: &[u8] = include_bytes!("../assets/illustrations/cover-ficciones-mini.svg");
 
 /// The height of the top row: 2.75 rem at the 16 px root the interface uses.
@@ -114,6 +117,8 @@ pub struct ReaderChrome<'a> {
     pub on_jump_key: FieldKeyAction,
     /// One pointer gesture in the page field (T15).
     pub on_jump_pointer: FieldPointerAction,
+    /// F11 while focus is inside the bar (the page field): toggles concentration like the pages do.
+    pub on_toggle_concentration: WindowAction,
 }
 
 /// What the bar's window-state controls ask the shell to do beyond the two GPUI can do alone.
@@ -126,6 +131,8 @@ pub struct BarActions {
     pub close: WindowAction,
     /// Toggles between full screen and the reader's remembered preset.
     pub toggle_maximize: WindowAction,
+    /// Starts the offered update's verified download, install and restart.
+    pub install_update: WindowAction,
 }
 
 /// The bar itself. `maximized` is whether the window really is in the wide arrangement: the restore
@@ -135,11 +142,15 @@ pub fn render(
     t: Translate,
     maximized: bool,
     actions: &BarActions,
+    update: Option<UpdateChip>,
     reader: Option<ReaderChrome<'_>>,
     crumb: Option<&str>,
 ) -> AnyElement {
     let reading = reader.is_some();
     let on_double_click = actions.toggle_maximize.clone();
+    let reader_toggle_concentration = reader
+        .as_ref()
+        .map(|reader| reader.on_toggle_concentration.clone());
     let mut bar = div()
         .id("window-bar")
         .flex()
@@ -164,6 +175,15 @@ pub fn render(
             }
         });
 
+    if let Some(toggle) = reader_toggle_concentration {
+        bar = bar.on_key_down(move |event, window, cx| {
+            if reader::reader_key(event) == Some(reader::ReaderKey::ToggleConcentration) {
+                cx.stop_propagation();
+                toggle(window, cx);
+            }
+        });
+    }
+
     if let Some(reader) = reader {
         bar = bar.justify_start().child(reader_work(reader, t));
     } else if let Some(crumb) = crumb {
@@ -185,6 +205,10 @@ pub fn render(
         bar = bar.justify_end();
     }
 
+    if let Some(update) = update {
+        bar = bar.child(update_chip_view(update, &actions.install_update));
+    }
+
     bar.child(control_buttons(
         t,
         maximized,
@@ -192,6 +216,58 @@ pub fn render(
         if reading { 1.0 } else { 2.0 },
     ))
     .into_any_element()
+}
+
+/// The top-bar chip that announces a newer version and starts its install when pressed.
+///
+/// It sits beside the window controls on every screen, and only while an offer or an install is
+/// live: an idle, current or failed check leaves the row exactly as it was. While installing it is
+/// a quiet status pill, never a second press.
+fn update_chip_view(update: UpdateChip, install: &WindowAction) -> AnyElement {
+    let label = SharedString::from(update.label);
+    let mut icon = svg().data(ICON_DOWNLOAD).size(px(13.0)).flex_none();
+    let mut chip = div()
+        .id("update-chip")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(26.0))
+        .px(px(10.0))
+        .rounded(theme::r_full())
+        .border_1()
+        .text_size(px(11.5))
+        .font_weight(theme::weight_medium())
+        .aria_label(label.clone());
+    if update.installable {
+        let handler = install.clone();
+        icon = icon
+            .text_color(theme::brand())
+            .group_hover("update-chip-icon", |style| {
+                style.text_color(theme::fg_on_loud())
+            });
+        chip = chip
+            .group("update-chip-icon")
+            .border_color(theme::brand_mid())
+            .bg(theme::brand_mid_soft())
+            .text_color(theme::fg())
+            .cursor_pointer()
+            .hover(|style| {
+                style
+                    .border_color(theme::brand())
+                    .bg(theme::brand_mid())
+                    .text_color(theme::fg_on_loud())
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_event, window, cx| handler(window, cx));
+    } else {
+        icon = icon.text_color(theme::fg_subtle());
+        chip = chip
+            .border_color(theme::line_strong())
+            .bg(theme::surface_1())
+            .text_color(theme::fg_muted());
+    }
+    chip.child(icon).child(label).into_any_element()
 }
 
 /// The three window controls shared by the normal bar and the onboarding top row.
@@ -399,8 +475,11 @@ fn reader_work(reader: ReaderChrome<'_>, t: Translate) -> AnyElement {
             Rc::new(
                 move |key: text_input::FieldKey, window: &mut Window, cx: &mut App| {
                     // The page field is the reader's while it is open: the pages under it must not
-                    // also page on the same key.
-                    cx.stop_propagation();
+                    // also page on the same key. A key the field has no use for keeps bubbling, so
+                    // F11 still reaches the bar's own concentration shortcut.
+                    if !matches!(key, text_input::FieldKey::None) {
+                        cx.stop_propagation();
+                    }
                     jump_key(key, window, cx);
                 },
             ),

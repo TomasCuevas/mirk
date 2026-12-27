@@ -31,6 +31,7 @@ use mirk_library_model::library::{
 use mirk_store::Store;
 use mirk_ui_model::onboarding::OnboardingState;
 use mirk_ui_model::screens::{Screen, View};
+use mirk_ui_model::update::{UpdateOffer, UpdateState};
 use mirk_ui_model::window::{library_page_size, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
 use crate::document_editor::Editor;
@@ -431,6 +432,29 @@ impl Capture {
         self.drive(|shell, _, _| shell.select_screen(Screen::History));
         self.settle();
         self.shot("08-historial.png")?;
+
+        // The top-bar update chip: first naming the offered version, then reporting the install's
+        // progress. The startup check has already settled, so these states stay put for the shots.
+        let chip_offer = UpdateOffer {
+            version: "0.6.1".to_string(),
+            notes: None,
+        };
+        self.drive(|shell, _, _| {
+            shell.state.update = UpdateState::Available {
+                offer: chip_offer.clone(),
+            };
+        });
+        self.settle();
+        self.shot("18-actualizacion-disponible.png")?;
+        self.drive(|shell, _, _| {
+            shell.state.update = UpdateState::Installing {
+                offer: chip_offer.clone(),
+                percent: Some(42),
+            };
+        });
+        self.settle();
+        self.shot("19-actualizacion-instalando.png")?;
+        self.drive(|shell, _, _| shell.state.update = UpdateState::Current);
 
         // The sort selector's open popover over Biblioteca: what pressing the order control leaves.
         self.drive(|shell, window, cx| {
