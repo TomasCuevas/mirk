@@ -17,7 +17,8 @@
 //! | `folders` | Directories the user nominated as the source of truth, plus whether the watcher is enabled. |
 //! | `settings` | A small key/value store for choices the interface and the desktop process share; the first is the interface language, which the tray follows (R1). |
 //! | `reading_sessions` | One row per reading session in `mirk`'s own reader: document, start, end, and the visible-and-focused milliseconds actually spent reading. |
-//! | `page_visits` | One row per page that was actually on screen in the reader: the session it happened in, when it was observed, and how long it stayed there. |
+//! | `page_visits` | One row per page that was actually on screen in the reader: the session it happened in, when it was observed, how long it stayed there, and the minimum visible time it needed to count as read. |
+//! | `external_readings` | The history view of readings observed by another source: document, source, confidence and when it was read, mirrored from non-native progress rows. |
 //! | `document_file_originals` | A document's original PDF metadata and content hashes, kept on the first file edit so the change can be reverted. |
 //!
 //! # The two decisions worth preserving
@@ -746,6 +747,67 @@ const SCHEMA_V12: [&str; 5] = [
 /// open rather than fail on SQLite's `duplicate column name`.
 const SCHEMA_V14: &str = "ALTER TABLE progress ADD COLUMN zoom TEXT;";
 
+/// Version 16: per-visit reading time requirements and external readings in their own table.
+///
+/// `required_ms` is the minimum visible time the reader calculated for that page (NULL for visits
+/// recorded before this build, which use the floor). `external_readings` is the history view of
+/// non-native progress rows with a `read_at`; the trigger mirrors new rows and the INSERT backfills
+/// rows that already existed. Keeping external history separate lets clear/restore touch history
+/// without rewriting or reordering `progress` positions.
+const SCHEMA_V16_PAGE_VISITS_COLUMN: &str =
+    "ALTER TABLE page_visits ADD COLUMN required_ms INTEGER;";
+const SCHEMA_V16_EXTERNAL_READINGS: &str = "
+CREATE TABLE IF NOT EXISTS external_readings (
+    id          INTEGER PRIMARY KEY,
+    doc_id      INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    read_at     INTEGER NOT NULL,
+    source      TEXT NOT NULL,
+    confidence  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_external_readings_doc ON external_readings (doc_id);
+CREATE INDEX IF NOT EXISTS idx_external_readings_read_at ON external_readings (read_at);
+CREATE TRIGGER IF NOT EXISTS trg_progress_external_reading
+AFTER INSERT ON progress
+WHEN NEW.read_at IS NOT NULL AND NEW.source <> 'native'
+BEGIN
+    INSERT INTO external_readings (doc_id, read_at, source, confidence)
+    VALUES (NEW.doc_id, NEW.read_at, NEW.source, NEW.confidence);
+END;
+INSERT INTO external_readings (doc_id, read_at, source, confidence)
+SELECT p.doc_id, p.read_at, p.source, p.confidence
+FROM progress p
+WHERE p.read_at IS NOT NULL AND p.source <> 'native'
+  AND NOT EXISTS (
+      SELECT 1 FROM external_readings e
+      WHERE e.doc_id = p.doc_id AND e.read_at = p.read_at
+        AND e.source = p.source AND e.confidence = p.confidence
+  )
+ORDER BY p.id;
+";
+
+/// The stored definition of `page_visits` after the V16 `ADD COLUMN`: SQLite inserts the new column
+/// after the last column declaration, before the table constraints.
+const SCHEMA_V16_PAGE_VISITS: &str = "CREATE TABLE page_visits (
+    id          INTEGER PRIMARY KEY,
+    doc_id      INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    session_id  INTEGER NOT NULL,
+    page        INTEGER NOT NULL,
+    observed_at INTEGER NOT NULL,
+    visible_ms  INTEGER NOT NULL, required_ms INTEGER,
+    -- A visit's session must belong to the same document. One composite key instead of two loose
+    -- references, so a raw writer cannot attribute reading time to another document's session.
+    FOREIGN KEY (session_id, doc_id) REFERENCES reading_sessions(id, doc_id) ON DELETE CASCADE,
+    CHECK (typeof(doc_id) = 'integer'),
+    CHECK (typeof(session_id) = 'integer'),
+    CHECK (typeof(page) = 'integer'),
+    CHECK (typeof(observed_at) = 'integer'),
+    CHECK (typeof(visible_ms) = 'integer'),
+    -- `u32`: a page outside this range is one a typed read cannot represent.
+    CHECK (page BETWEEN 0 AND 4294967295),
+    CHECK (observed_at >= 0),
+    CHECK (visible_ms >= 0)
+)";
+
 /// Version 15: the original PDF metadata and content hashes kept for a file edit's revert (S4).
 ///
 /// One row per document that has had its PDF file rewritten at least once. The optional metadata
@@ -937,20 +999,24 @@ pub struct StoredPageVisit {
     pub id: i64,
     /// The visit's facts exactly as they were recorded.
     pub visit: PageVisit,
+    /// The minimum visible time this page needed to count as read, or `None` for visits stored
+    /// before V16 (and visits written through the legacy entry point); the history model applies
+    /// its floor to `None`.
+    pub required_ms: Option<i64>,
 }
 
 /// One reading observed by a source other than `mirk`'s own reader (S6).
 ///
-/// Only a `progress` row whose `source` is not `native` and whose `read_at` is non-null can be
-/// represented here: a native row is covered by [`StoredPageVisit`] and is never listed through
-/// `read_at`, and a row with no reading time says nothing about when it was read. The value keeps
-/// the row's provenance (`source` and `confidence`) so a caller can present *"read in another
-/// reader"* without losing which source observed it.
+/// The table holds the history view mirrored from `progress` rows whose `source` is not `native`
+/// and whose `read_at` is non-null: a native row is covered by [`StoredPageVisit`] and is never
+/// listed through `read_at`, and a row with no reading time says nothing about when it was read.
+/// The value keeps the row's provenance (`source` and `confidence`) so a caller can present *"read
+/// in another reader"* without losing which source observed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredExternalReading {
     /// The `documents.id` the reading belongs to.
     pub doc_id: i64,
-    /// Unix seconds when the external source observed the reading (`progress.read_at`), non-null.
+    /// Unix seconds when the external source observed the reading, non-null.
     pub read_at: i64,
     /// Which mechanism produced the position.
     pub source: ProgressSource,
@@ -1337,7 +1403,7 @@ fn sqlite_reason_code(error: &rusqlite::Error) -> &'static str {
 
 impl Store {
     /// The schema version this build creates and migrates to.
-    pub const CURRENT_SCHEMA_VERSION: u32 = 15;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 16;
 
     /// Opens the database at `path`, creating parent directories and the file when needed, and
     /// brings it to [`Self::CURRENT_SCHEMA_VERSION`].
@@ -2486,6 +2552,18 @@ impl Store {
     /// session's id to a later session, so an id a caller kept across that deletion can name a
     /// different session than the one it observed.
     pub fn record_page_visit(&self, visit: &PageVisit) -> Result<i64, MirkError> {
+        self.record_page_visit_with_required(visit, None)
+    }
+
+    /// Records one page visit together with the per-page minimum visible time calculated for it.
+    ///
+    /// `required_ms` is `None` when the reader could not calculate it; the history model uses its
+    /// floor for that visit. A negative requirement is refused like any other impossible duration.
+    pub fn record_page_visit_with_required(
+        &self,
+        visit: &PageVisit,
+        required_ms: Option<i64>,
+    ) -> Result<i64, MirkError> {
         self.require_document(visit.doc_id)?;
         self.require_session_of_document(visit.session_id, visit.doc_id)?;
         if visit.observed_at < 0 {
@@ -2502,17 +2580,27 @@ impl Store {
                 "a non-negative duration in milliseconds",
             ));
         }
+        if let Some(required_ms) = required_ms {
+            if required_ms < 0 {
+                return Err(invalid_input(
+                    "required_ms",
+                    required_ms,
+                    "a non-negative duration in milliseconds",
+                ));
+            }
+        }
 
         self.connection
             .execute(
-                "INSERT INTO page_visits (doc_id, session_id, page, observed_at, visible_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO page_visits (doc_id, session_id, page, observed_at, visible_ms, required_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     visit.doc_id,
                     visit.session_id,
                     i64::from(visit.page),
                     visit.observed_at,
-                    visit.visible_ms
+                    visit.visible_ms,
+                    required_ms
                 ],
             )
             .map_err(storage_error)?;
@@ -2532,8 +2620,8 @@ impl Store {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT id, doc_id, session_id, page, observed_at, visible_ms FROM page_visits \
-                 WHERE doc_id = ?1 ORDER BY observed_at, id",
+                "SELECT id, doc_id, session_id, page, observed_at, visible_ms, required_ms \
+                 FROM page_visits WHERE doc_id = ?1 ORDER BY observed_at, id",
             )
             .map_err(storage_error)?;
 
@@ -2546,13 +2634,14 @@ impl Store {
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
                 ))
             })
             .map_err(storage_error)?;
 
         let mut visits = Vec::new();
         for row in rows {
-            let (id, doc_id, session_id, page, observed_at, visible_ms) =
+            let (id, doc_id, session_id, page, observed_at, visible_ms, required_ms) =
                 row.map_err(storage_error)?;
             let page = u32::try_from(page).map_err(|_| {
                 MirkError::Storage(format!("stored page {page} is not a page number"))
@@ -2567,6 +2656,7 @@ impl Store {
                     observed_at,
                     visible_ms,
                 },
+                required_ms,
             });
         }
         Ok(visits)
@@ -2588,7 +2678,8 @@ impl Store {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT id, doc_id, session_id, page, observed_at, visible_ms FROM page_visits \
+                "SELECT id, doc_id, session_id, page, observed_at, visible_ms, required_ms \
+                 FROM page_visits \
                  WHERE observed_at >= ?1 AND observed_at < ?2 ORDER BY observed_at, id",
             )
             .map_err(storage_error)?;
@@ -2602,13 +2693,14 @@ impl Store {
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
                 ))
             })
             .map_err(storage_error)?;
 
         let mut visits = Vec::new();
         for row in rows {
-            let (id, doc_id, session_id, page, observed_at, visible_ms) =
+            let (id, doc_id, session_id, page, observed_at, visible_ms, required_ms) =
                 row.map_err(storage_error)?;
             let page = u32::try_from(page).map_err(|_| {
                 MirkError::Storage(format!("stored page {page} is not a page number"))
@@ -2623,20 +2715,21 @@ impl Store {
                     observed_at,
                     visible_ms,
                 },
+                required_ms,
             });
         }
         Ok(visits)
     }
 
-    /// Every non-native progress row whose `read_at` falls in the half-open range
-    /// `[from_secs, to_secs)` (S6).
+    /// Every external reading whose `read_at` falls in the half-open range
+    /// `[from_secs, to_secs)` (S4, S6).
     ///
-    /// A progress row qualifies only when its `source` is not [`ProgressSource::Native`] (the
-    /// stored `native` id) and its `read_at` is non-null; manual rows carry no `read_at`, so they
-    /// cannot enter the range. Native rows are excluded because their reading is covered by
-    /// `page_visits` and must never be listed through `read_at`. The bounds are compared directly
-    /// against the stored `read_at` epoch value (Unix seconds in this schema), so the start is
-    /// inclusive and the end is exclusive. Ordering is by `read_at` and then by row id, and each
+    /// Reads the dedicated `external_readings` table, which mirrors non-native `progress` rows
+    /// with a `read_at`: V16 backfills existing rows and the `record_progress` trigger mirrors new
+    /// ones. Native rows are excluded because their reading is covered by `page_visits`, and manual
+    /// or external rows with no `read_at` are never copied into the table. The bounds are compared
+    /// directly against the stored `read_at` epoch value (Unix seconds in this schema), so the start
+    /// is inclusive and the end is exclusive. Ordering is by `read_at` and then by row id, and each
     /// item keeps its `doc_id`, `read_at` and provenance.
     pub fn external_reads_between(
         &self,
@@ -2646,16 +2739,14 @@ impl Store {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT doc_id, read_at, source, confidence FROM progress \
-                 WHERE read_at IS NOT NULL AND read_at >= ?1 AND read_at < ?2 \
-                   AND source <> ?3 \
+                "SELECT doc_id, read_at, source, confidence FROM external_readings \
+                 WHERE read_at >= ?1 AND read_at < ?2 \
                  ORDER BY read_at, id",
             )
             .map_err(storage_error)?;
 
-        let native = ProgressSource::Native.id();
         let rows = statement
-            .query_map(params![from_secs, to_secs, native], |row| {
+            .query_map(params![from_secs, to_secs], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
@@ -3918,6 +4009,32 @@ fn upgrade_locked(connection: &mut Connection, origin: Option<&Path>) -> Result<
             .map_err(storage_error)?;
     }
 
+    if version < 16 {
+        // `ADD COLUMN` has no `IF NOT EXISTS`; ask first so an interrupted upgrade can be retried.
+        // A database stamped 12 or newer without its reading tables is refused by the shape guard
+        // below; skipping the `ALTER` there lets that refusal name the missing table instead of
+        // surfacing SQLite's `no such table` from this step.
+        let has_page_visits = transaction
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' \
+                 AND name = 'page_visits' COLLATE NOCASE",
+                [],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(storage_error)?
+            .is_some();
+        if has_page_visits && !column_exists(&transaction, "page_visits", "required_ms")? {
+            transaction
+                .execute_batch(SCHEMA_V16_PAGE_VISITS_COLUMN)
+                .map_err(storage_error)?;
+        }
+        // The external_readings step is idempotent and backfills only rows not already mirrored.
+        transaction
+            .execute_batch(SCHEMA_V16_EXTERNAL_READINGS)
+            .map_err(storage_error)?;
+    }
+
     // The step's own output is checked before the version stamp claims it: a database this build
     // would refuse to reopen must not be stamped as if it were current.
     verify_reading_tables(&transaction, origin)?;
@@ -4117,7 +4234,7 @@ const READING_TABLES: [(&str, &str, &[&str]); 2] = [
     ),
     (
         "page_visits",
-        SCHEMA_V12_PAGE_VISITS,
+        SCHEMA_V16_PAGE_VISITS,
         &[
             "id",
             "doc_id",
@@ -4125,6 +4242,7 @@ const READING_TABLES: [(&str, &str, &[&str]); 2] = [
             "page",
             "observed_at",
             "visible_ms",
+            "required_ms",
         ],
     ),
 ];

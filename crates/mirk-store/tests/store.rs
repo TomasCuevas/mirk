@@ -24,12 +24,15 @@ fn temp_db() -> (tempfile::TempDir, PathBuf) {
 
 /// Removes the tables later versions create from a database rewound to an older version.
 ///
-/// The V12 reading tables and the V15 file-originals table did not exist at those versions, so a
-/// fixture that rebuilds an older shape from this build's current schema must take them away again:
-/// leaving them would make the step under test collide with or skip the work it is meant to prove.
+/// The V12 reading tables, the V15 file-originals table and the V16 external-readings table and
+/// mirror trigger did not exist at those versions, so a fixture that rebuilds an older shape from
+/// this build's current schema must take them away again: leaving them would make the step under
+/// test collide with or skip the work it is meant to prove.
 fn drop_reading_tables(raw: &rusqlite::Connection) {
     raw.execute_batch(
-        "DROP TABLE page_visits; DROP TABLE reading_sessions; \
+        "DROP TRIGGER IF EXISTS trg_progress_external_reading;
+         DROP TABLE external_readings;
+         DROP TABLE page_visits; DROP TABLE reading_sessions; \
          DROP TABLE document_file_originals;",
     )
     .expect("remove the tables a later version creates");
@@ -78,6 +81,7 @@ fn schema_contains_exactly_the_documented_tables() {
             "document_authors",
             "document_file_originals",
             "documents",
+            "external_readings",
             "folders",
             "open_events",
             "page_visits",
@@ -1932,6 +1936,8 @@ fn a_v8_database_keeps_every_readers_author_when_the_migration_gives_it_a_list()
         raw.execute_batch(
             "DROP TABLE document_authors;
              DROP TABLE authors;
+             DROP TRIGGER IF EXISTS trg_progress_external_reading;
+             DROP TABLE external_readings;
              DROP TABLE page_visits;
              DROP TABLE reading_sessions;
              DROP TABLE document_file_originals;
@@ -2104,6 +2110,8 @@ fn a_step_that_fails_on_the_way_to_v9_leaves_the_database_at_v8_untouched() {
         raw.execute_batch(
             "DROP TABLE document_authors;
              DROP TABLE authors;
+             DROP TRIGGER IF EXISTS trg_progress_external_reading;
+             DROP TABLE external_readings;
              DROP TABLE page_visits;
              DROP TABLE reading_sessions;
              DROP TABLE document_file_originals;
@@ -2419,7 +2427,7 @@ fn the_schema_has_the_documented_columns_of_every_table() {
     // Read through SQLite's public catalog, so this asserts the *spec's* column list rather than
     // whatever the implementation happens to define.
     let connection = rusqlite::Connection::open(&path).expect("open raw");
-    let expected: [(&str, &[&str]); 12] = [
+    let expected: [(&str, &[&str]); 13] = [
         (
             "documents",
             &[
@@ -2517,7 +2525,14 @@ fn the_schema_has_the_documented_columns_of_every_table() {
                 "page",
                 "observed_at",
                 "visible_ms",
+                // S1: the minimum visible time this page needed to count as read.
+                "required_ms",
             ],
+        ),
+        // S4: external history has its own home, mirrored from non-native progress rows.
+        (
+            "external_readings",
+            &["id", "doc_id", "read_at", "source", "confidence"],
         ),
     ];
 
@@ -4983,6 +4998,20 @@ fn removing_a_watched_folder_takes_the_reading_facts_of_its_documents_with_it() 
             FileId::Posix { dev: 23, ino: 2 },
         ))
         .expect("insert");
+    for (doc_id, read_at) in [(inside, 1_700_000_100), (outside, 1_700_000_200)] {
+        store
+            .record_progress(
+                doc_id,
+                &StoredProgress::new(
+                    1,
+                    Some(80),
+                    ProgressSource::External("evince-gvfs"),
+                    Confidence::Exact,
+                )
+                .with_read_at(Some(read_at)),
+            )
+            .expect("record an external reading");
+    }
 
     {
         let raw = raw_connection(&path);
@@ -5010,6 +5039,7 @@ fn removing_a_watched_folder_takes_the_reading_facts_of_its_documents_with_it() 
     assert!(store.document_by_id(inside).expect("read").is_none());
     assert_eq!(row_count(&path, "reading_sessions"), 1);
     assert_eq!(row_count(&path, "page_visits"), 1);
+    assert_eq!(row_count(&path, "external_readings"), 1);
     let raw = raw_connection(&path);
     assert_eq!(
         raw.query_row("SELECT doc_id FROM reading_sessions", [], |row| {
@@ -5023,6 +5053,13 @@ fn removing_a_watched_folder_takes_the_reading_facts_of_its_documents_with_it() 
             row.get::<_, i64>(0)
         })
         .expect("the surviving visit belongs to the document outside the watch"),
+        outside
+    );
+    assert_eq!(
+        raw.query_row("SELECT doc_id FROM external_readings", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .expect("the surviving external reading belongs to the document outside the watch"),
         outside
     );
 }
@@ -5900,6 +5937,112 @@ fn recording_a_page_visit_leaves_progress_sessions_and_documents_unchanged() {
     );
     assert_eq!(store.document_count().expect("count"), 2);
     assert_eq!(store.library().expect("library").len(), 2);
+}
+
+#[test]
+fn a_page_visit_with_required_time_round_trips_and_a_negative_one_is_refused() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let read = store
+        .upsert_document(&document(
+            "/library/read.pdf",
+            FileId::Posix { dev: 64, ino: 1 },
+        ))
+        .expect("insert");
+    let session = store
+        .record_reading_session(&ReadingSession {
+            doc_id: read,
+            started_at: 1_700_000_000,
+            ended_at: 1_700_001_000,
+            active_ms: 60_000,
+        })
+        .expect("record session");
+
+    let with_required = PageVisit {
+        doc_id: read,
+        session_id: session,
+        page: 1,
+        observed_at: 1_700_000_100,
+        visible_ms: 5_000,
+    };
+    let legacy = PageVisit {
+        doc_id: read,
+        session_id: session,
+        page: 2,
+        observed_at: 1_700_000_200,
+        visible_ms: 6_000,
+    };
+    let zero_required = PageVisit {
+        doc_id: read,
+        session_id: session,
+        page: 3,
+        observed_at: 1_700_000_300,
+        visible_ms: 2_000,
+    };
+    let with_required_id = store
+        .record_page_visit_with_required(&with_required, Some(4_200))
+        .expect("record a visit with its required time");
+    let legacy_id = store
+        .record_page_visit(&legacy)
+        .expect("the legacy entry point still records a visit");
+    let zero_required_id = store
+        .record_page_visit_with_required(&zero_required, Some(0))
+        .expect("zero is a valid required time");
+
+    let expected = vec![
+        StoredPageVisit {
+            id: with_required_id,
+            visit: with_required,
+            required_ms: Some(4_200),
+        },
+        StoredPageVisit {
+            id: legacy_id,
+            visit: legacy,
+            required_ms: None,
+        },
+        StoredPageVisit {
+            id: zero_required_id,
+            visit: zero_required,
+            required_ms: Some(0),
+        },
+    ];
+    assert_eq!(
+        store.page_visits_for_document(read).expect("read visits"),
+        expected,
+        "the requirement survives with the visit and legacy callers store NULL"
+    );
+    assert_eq!(
+        store
+            .page_visits_between(0, 2_000_000_000)
+            .expect("range visits"),
+        expected,
+        "the range read carries the same required times"
+    );
+
+    let refused_visit = PageVisit {
+        doc_id: read,
+        session_id: session,
+        page: 4,
+        observed_at: 1_700_000_400,
+        visible_ms: 3_000,
+    };
+    let refused = store.record_page_visit_with_required(&refused_visit, Some(-1));
+    assert!(
+        matches!(
+            &refused,
+            Err(MirkError::InvalidInput {
+                field: "required_ms",
+                ..
+            })
+        ),
+        "a negative required time must be refused, got {refused:?}"
+    );
+    assert_eq!(row_count(&path, "page_visits"), 3);
+    assert_eq!(
+        store.page_visits_for_document(read).expect("read visits"),
+        expected,
+        "the refused write must leave every stored visit unchanged"
+    );
 }
 
 // --- S8, again: an earlier, uncommitted schema 12 must not be adopted --------------------------
@@ -6943,6 +7086,9 @@ fn external_reads_between_lists_only_in_range_non_native_rows_with_read_at() {
     store
         .record_progress(second, &external(15, Some(to - 1)))
         .expect("record inside the range");
+    store
+        .record_progress(second, &external(16, Some(from)))
+        .expect("record a same-moment tie");
 
     assert_eq!(
         store
@@ -6957,13 +7103,19 @@ fn external_reads_between_lists_only_in_range_non_native_rows_with_read_at() {
             },
             StoredExternalReading {
                 doc_id: second,
+                read_at: from,
+                source: ProgressSource::External("evince-gvfs"),
+                confidence: Confidence::Exact,
+            },
+            StoredExternalReading {
+                doc_id: second,
                 read_at: to - 1,
                 source: ProgressSource::External("evince-gvfs"),
                 confidence: Confidence::Exact,
             },
         ],
-        "native and manual rows never qualify, and the range includes its start and excludes its \
-         end"
+        "native and manual rows never qualify, the range includes its start and excludes its \
+         end, and same-moment rows keep insertion order"
     );
 }
 
@@ -7024,4 +7176,392 @@ fn range_reads_for_an_empty_interval_return_empty_lists() {
         .external_reads_between(moment + 1, moment)
         .expect("reversed external range")
         .is_empty());
+}
+
+#[test]
+fn record_progress_mirrors_external_readings_and_excludes_native_manual_and_no_read_at_rows() {
+    let (_dir, path) = temp_db();
+    let store = Store::open(&path).expect("open");
+    let first = store
+        .upsert_document(&document(
+            "/library/first.pdf",
+            FileId::Posix { dev: 73, ino: 1 },
+        ))
+        .expect("insert first");
+    let second = store
+        .upsert_document(&document(
+            "/library/second.pdf",
+            FileId::Posix { dev: 73, ino: 2 },
+        ))
+        .expect("insert second");
+
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(1, Some(80), ProgressSource::Native, Confidence::Exact)
+                .with_read_at(Some(1_700_000_100)),
+        )
+        .expect("record native progress");
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(2, Some(80), ProgressSource::Manual, Confidence::Manual),
+        )
+        .expect("record manual progress");
+    store
+        .record_progress(
+            first,
+            &StoredProgress::new(
+                3,
+                Some(80),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact,
+            ),
+        )
+        .expect("record external progress with no reading time");
+    for (doc_id, page, source, read_at) in [
+        (first, 4, "evince-gvfs", 1_700_000_000),
+        (second, 5, "okular", 1_700_000_000),
+        (first, 6, "evince-gvfs", 1_700_000_200),
+    ] {
+        store
+            .record_progress(
+                doc_id,
+                &StoredProgress::new(
+                    page,
+                    Some(80),
+                    ProgressSource::External(source),
+                    Confidence::Exact,
+                )
+                .with_read_at(Some(read_at)),
+            )
+            .expect("record an external reading");
+    }
+
+    assert_eq!(
+        row_count(&path, "external_readings"),
+        3,
+        "native, manual and read_at-less rows are not mirrored"
+    );
+    assert_eq!(
+        store
+            .external_reads_between(0, 2_000_000_000)
+            .expect("external readings"),
+        vec![
+            StoredExternalReading {
+                doc_id: first,
+                read_at: 1_700_000_000,
+                source: ProgressSource::External("evince-gvfs"),
+                confidence: Confidence::Exact,
+            },
+            StoredExternalReading {
+                doc_id: second,
+                read_at: 1_700_000_000,
+                source: ProgressSource::External("okular"),
+                confidence: Confidence::Exact,
+            },
+            StoredExternalReading {
+                doc_id: first,
+                read_at: 1_700_000_200,
+                source: ProgressSource::External("evince-gvfs"),
+                confidence: Confidence::Exact,
+            },
+        ],
+        "the trigger mirrors external rows and the read keeps read_at then id order"
+    );
+}
+
+/// Builds a version 15 database with two old-style page visits and a representative set of progress rows.
+///
+/// A current database is created through `Store`, the V16 column/table/trigger are removed and the
+/// visits table rebuilt from the stored V15-compatible definition, rows are inserted the way the
+/// older build wrote them, and the version stamp is set to 15.
+fn a_version_15_database() -> (tempfile::TempDir, PathBuf, i64, i64, i64) {
+    let (dir, path) = temp_db();
+    let first;
+    let second;
+    let session_id;
+    {
+        let store = Store::open(&path).expect("build a current database");
+        first = store
+            .upsert_document(&document(
+                "/library/first.pdf",
+                FileId::Posix { dev: 74, ino: 1 },
+            ))
+            .expect("insert first");
+        second = store
+            .upsert_document(&document(
+                "/library/second.pdf",
+                FileId::Posix { dev: 74, ino: 2 },
+            ))
+            .expect("insert second");
+        session_id = store
+            .record_reading_session(&ReadingSession {
+                doc_id: first,
+                started_at: 1_700_000_000,
+                ended_at: 1_700_005_000,
+                active_ms: 300_000,
+            })
+            .expect("record session");
+    }
+    {
+        let raw = rusqlite::Connection::open(&path).expect("open raw");
+        let current_table: String = raw
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'page_visits'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read the current visits table");
+        let v15_table = current_table.replace(", required_ms INTEGER", "");
+        assert_ne!(
+            v15_table, current_table,
+            "the fixture must remove the V16 column"
+        );
+        let indexes: Vec<String> = {
+            let mut statement = raw
+                .prepare(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' \
+                     AND tbl_name = 'page_visits' AND sql IS NOT NULL ORDER BY name",
+                )
+                .expect("prepare");
+            statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .expect("query")
+                .map(|row| row.expect("row"))
+                .collect()
+        };
+        raw.execute_batch(
+            "DROP TRIGGER IF EXISTS trg_progress_external_reading;
+             DROP TABLE external_readings;
+             DROP TABLE page_visits;",
+        )
+        .expect("remove the V16 artifacts");
+        raw.execute_batch(&v15_table)
+            .expect("rebuild the V15 visits table");
+        for statement in indexes {
+            raw.execute_batch(&statement)
+                .expect("recreate the visit index");
+        }
+        raw.execute(
+            "INSERT INTO page_visits (doc_id, session_id, page, observed_at, visible_ms) \
+             VALUES (?1, ?2, 3, 1700000100, 42000)",
+            rusqlite::params![first, session_id],
+        )
+        .expect("record the first V15 visit");
+        raw.execute(
+            "INSERT INTO page_visits (doc_id, session_id, page, observed_at, visible_ms) \
+             VALUES (?1, ?2, 4, 1700000200, 5000)",
+            rusqlite::params![first, session_id],
+        )
+        .expect("record the second V15 visit");
+        type ProgressRow = (i64, i64, &'static str, &'static str, Option<i64>, i64);
+        let progress_rows: [ProgressRow; 6] = [
+            (first, 5, "native", "exact", Some(1234), 99),
+            (first, 12, "evince-gvfs", "exact", Some(1700), 100),
+            (second, 13, "evince-gvfs", "exact", Some(1600), 101),
+            (first, 14, "evince-gvfs", "exact", None, 102),
+            (first, 15, "manual", "manual", None, 103),
+            (second, 16, "okular", "exact", Some(1700), 104),
+        ];
+        for (doc_id, page, source, confidence, read_at, updated_at) in progress_rows {
+            raw.execute(
+                "INSERT INTO progress (doc_id, page, total, source, confidence, read_at, updated_at) \
+                 VALUES (?1, ?2, 80, ?3, ?4, ?5, ?6)",
+                rusqlite::params![doc_id, page, source, confidence, read_at, updated_at],
+            )
+            .expect("record a V15 progress row");
+        }
+        raw.pragma_update(None, "user_version", 15i64)
+            .expect("stamp version 15");
+    }
+    (dir, path, first, second, session_id)
+}
+
+#[test]
+fn a_version_15_database_upgrades_to_v16_preserving_visits_and_backfilling_external_readings() {
+    let (_dir, path, first, second, session) = a_version_15_database();
+    {
+        let raw = rusqlite::Connection::open(&path).expect("open raw");
+        assert_eq!(raw_version(&path), 15);
+        assert!(
+            !raw_table_names(&path)
+                .iter()
+                .any(|name| name == "external_readings"),
+            "a version 15 database cannot already hold the V16 table"
+        );
+        let mut statement = raw
+            .prepare("SELECT name FROM pragma_table_info('page_visits')")
+            .expect("prepare");
+        let columns: Vec<String> = statement
+            .query_map([], |row| row.get(0))
+            .expect("query")
+            .map(|row| row.expect("row"))
+            .collect();
+        assert!(
+            !columns.iter().any(|name| name == "required_ms"),
+            "a version 15 database cannot already hold the V16 column; columns: {columns:?}"
+        );
+    }
+
+    let expected_visits = vec![
+        StoredPageVisit {
+            id: 1,
+            visit: PageVisit {
+                doc_id: first,
+                session_id: session,
+                page: 3,
+                observed_at: 1_700_000_100,
+                visible_ms: 42_000,
+            },
+            required_ms: None,
+        },
+        StoredPageVisit {
+            id: 2,
+            visit: PageVisit {
+                doc_id: first,
+                session_id: session,
+                page: 4,
+                observed_at: 1_700_000_200,
+                visible_ms: 5_000,
+            },
+            required_ms: None,
+        },
+    ];
+    let expected_external = vec![
+        StoredExternalReading {
+            doc_id: second,
+            read_at: 1_600,
+            source: ProgressSource::External("evince-gvfs"),
+            confidence: Confidence::Exact,
+        },
+        StoredExternalReading {
+            doc_id: first,
+            read_at: 1_700,
+            source: ProgressSource::External("evince-gvfs"),
+            confidence: Confidence::Exact,
+        },
+        StoredExternalReading {
+            doc_id: second,
+            read_at: 1_700,
+            source: ProgressSource::External("okular"),
+            confidence: Confidence::Exact,
+        },
+    ];
+
+    let store = Store::open(&path).expect("a version 15 database migrates in place");
+    assert_eq!(
+        store.schema_version().expect("schema version"),
+        Store::CURRENT_SCHEMA_VERSION
+    );
+    assert_eq!(
+        store.page_visits_for_document(first).expect("visits"),
+        expected_visits,
+        "old visits survive and their requirement is honestly NULL"
+    );
+    assert_eq!(
+        store.progress_for_document(first).expect("first progress"),
+        vec![
+            StoredProgress::new(5, Some(80), ProgressSource::Native, Confidence::Exact)
+                .with_read_at(Some(1234)),
+            StoredProgress::new(
+                12,
+                Some(80),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact
+            )
+            .with_read_at(Some(1700)),
+            StoredProgress::new(
+                14,
+                Some(80),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact
+            ),
+            StoredProgress::new(15, Some(80), ProgressSource::Manual, Confidence::Manual),
+        ],
+        "the positions and their order are untouched"
+    );
+    assert_eq!(
+        store
+            .progress_for_document(second)
+            .expect("second progress"),
+        vec![
+            StoredProgress::new(
+                13,
+                Some(80),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact
+            )
+            .with_read_at(Some(1600)),
+            StoredProgress::new(
+                16,
+                Some(80),
+                ProgressSource::External("okular"),
+                Confidence::Exact
+            )
+            .with_read_at(Some(1700)),
+        ],
+        "the other document's positions are untouched"
+    );
+    assert_eq!(
+        store
+            .external_reads_between(0, 10_000)
+            .expect("external readings"),
+        expected_external,
+        "only non-native rows with read_at are backfilled, ordered by read_at then row order"
+    );
+    assert_eq!(row_count(&path, "external_readings"), 3);
+
+    drop(store);
+    let store = Store::open(&path).expect("the upgraded database reopens through the guard");
+    assert_eq!(
+        store.page_visits_for_document(first).expect("visits"),
+        expected_visits
+    );
+    assert_eq!(
+        store
+            .external_reads_between(0, 10_000)
+            .expect("external readings"),
+        expected_external,
+        "reopening must not backfill the same readings twice"
+    );
+    assert_eq!(row_count(&path, "external_readings"), 3);
+}
+
+#[test]
+fn the_v16_migration_is_idempotent_and_accepts_a_half_applied_step() {
+    let (_dir, path, first, _second, _session) = a_version_15_database();
+    {
+        let raw = rusqlite::Connection::open(&path).expect("open raw");
+        raw.execute_batch("ALTER TABLE page_visits ADD COLUMN required_ms INTEGER;")
+            .expect("pre-apply the V16 column without stamping the version");
+    }
+
+    let store = Store::open(&path).expect("a half-applied V16 step must not fail the open");
+    assert_eq!(
+        store.schema_version().expect("schema version"),
+        Store::CURRENT_SCHEMA_VERSION
+    );
+    assert_eq!(row_count(&path, "external_readings"), 3);
+    let visits = store.page_visits_for_document(first).expect("visits");
+    assert_eq!(visits.len(), 2);
+    assert!(
+        visits.iter().all(|visit| visit.required_ms.is_none()),
+        "the pre-applied column leaves old visits NULL"
+    );
+    drop(store);
+
+    let store = Store::open(&path).expect("reopen a migrated database");
+    assert_eq!(
+        store.schema_version().expect("schema version"),
+        Store::CURRENT_SCHEMA_VERSION
+    );
+    assert_eq!(
+        store
+            .external_reads_between(0, 10_000)
+            .expect("external readings")
+            .len(),
+        3
+    );
+    assert_eq!(row_count(&path, "external_readings"), 3);
 }
