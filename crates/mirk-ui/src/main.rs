@@ -3293,10 +3293,19 @@ impl Render for Shell {
         } else if self.reader.is_some() {
             let actions = reader_actions(&weak);
             if let Some(reader) = self.reader.as_ref() {
+                let jump_focused = reader.jump_focus.is_focused(window);
                 // S8: concentration draws no chrome at all, beginning with the strip that carries the
-                // work and the window's controls.
+                // work and the window's controls and the bottom reader bar.
                 if !reader.concentrating {
-                    let view_controls = reader::view_controls(reader, t, &actions);
+                    let max_controls = if reader::top_controls_visible(
+                        self.state.window_layout,
+                        matches!(reader.phase, reader::ReaderPhase::Ready),
+                        reader.concentrating,
+                    ) {
+                        Some(reader::top_controls(reader, t, &actions, jump_focused))
+                    } else {
+                        None
+                    };
                     root = root.child(window_bar::render(
                         t,
                         maximized,
@@ -3306,21 +3315,9 @@ impl Render for Shell {
                             title: &reader.title,
                             byline: &reader.byline,
                             cover_path: reader.cover_path.as_deref(),
-                            page: reader.current_page + 1,
-                            total: reader.total,
-                            asking: reader.asking,
-                            typed: &reader.typed,
-                            typed_edit: &reader.typed_edit,
-                            jump_input: &reader.typed_input,
-                            jump_focus: &reader.jump_focus,
-                            jump_focused: reader.jump_focus.is_focused(window),
-                            view_controls,
                             layout: self.state.window_layout,
                             on_back: actions.close.clone(),
-                            on_jump_open: actions.jump_open.clone(),
-                            on_jump_focus: actions.jump_focus.clone(),
-                            on_jump_key: actions.jump_key.clone(),
-                            on_jump_pointer: actions.jump_pointer.clone(),
+                            max_controls,
                             on_toggle_concentration: window_action(&weak, |shell, window, _cx| {
                                 shell.toggle_concentration(window);
                             }),
@@ -3328,7 +3325,7 @@ impl Render for Shell {
                         None,
                     ));
                 }
-                root = root.child(reader::render(reader, t, &actions));
+                root = root.child(reader::render(reader, t, &actions, jump_focused));
             }
         } else {
             let view = self.state.view;

@@ -676,8 +676,9 @@ impl Capture {
         self.shot_window(handle, name)
     }
 
-    /// Opens a full-screen-width window, opens the reader on `entry` and shoots it: its bar must be
-    /// the wide one and the gutter must be drawn beside the paper (T20, S2).
+    /// Opens a full-screen-width window, opens the reader on `entry` and shoots it: the maximized top
+    /// bar carries title/byline and the reading controls before the divider, no bottom bar is drawn,
+    /// and the gutter sits beside the paper (T20, S2).
     fn shoot_reader_wide(&mut self, entry: LibraryEntry, name: &str) -> Result<(), String> {
         let window = self
             .cx
