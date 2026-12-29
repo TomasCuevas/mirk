@@ -7,13 +7,13 @@
 //! restoring history must never rewrite them, and restoring a backup into a library with newer
 //! progress leaves that newer progress alone.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mirk_core::MirkError;
+use mirk_core::{Confidence, MirkError};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,9 @@ const HISTORY_BACKUP_FORMAT: u32 = 1;
 const HISTORY_BACKUP_DIR: &str = "history-backups";
 const HISTORY_BACKUP_PREFIX: &str = "history-";
 const HISTORY_BACKUP_SUFFIX: &str = ".json";
+
+type SessionKey = (i64, i64, i64, i64);
+type VisitKey = (i64, i64, i64, Option<i64>);
 
 /// One backup file's public description, newest first from [`Store::list_history_backups`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +130,24 @@ struct RawExternalReading {
     read_at: i64,
     source: String,
     confidence: String,
+}
+
+struct ExistingSession {
+    id: i64,
+    used: bool,
+    visits: HashMap<VisitKey, usize>,
+}
+
+fn visits_include(big: &HashMap<VisitKey, usize>, small: &HashMap<VisitKey, usize>) -> bool {
+    small
+        .iter()
+        .all(|(key, count)| big.get(key).copied().unwrap_or(0) >= *count)
+}
+
+fn visit_overlap(left: &HashMap<VisitKey, usize>, right: &HashMap<VisitKey, usize>) -> usize {
+    left.iter()
+        .map(|(key, count)| (*count).min(right.get(key).copied().unwrap_or(0)))
+        .sum()
 }
 
 impl Store {
@@ -561,7 +582,9 @@ impl Store {
             .unchecked_transaction()
             .map_err(storage_error)?;
 
-        let mut existing_sessions: HashMap<(i64, i64, i64, i64), VecDeque<i64>> = HashMap::new();
+        let mut sessions: Vec<ExistingSession> = Vec::new();
+        let mut sessions_by_meta: HashMap<SessionKey, Vec<usize>> = HashMap::new();
+        let mut session_index: HashMap<i64, usize> = HashMap::new();
         {
             let mut statement = transaction
                 .prepare(
@@ -582,14 +605,49 @@ impl Store {
                 .map_err(storage_error)?;
             for row in rows {
                 let (id, doc_id, started_at, ended_at, active_ms) = row.map_err(storage_error)?;
-                existing_sessions
+                let index = sessions.len();
+                sessions.push(ExistingSession {
+                    id,
+                    used: false,
+                    visits: HashMap::new(),
+                });
+                session_index.insert(id, index);
+                sessions_by_meta
                     .entry((doc_id, started_at, ended_at, active_ms))
                     .or_default()
-                    .push_back(id);
+                    .push(index);
+            }
+        }
+        {
+            let mut statement = transaction
+                .prepare(
+                    "SELECT session_id, page, observed_at, visible_ms, required_ms \
+                     FROM page_visits ORDER BY id",
+                )
+                .map_err(storage_error)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                    ))
+                })
+                .map_err(storage_error)?;
+            for row in rows {
+                let (session_id, page, observed, visible, required) = row.map_err(storage_error)?;
+                if let Some(index) = session_index.get(&session_id) {
+                    *sessions[*index]
+                        .visits
+                        .entry((page, observed, visible, required))
+                        .or_insert(0) += 1;
+                }
             }
         }
 
-        let mut existing_external: HashMap<(i64, i64, String, String), usize> = HashMap::new();
+        let mut existing_external: HashMap<(i64, i64, String, Confidence), usize> = HashMap::new();
         {
             let mut statement = transaction
                 .prepare("SELECT doc_id, read_at, source, confidence FROM external_readings")
@@ -606,6 +664,7 @@ impl Store {
                 .map_err(storage_error)?;
             for row in rows {
                 let (doc_id, read_at, source, confidence) = row.map_err(storage_error)?;
+                let confidence = parse_confidence(&confidence)?;
                 *existing_external
                     .entry((doc_id, read_at, source, confidence))
                     .or_insert(0) += 1;
@@ -629,85 +688,73 @@ impl Store {
                 session.ended_at,
                 session.active_ms,
             );
-            let matched_session = existing_sessions
-                .get_mut(&session_key)
-                .and_then(|ids| ids.pop_front());
-            let session_id = match matched_session {
-                Some(id) => id,
-                None => {
-                    transaction
-                        .execute(
-                            "INSERT INTO reading_sessions (doc_id, started_at, ended_at, active_ms) \
-                             VALUES (?1, ?2, ?3, ?4)",
-                            params![
-                                doc_id,
-                                session.started_at,
-                                session.ended_at,
-                                session.active_ms
-                            ],
-                        )
-                        .map_err(storage_error)?;
-                    restored_sessions += 1;
-                    transaction.last_insert_rowid()
-                }
-            };
-
-            let mut existing_visits: HashMap<(i64, i64, i64, Option<i64>), usize> = HashMap::new();
-            {
-                let mut statement = transaction
-                    .prepare(
-                        "SELECT page, observed_at, visible_ms, required_ms \
-                         FROM page_visits WHERE session_id = ?1",
-                    )
-                    .map_err(storage_error)?;
-                let rows = statement
-                    .query_map(params![session_id], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                            row.get::<_, Option<i64>>(3)?,
-                        ))
-                    })
-                    .map_err(storage_error)?;
-                for row in rows {
-                    let (page, observed_at, visible_ms, required_ms) =
-                        row.map_err(storage_error)?;
-                    *existing_visits
-                        .entry((page, observed_at, visible_ms, required_ms))
-                        .or_insert(0) += 1;
-                }
-            }
-
+            let mut required: HashMap<VisitKey, usize> = HashMap::new();
             for visit in &visits_by_session[session_index] {
-                let visit_key = (
-                    i64::from(visit.page),
-                    visit.observed_at,
-                    visit.visible_ms,
-                    visit.required_ms,
-                );
-                if let Some(available) = existing_visits.get_mut(&visit_key) {
-                    if *available > 0 {
-                        *available -= 1;
-                        continue;
+                *required
+                    .entry((
+                        i64::from(visit.page),
+                        visit.observed_at,
+                        visit.visible_ms,
+                        visit.required_ms,
+                    ))
+                    .or_insert(0) += 1;
+            }
+            let matched = sessions_by_meta.get(&session_key).and_then(|indexes| {
+                indexes
+                    .iter()
+                    .copied()
+                    .filter(|index| !sessions[*index].used)
+                    .filter(|index| {
+                        let visits = &sessions[*index].visits;
+                        visits_include(visits, &required) || visits_include(&required, visits)
+                    })
+                    .max_by_key(|index| visit_overlap(&sessions[*index].visits, &required))
+            });
+            if let Some(index) = matched {
+                sessions[index].used = true;
+                let session_id = sessions[index].id;
+                for (key, count) in required {
+                    let existing = sessions[index].visits.get(&key).copied().unwrap_or(0);
+                    for _ in existing..count {
+                        transaction
+                            .execute(
+                                "INSERT INTO page_visits \
+                                 (doc_id, session_id, page, observed_at, visible_ms, required_ms) \
+                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                                params![doc_id, session_id, key.0, key.1, key.2, key.3],
+                            )
+                            .map_err(storage_error)?;
+                        restored_visits += 1;
                     }
                 }
-                transaction
-                    .execute(
-                        "INSERT INTO page_visits \
+                continue;
+            }
+            transaction
+                .execute(
+                    "INSERT INTO reading_sessions (doc_id, started_at, ended_at, active_ms) \
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        doc_id,
+                        session.started_at,
+                        session.ended_at,
+                        session.active_ms
+                    ],
+                )
+                .map_err(storage_error)?;
+            restored_sessions += 1;
+            let session_id = transaction.last_insert_rowid();
+            for (key, count) in required {
+                for _ in 0..count {
+                    transaction
+                        .execute(
+                            "INSERT INTO page_visits \
                              (doc_id, session_id, page, observed_at, visible_ms, required_ms) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![
-                            doc_id,
-                            session_id,
-                            i64::from(visit.page),
-                            visit.observed_at,
-                            visit.visible_ms,
-                            visit.required_ms
-                        ],
-                    )
-                    .map_err(storage_error)?;
-                restored_visits += 1;
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            params![doc_id, session_id, key.0, key.1, key.2, key.3],
+                        )
+                        .map_err(storage_error)?;
+                    restored_visits += 1;
+                }
             }
         }
 
@@ -716,13 +763,8 @@ impl Store {
             let Some(doc_id) = document_map[reading.document] else {
                 continue;
             };
-            let confidence = confidence_id(parse_confidence(&reading.confidence)?);
-            let reading_key = (
-                doc_id,
-                reading.read_at,
-                reading.source.clone(),
-                confidence.to_string(),
-            );
+            let confidence = parse_confidence(&reading.confidence)?;
+            let reading_key = (doc_id, reading.read_at, reading.source.clone(), confidence);
             if let Some(available) = existing_external.get_mut(&reading_key) {
                 if *available > 0 {
                     *available -= 1;
@@ -733,7 +775,12 @@ impl Store {
                 .execute(
                     "INSERT INTO external_readings (doc_id, read_at, source, confidence) \
                      VALUES (?1, ?2, ?3, ?4)",
-                    params![doc_id, reading.read_at, reading.source.as_str(), confidence],
+                    params![
+                        doc_id,
+                        reading.read_at,
+                        reading.source.as_str(),
+                        confidence_id(confidence)
+                    ],
                 )
                 .map_err(storage_error)?;
             restored_external_readings += 1;
