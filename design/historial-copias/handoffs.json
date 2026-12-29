@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "01-historial-ventana.html",
+  "handoffs": {
+    "01-historial-ventana.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-28T20:45:07.247Z",
+      "startedAt": "2026-12-28T20:45:16.023Z",
+      "implementedAt": "2026-12-28T20:56:02.207Z",
+      "feature": "odd/tasks/reading-history-polish.md",
+      "note": "Menú ⋯, gestor de copias, confirmaciones, avisos y textos implementados; tests i18n/model/UI en verde."
+    }
+  }
+}
