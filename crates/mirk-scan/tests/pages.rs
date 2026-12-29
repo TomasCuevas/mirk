@@ -155,24 +155,24 @@ const EMPTY_PDF: &[u8] = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\
 
 #[test]
 fn the_reading_time_formula_floors_short_pages_at_two_seconds() {
-    assert_eq!(READING_WORDS_PER_MINUTE, 250);
+    assert_eq!(READING_WORDS_PER_MINUTE, 600);
     assert_eq!(MIN_PAGE_READING_MS, 2_000);
     assert_eq!(required_reading_ms(0), 2_000, "no words is the floor");
     assert_eq!(required_reading_ms(1), 2_000);
     assert_eq!(
-        required_reading_ms(8),
+        required_reading_ms(20),
         2_000,
-        "8 words is 1920 ms, held at the floor"
+        "20 words is 2000 ms, held at the floor"
     );
     assert_eq!(
-        required_reading_ms(9),
-        2_160,
-        "9 words crosses the floor at 2160 ms"
+        required_reading_ms(21),
+        2_100,
+        "21 words crosses the floor at 2100 ms"
     );
     assert_eq!(
-        required_reading_ms(250),
+        required_reading_ms(600),
         60_000,
-        "250 words is one minute at 250 words per minute"
+        "600 words is one minute at 600 words per minute"
     );
 }
 
@@ -206,15 +206,15 @@ fn page_reading_time_extracts_real_page_text_and_applies_the_formula() {
         "the fixture's \"A page\" is two words, below the floor"
     );
 
-    let nine_words = fixture(
+    let twenty_one_words = fixture(
         directory.path(),
-        "nine-words.pdf",
-        &one_page_text_pdf("one two three four five six seven eight nine"),
+        "twenty-one-words.pdf",
+        &one_page_text_pdf("a a a a a a a a a a a a a a a a a a a a a"),
     );
     assert_eq!(
-        page_reading_time_ms(&pdfium, &nine_words, 0),
-        2_160,
-        "real extracted text crosses the floor at nine words"
+        page_reading_time_ms(&pdfium, &twenty_one_words, 0),
+        2_100,
+        "real extracted text crosses the floor at twenty-one words"
     );
 
     let empty_page = fixture(directory.path(), "empty-page.pdf", &two_page_pdf());

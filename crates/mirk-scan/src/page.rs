@@ -56,9 +56,9 @@ use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
 
 use crate::Cause;
 
-/// Reading speed used to turn a page's word count into its minimum visible time: 250 words per
-/// minute.
-pub const READING_WORDS_PER_MINUTE: u32 = 250;
+/// Reading speed used to turn a page's word count into its minimum visible time: 600 words per
+/// minute (scanning speed), so one word costs 100 ms and the 2 s floor covers up to 20 words.
+pub const READING_WORDS_PER_MINUTE: u32 = 600;
 
 /// The floor every page's required visible time is held to: 2 seconds.
 ///
@@ -81,10 +81,10 @@ pub fn count_words(text: &str) -> u32 {
 }
 
 /// The minimum visible time for a page of `words` words:
-/// `max(2000, ceil(words * 60_000 / 250))`.
+/// `max(2000, ceil(words * 60_000 / 600))`.
 ///
-/// 250 words per minute and a 2 second floor. Zero words is the floor, 8 words (1 920 ms) stays at
-/// the floor, 9 words (2 160 ms) crosses it, and 250 words is 60 000 ms.
+/// 600 words per minute and a 2 second floor. Zero words is the floor, 20 words (2 000 ms) stays at
+/// the floor, 21 words (2 100 ms) crosses it, and 600 words is 60 000 ms.
 pub fn required_reading_ms(words: u32) -> u32 {
     let words = u64::from(words);
     let words_per_minute = u64::from(READING_WORDS_PER_MINUTE);
