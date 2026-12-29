@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-barra-inferior.html",
+  "handoffs": {
+    "01-barra-inferior.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-29T16:05:43.586Z",
+      "startedAt": "2026-12-29T16:05:56.552Z",
+      "implementedAt": "2026-12-29T17:02:30.857Z",
+      "note": "Popovers de hover en opciones del lector y controles de ventana; byline a 9 px. Tests UI 198 en verde."
+    }
+  }
+}

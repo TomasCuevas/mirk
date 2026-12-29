@@ -37,6 +37,13 @@
       "tradeoff": "Mantiene la densidad del calendario y el panel del día; el disparador del menú queda lejos del contenido principal.",
       "width": 1440,
       "height": 900
+    },
+    {
+      "file": "06-paginas-leidas.html",
+      "title": "Historial · páginas leídas",
+      "tradeoff": "Las entradas nativas muestran Ver páginas y expanden los rangos leídos de ese día; las externas no ofrecen acción porque no tienen páginas.",
+      "width": 634,
+      "height": 844
     }
   ]
 }

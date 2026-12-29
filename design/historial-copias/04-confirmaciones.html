@@ -57,30 +57,42 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 .spec h2{margin:0 0 2px;font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
 .spec .note{margin:0 0 10px;font-size:var(--text-xs);color:var(--fg-muted);line-height:1.5;max-width:60ch}
 .demo{padding:16px;border-radius:var(--r-lg);border:1px solid var(--line);background:rgba(255,255,255,.02)}
-.modal{display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:var(--r-lg);background:var(--glass-strong);
+.modal{display:flex;flex-direction:column;overflow:hidden;border-radius:var(--r-xl);background:var(--glass-strong);
   border:1px solid var(--glass-border);box-shadow:var(--shadow-modal);backdrop-filter:blur(var(--glass-blur))}
-.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
-.modal-title{font-size:var(--text-lg);font-weight:600;letter-spacing:-.01em;margin:0;line-height:1.25}
-.modal-body{margin:0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.55}
+.modal-head{display:flex;align-items:flex-start;gap:14px;padding:22px 22px 0}
+.modal-badge{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;flex:none;border:1px solid}
+.modal-badge .ico{width:17px;height:17px;stroke-width:1.8}
+.modal-badge.danger{background:rgba(229,138,149,.12);border-color:rgba(229,138,149,.28);color:var(--danger)}
+.modal-badge.info{background:rgba(230,163,201,.10);border-color:rgba(230,163,201,.25);color:var(--brand)}
+.modal-head-text{flex:1;min-width:0;padding-top:1px}
+.modal-eyebrow{margin:0 0 4px;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
+.modal-title{margin:0;font-family:var(--font-display);font-weight:400;font-size:22px;letter-spacing:-.012em;line-height:1.15;color:var(--fg)}
+.modal-body{padding:10px 22px 18px}
+.modal-body p{margin:0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.62}
 .modal-body strong{color:var(--fg);font-weight:500}
-.close{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);color:var(--fg-muted);flex:none}
+.modal-callout{display:flex;align-items:flex-start;gap:9px;margin-top:14px;padding:9px 11px;border-radius:var(--r-md);
+  background:rgba(255,255,255,.035);border:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--fg-muted)}
+.modal-callout .ico{width:15px;height:15px;margin-top:1px;flex:none;stroke-width:1.8}
+.modal-callout .callout-text{min-width:0}
+.modal-callout .callout-title{display:block;font-size:var(--text-sm);font-weight:500;color:var(--fg);margin:0 0 2px}
+.modal-callout p{margin:0;line-height:1.55}
+.close{margin:-3px -5px 0 0;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);color:var(--fg-muted);flex:none}
 .close .ico{width:15px;height:15px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 14px;
   border-radius:var(--r-sm);font-size:var(--text-sm);font-weight:500;border:1px solid var(--line);
   background:var(--surface-1);color:var(--fg);white-space:nowrap}
 .btn.quiet{background:transparent;color:var(--fg-muted);border-color:transparent}
-.btn.danger{color:var(--danger);background:rgba(229,138,149,.12);border-color:rgba(229,138,149,.3)}
-.btn.primary{background:var(--fg);color:var(--fg-on-loud);border-color:var(--fg)}
-.btn.focused{outline:2px solid var(--line-focus);outline-offset:2px}
-.modal-foot{display:flex;justify-content:flex-end;align-items:center;gap:8px}
-.hint{font-size:var(--text-xs);color:var(--fg-subtle);margin-right:auto}
-.backup-list{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.btn.danger{background:var(--danger);color:var(--fg-on-loud);border-color:var(--danger);font-weight:600}
+.btn.primary{background:var(--fg);color:var(--fg-on-loud);border-color:var(--fg);font-weight:600}
+.modal-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:13px 22px;
+  border-top:1px solid var(--line);background:rgba(0,0,0,.14)}
+.backup-list{display:flex;flex-direction:column;margin-top:12px;border-top:1px solid var(--line)}
 .backup{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:11px 0;border-bottom:1px solid var(--line);align-items:center}
 .backup:last-child{border-bottom:0}
 .backup-date{font-size:var(--text-sm);font-weight:500;color:var(--fg);margin:0}
 .backup-counts{margin:3px 0 0;font-size:var(--text-xs);color:var(--fg-muted);line-height:1.4}
 .backup-actions{display:flex;align-items:center;gap:6px}
-.backups-empty{padding:18px 0 8px;text-align:center;border-top:1px solid var(--line)}
+.backups-empty{padding:16px 0 6px;text-align:center}
 .backups-empty strong{display:block;font-size:var(--text-base);font-weight:500;margin-bottom:5px}
 .backups-empty p{margin:0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.5}
 .banner{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border-radius:var(--r-md);font-size:var(--text-sm);line-height:1.45}
@@ -146,37 +158,38 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
   <div class="gallery">
     <section class="spec" aria-labelledby="c1">
       <h2 id="c1">Limpiar historial · confirmación</h2>
-      <p class="note">Foco inicial en Cancelar; Esc y clic fuera cierran sin cambios. El texto promete la copia automática y aclara qué no se toca.</p>
+      <p class="note">Encabezado con ícono y título en serif; el aviso de copia va en un callout y el pie queda separado. Esc y clic fuera cierran sin cambios.</p>
       <div class="demo">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="clear-title">
           <div class="modal-head">
-            <h3 class="modal-title" id="clear-title">¿Limpiar el historial?</h3>
+            <div class="modal-badge danger" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6.5h16M9 6.5V4h6v2.5m-8 0 .8 13q.1 1 1.2 1h6q1.1 0 1.2-1l.8-13M10 10.5v6m4-6v6"/></svg></div>
+            <div class="modal-head-text"><p class="modal-eyebrow">Historial</p><h3 class="modal-title" id="clear-title">¿Limpiar el historial?</h3></div>
             <button class="close" type="button" aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
           </div>
-          <p class="modal-body">Se guarda una copia automática antes de borrar las páginas, el tiempo y las lecturas externas de todos los años. Las posiciones de lectura, la biblioteca y los ajustes no cambian.</p>
-          <div class="modal-foot">
-            <span class="hint">La copia queda en Copias</span>
-            <button class="btn focused" type="button">Cancelar</button>
-            <button class="btn danger" type="button">Limpiar historial</button>
+          <div class="modal-body">
+            <p>Se borran las páginas, el tiempo y las lecturas externas de todos los años. Las posiciones de lectura, la biblioteca y los ajustes no cambian.</p>
+            <div class="modal-callout"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg><span>Antes de limpiar se guarda una copia automática. Queda disponible en Copias.</span></div>
           </div>
+          <div class="modal-foot"><button class="btn" type="button">Cancelar</button><button class="btn danger" type="button">Limpiar historial</button></div>
         </div>
       </div>
     </section>
 
     <section class="spec" aria-labelledby="c2">
       <h2 id="c2">Restaurar copia · confirmación</h2>
-      <p class="note">Restaurar reemplaza el historial actual; el botón principal es la acción afirmativa y la copia previa se guarda sola.</p>
+      <p class="note">Restaurar suma las lecturas de la copia al historial actual; nunca borra lecturas existentes. Los documentos ausentes se omiten.</p>
       <div class="demo">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="restore-title">
           <div class="modal-head">
-            <h3 class="modal-title" id="restore-title">¿Restaurar esta copia?</h3>
+            <div class="modal-badge info" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg></div>
+            <div class="modal-head-text"><p class="modal-eyebrow">Historial</p><h3 class="modal-title" id="restore-title">¿Restaurar esta copia?</h3></div>
             <button class="close" type="button" aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
           </div>
-          <p class="modal-body">El historial actual se reemplaza por la copia del <strong>21 dic 2026 · 18:02</strong>. Antes de restaurar se guarda una copia automática del historial actual. Los documentos que ya no estén en la biblioteca se omiten.</p>
-          <div class="modal-foot">
-            <button class="btn" type="button">Cancelar</button>
-            <button class="btn primary" type="button">Restaurar</button>
+          <div class="modal-body">
+            <p>Las lecturas de la copia del <strong>21 dic 2026 · 18:02</strong> se suman al historial actual. No se borra ninguna lectura existente.</p>
+            <div class="modal-callout"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg><span>Los documentos que ya no estén en la biblioteca se omiten. La copia queda disponible en Copias.</span></div>
           </div>
+          <div class="modal-foot"><button class="btn" type="button">Cancelar</button><button class="btn primary" type="button">Restaurar</button></div>
         </div>
       </div>
     </section>
@@ -187,14 +200,15 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
       <div class="demo">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
           <div class="modal-head">
-            <h3 class="modal-title" id="delete-title">¿Borrar esta copia?</h3>
+            <div class="modal-badge danger" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6.5h16M9 6.5V4h6v2.5m-8 0 .8 13q.1 1 1.2 1h6q1.1 0 1.2-1l.8-13M10 10.5v6m4-6v6"/></svg></div>
+            <div class="modal-head-text"><p class="modal-eyebrow">Copias</p><h3 class="modal-title" id="delete-title">¿Borrar esta copia?</h3></div>
             <button class="close" type="button" aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
           </div>
-          <p class="modal-body">Se elimina solo la copia del <strong>14 dic 2026 · 09:30</strong>. El historial actual no cambia y las demás copias quedan disponibles.</p>
-          <div class="modal-foot">
-            <button class="btn" type="button">Cancelar</button>
-            <button class="btn danger" type="button">Borrar copia</button>
+          <div class="modal-body">
+            <p>Se elimina solo la copia del <strong>14 dic 2026 · 09:30</strong>.</p>
+            <div class="modal-callout"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg><span>El historial actual no cambia y las demás copias quedan disponibles.</span></div>
           </div>
+          <div class="modal-foot"><button class="btn" type="button">Cancelar</button><button class="btn danger" type="button">Borrar copia</button></div>
         </div>
       </div>
     </section>
@@ -205,12 +219,12 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
       <div class="demo">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="empty-title">
           <div class="modal-head">
-            <h3 class="modal-title" id="empty-title">Copias del historial</h3>
+            <div class="modal-badge info" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg></div>
+            <div class="modal-head-text"><p class="modal-eyebrow">Historial</p><h3 class="modal-title" id="empty-title">Copias del historial</h3></div>
             <button class="close" type="button" aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
           </div>
-          <div class="backups-empty">
-            <strong>Todavía no hay copias.</strong>
-            <p>Al limpiar el historial o restaurar una copia se guardará una copia automática acá.</p>
+          <div class="modal-body">
+            <div class="modal-callout"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg><div class="callout-text"><strong class="callout-title">Todavía no hay copias.</strong><p>Al limpiar el historial se guardará una copia automática acá.</p></div></div>
           </div>
           <div class="modal-foot"><button class="btn" type="button">Cerrar</button></div>
         </div>

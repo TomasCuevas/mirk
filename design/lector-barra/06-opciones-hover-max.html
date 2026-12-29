@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=634">
+<title>Lector · opciones con hover · maximizado</title>
+<style>
+:root{
+  --canvas:#0a0714; --surface:rgba(255,255,255,.035); --surface-1:rgba(255,255,255,.05);
+  --surface-2:rgba(255,255,255,.075); --surface-3:rgba(255,255,255,.11);
+  --glass:rgba(18,13,32,.5); --glass-strong:rgba(24,18,40,.72);
+  --glass-border:rgba(255,255,255,.1); --glass-highlight:rgba(255,255,255,.12); --glass-blur:20px;
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.13);
+  --line-focus:#a9b8f0; --fg:#f2eef9; --fg-muted:#a79fbb; --fg-subtle:#7b7391; --fg-on-loud:#0b0714;
+  --brand:#e6a3c9; --brand-glow:rgba(230,163,201,.35); --brand-mid:#c47aa8; --brand-mid-soft:rgba(196,122,168,.22);
+  --danger:#e58a95; --warning:#e0b78d; --info:#a9b8f0;
+  --font-sans:system-ui,-apple-system,"Segoe UI",sans-serif; --font-display:Georgia,serif;
+  --text-xs:11px; --text-sm:13px; --text-base:14px;
+  --r-xs:4px; --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:16px;
+  --fast:120ms; --ease:cubic-bezier(.2,.8,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--canvas);color:var(--fg);font-family:var(--font-sans);font-size:var(--text-base);line-height:1.45;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--line-focus);outline-offset:2px}
+svg{display:block}
+.ico{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.reader-main{display:flex;flex-direction:column;height:100vh;min-height:0}
+.toprow{position:relative;z-index:6;display:flex;align-items:center;gap:8px;height:44px;flex:none;padding:0 12px;background:var(--canvas)}
+.top-left{display:flex;align-items:center;gap:8px;min-width:0;flex:none}
+.rt-meta{display:flex;flex-direction:column;align-items:flex-start;gap:1px;flex:1;min-width:0;margin-left:2px;padding-right:10px}
+.rt-title{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-display);font-size:15px;font-weight:400;letter-spacing:-.01em;line-height:1.1;color:var(--fg)}
+.rt-by{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;letter-spacing:.09em;text-transform:uppercase;font-weight:500;color:var(--fg-muted)}
+.top-controls{display:flex;align-items:center;gap:2px;flex:none;position:relative}
+.hover-wrap{position:relative;display:flex;align-items:center}
+.hover-wrap .quiet{background:var(--surface-2);color:var(--fg)}
+.control-tip{position:absolute;left:50%;top:calc(100% + 9px);transform:translateX(-50%);z-index:30;
+  padding:6px 9px;border-radius:var(--r-sm);background:var(--canvas);border:1px solid var(--line-strong);
+  box-shadow:0 12px 30px rgba(4,2,10,.5);font-size:12px;font-weight:500;color:var(--fg);white-space:nowrap}
+.top-controls .quiet{font-size:var(--text-sm);padding:6px 8px}
+.top-controls .pagefield{margin:0 4px}
+.zen{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-sm);color:var(--fg-muted)}
+.zen:hover{background:var(--surface-1);color:var(--fg)}
+.zen .ico{width:18px;height:18px}
+.quiet{display:inline-flex;align-items:center;gap:6px;color:var(--fg-muted);font-size:var(--text-sm);padding:6px 9px;border-radius:var(--r-sm);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+.quiet:hover{background:var(--surface-1);color:var(--fg)}
+.quiet .ico{width:17px;height:17px}
+.back{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-sm);color:var(--fg-muted)}
+.back:hover{background:var(--surface-1);color:var(--fg)}
+.rt-cover{width:22px;height:32px;flex:none}
+.wc{margin-left:6px;display:flex;gap:2px;padding-left:10px;border-left:1px solid var(--line)}
+.wc button{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-xs);color:var(--fg-muted)}
+.wc button:hover{background:var(--surface-2);color:var(--fg)}
+.wc .ico{width:16px;height:16px;stroke-width:1.8}
+.sheet-wrap{display:flex;justify-content:center;gap:26px;flex:1;min-height:0;padding:6px 20px 20px}
+.sheet{background:var(--fg);color:var(--fg-on-loud);width:100%;max-width:530px;padding:46px 48px;border-radius:2px;
+  box-shadow:0 26px 70px rgba(4,2,10,.55);font-family:var(--font-display);font-size:15px;line-height:1.7;overflow:hidden}
+.sheet h2{font-family:var(--font-display);font-weight:400;font-size:21px;margin:0 0 18px;letter-spacing:-.01em}
+.sheet p{margin:0 0 14px}
+.sheet .drop::first-letter{font-size:42px;float:left;line-height:.9;padding:2px 8px 0 0}
+.gutter{flex:none;width:28px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:6px 0 4px;
+  font-size:var(--text-xs);color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.g-track{width:2px;flex:1;background:var(--surface-3);border-radius:2px;position:relative}
+.g-track i{position:absolute;top:0;left:0;right:0;background:var(--brand-mid);border-radius:2px}
+.reader-bottom{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;height:46px;padding:0 18px;
+  border-top:1px solid var(--line);background:var(--canvas)}
+.reader-bottom .quiet{font-size:var(--text-sm)}
+.pagefield{display:flex;align-items:baseline;gap:5px;font-size:var(--text-xs);color:var(--fg-muted);border-bottom:1px solid var(--line-strong);padding:4px 2px;margin:0;font-variant-numeric:tabular-nums}
+.pagefield input{width:32px;background:none;border:0;color:var(--fg);font:inherit;font-size:var(--text-sm);text-align:right;outline:none}
+.bottom-center{display:flex;align-items:center;justify-content:center;gap:2px;flex:1}
+.bottom-side{width:74px;display:flex;align-items:center}
+.bottom-side.end{justify-content:flex-end}
+.zen{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-sm);color:var(--fg-muted)}
+.zen:hover{background:var(--surface-1);color:var(--fg)}
+.zen .ico{width:18px;height:18px}
+.wide .sheet{max-width:640px;padding:56px 72px;font-size:16px;line-height:1.75}
+.wide .toprow{padding:0 18px}
+.wide .sheet-wrap{padding:6px 20px 24px}
+.wide .rt-meta{flex:0 1 auto;max-width:560px}
+.wide .top-controls{margin-left:auto;padding-right:8px}
+.wide .wc{margin-left:0}
+</style>
+</head>
+<body class="wide" style="width:1440px;height:900px">
+<div class="app reader">
+<main class="reader-main">
+  <header class="toprow">
+    <div class="top-left">
+      <button class="back" aria-label="Volver a la biblioteca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+      <svg class="rt-cover" viewBox="0 0 24 36" role="img" aria-label="Portada de Ficciones">
+        <rect x=".6" y=".6" width="22.8" height="34.8" rx="2" fill="color-mix(in srgb, var(--info) 20%, var(--canvas))" stroke="var(--fg-muted)"/>
+        <path d="M4 1V35" fill="none" stroke="var(--fg-subtle)" stroke-width="1"/>
+        <path d="M14 1H20V10L17 8L14 10Z" fill="var(--brand)"/>
+        <path d="M10 29H7V14H20V29H13V20H16V25M10 26V17H17" fill="none" stroke="var(--fg)" stroke-width="1.15"/>
+      </svg>
+    </div>
+    <div class="rt-meta">
+      <span class="rt-title" title="Ficciones">Ficciones</span>
+      <span class="rt-by">Jorge Luis Borges</span>
+    </div>
+    <div class="top-controls">
+      <div class="pagefield"><input value="63" aria-label="Ir a la página" inputmode="numeric"><span>/ 174</span></div>
+      <div class="hover-wrap">
+        <button class="quiet" aria-label="Tamaño del texto y ajuste"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18 9 6l5 12M5.5 14h7M16 18l2.5-6 2.5 6m-4.4 0h3.8"/></svg>Ajustar a la página<svg class="ico" style="width:13px;height:13px" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <span class="control-tip" role="tooltip">Nivel de zoom: Ajustar a la página</span>
+      </div>
+      <button class="zen" aria-label="Modo concentración" title="Concentración"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m5-6h8m-8 6h8"/></svg></button>
+    </div>
+    <div class="wc">
+      <button aria-label="Minimizar" title="Minimizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.75h15"/></svg></button>
+      <button aria-label="Maximizar" title="Maximizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h12q1.5 0 1.5 1.5v12q0 1.5-1.5 1.5H6q-1.5 0-1.5-1.5V6q0-1.5 1.5-1.5Z"/></svg></button>
+      <button aria-label="Cerrar en la bandeja" title="Cerrar en la bandeja"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
+    </div>
+  </header>
+  <div class="sheet-wrap">
+    <article class="sheet" aria-label="Página 63"><h2>Tlön, Uqbar, Orbis Tertius</h2>
+<p class="drop">Debo a la conjunción de un espejo y de una enciclopedia el descubrimiento de Uqbar. El espejo inquietaba el fondo de un corredor en una quinta de la calle Gorriti; la enciclopedia falazmente se llama <em>The Anglo-American Cyclopaedia</em> y es una reimpresión literal, pero también morosa, de la <em>Encyclopaedia Britannica</em> de 1902.</p>
+<p>El hecho ocurrió en el verano de 1935. En la habitación contigua, Bioy Casares había cenado conmigo esa noche y nos demoró una vasta polémica sobre la ejecución de una novela en primera persona, cuyo narrador omitiera o desfigurara los hechos e incurriera en diversas contradicciones.</p>
+<p>De esa noche recuerdo tres cosas: la conversación, un espejo que nos miraba desde el fondo del corredor y una enciclopedia que estaba sobre un estante de la biblioteca.</p></article>
+    <aside class="gutter" aria-label="Progreso de lectura"><span>63</span><div class="g-track"><i style="height:36%"></i></div><span>174</span></aside>
+  </div>
+</main>
+</div>
+</body>
+</html>

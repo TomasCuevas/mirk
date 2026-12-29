@@ -18,8 +18,11 @@ live, exact progress.
   as a percentage; edit titles, authors and covers in the document editor.
 - **Reading history.** The Historial screen maps the year like a contribution calendar: one cell per
   day, four fixed levels by the pages read, the day's date, pages and reading time in its tooltip,
-  and a hollow ring for days read only in another viewer. Pick any day to see its reading week and
-  the works read: native pages beside works "leído en otro lector", without a page count.
+  and a hollow ring for days read only in another viewer. A page counts only after the reading time
+  calculated from that page's own text, so scrolling past pages does not inflate the calendar. Pick
+  any day to see its reading week and the works read: native pages beside works "leído en otro
+  lector", without a page count. The Historial options menu keeps timestamped copies to restore or
+  delete, and clears the history only after saving an automatic backup.
 - **A reader built for resuming.** Rendered with `pdfium`, with continuous scrolling, zoom and a
   distraction-free concentration view; F11 (or Fn+F11) enters and leaves it.
 - **Welcome, without the homework.** First-run onboarding walks through choosing a folder,

@@ -77,19 +77,40 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 .menu-item.danger .ico{color:var(--danger)}
 .menu-divider{height:1px;background:var(--line);margin:4px 2px}
 
-/* modal and backup manager */
+/* modal: display heading, icon badge, info callout and a quiet separated footer */
 .backdrop{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:24px;
-  background:rgba(4,2,10,.62);backdrop-filter:blur(6px)}
-.modal{width:min(600px,100%);max-height:calc(100vh - 48px);overflow:auto;display:flex;flex-direction:column;gap:18px;
-  padding:22px;border-radius:var(--r-lg);background:var(--glass-strong);border:1px solid var(--glass-border);
-  box-shadow:var(--shadow-modal);backdrop-filter:blur(var(--glass-blur))}
-.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
-.modal-title{font-size:var(--text-xl);font-weight:600;letter-spacing:-.01em;margin:0;line-height:1.2}
-.modal-sub{margin:6px 0 0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.5}
-.close{display:grid;place-items:center;width:30px;height:30px;border-radius:var(--r-sm);color:var(--fg-muted);flex:none}
-.close:hover{background:var(--surface-2);color:var(--fg)}
-.close .ico{width:16px;height:16px}
-.backup-list{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+  background:rgba(4,2,10,.64);backdrop-filter:blur(8px)}
+.modal{width:min(480px,100%);max-height:calc(100vh - 48px);overflow:auto;display:flex;flex-direction:column;
+  border-radius:var(--r-xl);background:var(--glass-strong);border:1px solid var(--glass-border);
+  box-shadow:0 30px 80px rgba(4,2,10,.6),0 0 0 1px rgba(255,255,255,.05);backdrop-filter:blur(var(--glass-blur))}
+.modal.manager{width:min(560px,100%)}
+.modal-head{display:flex;align-items:flex-start;gap:14px;padding:24px 24px 0}
+.modal-badge{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;flex:none;border:1px solid}
+.modal-badge .ico{width:18px;height:18px;stroke-width:1.8}
+.modal-badge.danger{background:rgba(229,138,149,.12);border-color:rgba(229,138,149,.28);color:var(--danger)}
+.modal-badge.info{background:rgba(230,163,201,.10);border-color:rgba(230,163,201,.25);color:var(--brand)}
+.modal-head-text{flex:1;min-width:0;padding-top:1px}
+.modal-eyebrow{margin:0 0 4px;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
+.modal-title{margin:0;font-family:var(--font-display);font-weight:400;font-size:24px;letter-spacing:-.012em;line-height:1.15;color:var(--fg)}
+.modal .close{margin:-4px -6px 0 0;display:grid;place-items:center;width:30px;height:30px;border-radius:var(--r-sm);color:var(--fg-muted);flex:none}
+.modal .close:hover{background:var(--surface-2);color:var(--fg)}
+.modal .close .ico{width:15px;height:15px}
+.modal-body{padding:12px 24px 20px}
+.modal-body p{margin:0;font-size:var(--text-sm);line-height:1.62;color:var(--fg-muted)}
+.modal-body strong{color:var(--fg);font-weight:500}
+.modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:14px 24px;
+  border-top:1px solid var(--line);background:rgba(0,0,0,.14)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 14px;border-radius:var(--r-sm);
+  font-size:var(--text-sm);font-weight:500;border:1px solid var(--line);background:var(--surface-1);color:var(--fg);white-space:nowrap;
+  transition:background var(--fast) var(--ease),border-color var(--fast) var(--ease),opacity var(--fast) var(--ease)}
+.btn:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.btn.quiet{background:transparent;color:var(--fg-muted);border-color:transparent}
+.btn.quiet:hover{background:var(--surface-2);color:var(--fg)}
+.btn.quiet.danger{background:transparent;border-color:transparent;color:var(--danger)}
+.btn.quiet.danger:hover{background:rgba(229,138,149,.12);border-color:transparent;color:var(--danger)}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:var(--fg-on-loud);font-weight:600}
+.btn.primary{background:var(--fg);color:var(--fg-on-loud);border-color:var(--fg);font-weight:600}
+.backup-list{display:flex;flex-direction:column;margin-top:16px;border-top:1px solid var(--line)}
 .backup{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;padding:14px 0;
   border-bottom:1px solid var(--line);align-items:center}
 .backup:last-child{border-bottom:0}
@@ -97,23 +118,6 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 .backup-counts{margin:4px 0 0;font-size:var(--text-xs);color:var(--fg-muted);line-height:1.45;
   font-variant-numeric:tabular-nums}
 .backup-actions{display:flex;align-items:center;gap:6px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;
-  border-radius:var(--r-sm);font-size:var(--text-sm);font-weight:500;border:1px solid var(--line);
-  background:var(--surface-1);color:var(--fg);white-space:nowrap;
-  transition:background var(--fast) var(--ease),border-color var(--fast) var(--ease),color var(--fast) var(--ease)}
-.btn:hover{background:var(--surface-2);border-color:var(--line-strong)}
-.btn.quiet{background:transparent;color:var(--fg-muted);border-color:transparent}
-.btn.quiet:hover{background:var(--surface-2);color:var(--fg)}
-.btn.quiet.danger{color:var(--danger)}
-.btn.quiet.danger:hover{background:rgba(229,138,149,.12)}
-.btn.danger{color:var(--danger);background:rgba(229,138,149,.12);border-color:rgba(229,138,149,.3)}
-.btn.danger:hover{background:rgba(229,138,149,.2);border-color:rgba(229,138,149,.45)}
-.btn.primary{background:var(--fg);color:var(--fg-on-loud);border-color:var(--fg)}
-.btn.primary:hover{background:#fff;border-color:#fff}
-.modal-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:2px}
-.backups-empty{padding:26px 0 12px;text-align:center;border-top:1px solid var(--line)}
-.backups-empty strong{display:block;font-size:var(--text-base);font-weight:500;margin-bottom:6px}
-.backups-empty p{margin:0;font-size:var(--text-sm);color:var(--fg-muted);line-height:1.5}
 .meta{font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500;margin:0}
 .meta.sub{color:var(--fg-muted)}
 
@@ -278,43 +282,49 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
 </main>
 </div>
 <div class="backdrop">
-  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="backups-title">
+  <section class="modal manager" role="dialog" aria-modal="true" aria-labelledby="backups-title">
     <div class="modal-head">
-      <div>
+      <div class="modal-badge info" aria-hidden="true">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg>
+      </div>
+      <div class="modal-head-text">
+        <p class="modal-eyebrow">Historial</p>
         <h2 class="modal-title" id="backups-title">Copias del historial</h2>
-        <p class="modal-sub">Se crean automáticamente al limpiar el historial y antes de restaurar una copia.</p>
       </div>
       <button class="close" type="button" aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
     </div>
-    <div class="backup-list">
-      <div class="backup">
-        <div>
-          <p class="backup-date">27 dic 2026 · 10:14</p>
-          <p class="backup-counts">4 documentos · 12 sesiones · 84 visitas · 3 lecturas externas</p>
+    <div class="modal-body">
+      <p>Se crean automáticamente al limpiar el historial.</p>
+      <div class="backup-list">
+        <div class="backup">
+          <div>
+            <p class="backup-date">27 dic 2026 · 10:14</p>
+            <p class="backup-counts">4 documentos · 12 sesiones · 84 visitas · 3 lecturas externas</p>
+          </div>
+          <div class="backup-actions">
+            <button class="btn" type="button">Restaurar</button>
+            <button class="btn quiet danger" type="button">Borrar</button>
+          </div>
         </div>
-        <div class="backup-actions">
-          <button class="btn" type="button">Restaurar</button>
-          <button class="btn quiet danger" type="button">Borrar</button>
+        <div class="backup">
+          <div>
+            <p class="backup-date">21 dic 2026 · 18:02</p>
+            <p class="backup-counts">3 documentos · 8 sesiones · 56 visitas · 2 lecturas externas</p>
+          </div>
+          <div class="backup-actions">
+            <button class="btn" type="button">Restaurar</button>
+            <button class="btn quiet danger" type="button">Borrar</button>
+          </div>
         </div>
-      </div>
-      <div class="backup">
-        <div>
-          <p class="backup-date">21 dic 2026 · 18:02</p>
-          <p class="backup-counts">3 documentos · 8 sesiones · 56 visitas · 2 lecturas externas</p>
-        </div>
-        <div class="backup-actions">
-          <button class="btn" type="button">Restaurar</button>
-          <button class="btn quiet danger" type="button">Borrar</button>
-        </div>
-      </div>
-      <div class="backup">
-        <div>
-          <p class="backup-date">14 dic 2026 · 09:30</p>
-          <p class="backup-counts">2 documentos · 5 sesiones · 31 visitas · 1 lectura externa</p>
-        </div>
-        <div class="backup-actions">
-          <button class="btn" type="button">Restaurar</button>
-          <button class="btn quiet danger" type="button">Borrar</button>
+        <div class="backup">
+          <div>
+            <p class="backup-date">14 dic 2026 · 09:30</p>
+            <p class="backup-counts">2 documentos · 5 sesiones · 31 visitas · 1 lectura externa</p>
+          </div>
+          <div class="backup-actions">
+            <button class="btn" type="button">Restaurar</button>
+            <button class="btn quiet danger" type="button">Borrar</button>
+          </div>
         </div>
       </div>
     </div>
