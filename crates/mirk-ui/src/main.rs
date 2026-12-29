@@ -42,7 +42,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, Div, QuitMode,
+    div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, Div, FocusHandle, QuitMode,
     ScrollHandle, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowDecorations,
     WindowOptions,
 };
@@ -55,7 +55,7 @@ use mirk_library_model::library::{
 };
 use mirk_store::Store;
 use mirk_ui_model::history::LocalDate;
-use mirk_ui_model::screens::{Screen, View};
+use mirk_ui_model::screens::{HistoryNotice, Screen, View};
 use mirk_ui_model::update::{checked, installing, UpdateState};
 use mirk_ui_model::window::{screen_padding, ReaderFit, WindowLayout, DEFAULT_WINDOW_LAYOUT};
 
@@ -63,6 +63,7 @@ use crate::actions::{NavigateAction, StrAction};
 use crate::book_card::CardAction;
 use crate::covers::{CoverCache, CoverRequest};
 use crate::document_editor::{Editor, EditorActions};
+use crate::history_screen::HistoryModal;
 use crate::library_screen::{LibraryActions, LibraryState, SelectKind, WindowAction};
 use crate::popover::PopoverKey;
 use crate::reconcile::ReconcileDebounce;
@@ -121,6 +122,10 @@ pub struct Shell {
     library: LibraryState,
     /// Historial's snapshot and selected day, refreshed when the screen opens.
     history: history_screen::HistoryState,
+    /// Historial's options-menu focus handle, so Escape reaches the open popover.
+    history_menu_focus: FocusHandle,
+    /// Historial's modal focus handle, focused whenever a dialog opens.
+    history_modal_focus: FocusHandle,
     /// Ajustes → Biblioteca's own controls, the scan's outcome and the confirmations it opens.
     settings_library: settings_library_screen::SettingsLibraryState,
     /// The open document editor, one dialog for the whole window (BookGrid's own editor).
@@ -301,6 +306,8 @@ impl Shell {
         if state.view == View::Screen(Screen::History) {
             history.open(store.as_ref(), current_unix_seconds());
         }
+        let history_menu_focus = cx.focus_handle();
+        let history_modal_focus = cx.focus_handle();
 
         // T11's named gap: closing the application with a document open never passed through
         // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
@@ -358,6 +365,8 @@ impl Shell {
             covers,
             library: LibraryState::new(cx, library_link),
             history,
+            history_menu_focus,
+            history_modal_focus,
             settings_library: settings_library_screen::SettingsLibraryState::new(cx),
             editor: None,
             screen_scroller: ScrollHandle::new(),
@@ -792,6 +801,114 @@ impl Shell {
 
     fn t(&self) -> Translate {
         self.state.locale.translate()
+    }
+
+    /// Reloads Historial's snapshot and backup list after a successful clear, restore or delete.
+    fn refresh_history_after_change(&mut self) -> Result<(), String> {
+        let now = current_unix_seconds();
+        self.history.refresh(self.store.as_ref(), now);
+        let backups = match self.store.as_ref() {
+            Some(store) => store
+                .list_history_backups()
+                .map_err(|error| error.to_string())?,
+            None => return Err(self.t().get("history.error.store")),
+        };
+        self.history.set_backups(backups);
+        Ok(())
+    }
+
+    fn confirm_history_clear(&mut self, cx: &mut Context<Self>) {
+        let t = self.t();
+        let outcome = match self.store.as_ref() {
+            Some(store) => store.clear_history().map_err(|error| error.to_string()),
+            None => Err(t.get("history.error.store")),
+        };
+        match outcome {
+            Ok(_) => {
+                self.history.apply_clear_success();
+                if let Err(message) = self.refresh_history_after_change() {
+                    eprintln!("the history backups could not be listed after clearing: {message}");
+                    self.history
+                        .apply_failure(HistoryNotice::BackupsUnavailable(message));
+                }
+            }
+            Err(message) => {
+                eprintln!("the history could not be cleared: {message}");
+                let notice = if self.store.is_none() {
+                    HistoryNotice::StoreUnavailable
+                } else {
+                    HistoryNotice::ClearFailed
+                };
+                self.history.apply_failure(notice);
+            }
+        }
+        cx.notify();
+    }
+
+    fn confirm_history_restore(&mut self, cx: &mut Context<Self>) {
+        let Some(HistoryModal::RestoreConfirm(backup)) = self.history.modal.clone() else {
+            return;
+        };
+        let t = self.t();
+        let outcome = match self.store.as_ref() {
+            Some(store) => store
+                .restore_history_backup(&backup.id)
+                .map_err(|error| error.to_string()),
+            None => Err(t.get("history.error.store")),
+        };
+        match outcome {
+            Ok(report) => {
+                self.history.apply_restore_success(report.skipped_documents);
+                if let Err(message) = self.refresh_history_after_change() {
+                    eprintln!("the history backups could not be listed after restoring: {message}");
+                    self.history
+                        .apply_failure(HistoryNotice::BackupsUnavailable(message));
+                }
+            }
+            Err(message) => {
+                eprintln!("the history backup could not be restored: {message}");
+                let notice = if self.store.is_none() {
+                    HistoryNotice::StoreUnavailable
+                } else {
+                    HistoryNotice::RestoreFailed
+                };
+                self.history.apply_failure(notice);
+            }
+        }
+        cx.notify();
+    }
+
+    fn confirm_history_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(HistoryModal::DeleteConfirm(backup)) = self.history.modal.clone() else {
+            return;
+        };
+        let t = self.t();
+        let outcome = match self.store.as_ref() {
+            Some(store) => store
+                .delete_history_backup(&backup.id)
+                .map_err(|error| error.to_string()),
+            None => Err(t.get("history.error.store")),
+        };
+        match outcome {
+            Ok(()) => {
+                self.history.apply_delete_success();
+                if let Err(message) = self.refresh_history_after_change() {
+                    eprintln!("the history backups could not be listed after deleting: {message}");
+                    self.history
+                        .apply_failure(HistoryNotice::BackupsUnavailable(message));
+                }
+            }
+            Err(message) => {
+                eprintln!("the history backup could not be deleted: {message}");
+                let notice = if self.store.is_none() {
+                    HistoryNotice::StoreUnavailable
+                } else {
+                    HistoryNotice::DeleteFailed
+                };
+                self.history.apply_failure(notice);
+            }
+        }
+        cx.notify();
     }
 
     /// Applies the native folder picker's answer to the onboarding flow (T7).
@@ -1481,18 +1598,7 @@ impl Shell {
                     })
                 }
                 View::Screen(Screen::History) => {
-                    let actions = history_screen::HistoryActions {
-                        select_day: Rc::new({
-                            let weak = weak.clone();
-                            move |date: LocalDate, _window: &mut Window, cx: &mut App| {
-                                weak.update(cx, |shell, cx| {
-                                    shell.history.select(date);
-                                    cx.notify();
-                                })
-                                .ok();
-                            }
-                        }),
-                    };
+                    let actions = history_actions(&weak);
                     history_screen::render(history_screen::HistoryView {
                         state: &self.history,
                         entries: &self.state.entries,
@@ -1501,6 +1607,7 @@ impl Shell {
                         t,
                         covers: &self.covers,
                         actions: &actions,
+                        menu_focus: &self.history_menu_focus,
                     })
                 }
                 View::Screen(Screen::Settings) => {
@@ -1648,11 +1755,16 @@ impl Shell {
     fn sync_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.state.window_layout;
         let viewport = window.viewport_size();
-        let requests = match self.reader.as_mut() {
-            Some(reader) => reader.sync(viewport, layout),
+        let (requests, required_requests) = match self.reader.as_mut() {
+            Some(reader) => {
+                let requests = reader.sync(viewport, layout);
+                let required = reader.bookkeeping.take_required_requests();
+                (requests, required)
+            }
             None => return,
         };
         self.spawn_reader_requests(requests, cx);
+        self.spawn_reader_required_requests(required_requests, cx);
         self.sync_reader_timer(cx);
     }
 
@@ -1696,6 +1808,50 @@ impl Shell {
                 .ok();
             })
             .detach();
+        }
+    }
+
+    /// Starts the required-reading-time reads the bookkeeping asked for on background workers, one
+    /// worker per current page, lazily instead of opening every page upfront.
+    fn spawn_reader_required_requests(&mut self, pages: Vec<u32>, cx: &mut Context<Self>) {
+        if pages.is_empty() {
+            return;
+        }
+        let Some((path, generation)) = self
+            .reader
+            .as_ref()
+            .map(|reader| (reader.path.clone(), reader.generation))
+        else {
+            return;
+        };
+        let weak = cx.entity().downgrade();
+        let executor = cx.background_executor().clone();
+        for page in pages {
+            let path = path.clone();
+            let executor = executor.clone();
+            let weak = weak.clone();
+            cx.spawn(async move |_this, cx| {
+                let required_ms = executor
+                    .spawn(async move { reader::reading_time_on_worker(&path, page) })
+                    .await;
+                weak.update(cx, |shell, cx| {
+                    shell.reader_required_time_settled(generation, page, required_ms);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Records a worker's required reading time for the current page, ignoring a replaced document.
+    fn reader_required_time_settled(&mut self, generation: u32, page: u32, required_ms: u32) {
+        if let Some(reader) = self.reader.as_mut() {
+            if reader.generation == generation {
+                reader
+                    .bookkeeping
+                    .set_required_ms(page, i64::from(required_ms));
+            }
         }
     }
 
@@ -2230,6 +2386,98 @@ fn onboarding_actions(weak: &WeakEntity<Shell>) -> onboarding::OnboardingActions
         cancel_scan: window_action(weak, |shell, _window, cx| shell.cancel_onboarding_scan(cx)),
         open_library: window_action(weak, |shell, _window, cx| {
             shell.leave_onboarding_for_library(cx)
+        }),
+    }
+}
+
+/// What Historial's controls, options menu and modals do in the shell.
+fn history_actions(weak: &WeakEntity<Shell>) -> history_screen::HistoryActions {
+    history_screen::HistoryActions {
+        select_day: Rc::new({
+            let weak = weak.clone();
+            move |date: LocalDate, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.history.select(date);
+                    cx.notify();
+                })
+                .ok();
+            }
+        }),
+        toggle_menu: window_action(weak, |shell, window, cx| {
+            shell.history.toggle_menu();
+            if shell.history.menu_open {
+                let handle = shell.history_menu_focus.clone();
+                window.focus(&handle, cx);
+            }
+        }),
+        close_menu: window_action(weak, |shell, _window, _cx| shell.history.close_menu()),
+        open_backups: window_action(weak, |shell, window, cx| {
+            let t = shell.t();
+            let listed = match shell.store.as_ref() {
+                Some(store) => store
+                    .list_history_backups()
+                    .map_err(|error| error.to_string()),
+                None => Err(t.get("history.error.store")),
+            };
+            match listed {
+                Ok(backups) => {
+                    shell.history.open_backups(backups);
+                    let handle = shell.history_modal_focus.clone();
+                    window.focus(&handle, cx);
+                }
+                Err(message) => {
+                    eprintln!("the history backups could not be listed: {message}");
+                    let notice = if shell.store.is_none() {
+                        HistoryNotice::StoreUnavailable
+                    } else {
+                        HistoryNotice::BackupsUnavailable(message)
+                    };
+                    shell.history.apply_failure(notice);
+                }
+            }
+        }),
+        ask_clear: window_action(weak, |shell, window, cx| {
+            shell.history.open_clear_confirm();
+            let handle = shell.history_modal_focus.clone();
+            window.focus(&handle, cx);
+        }),
+        ask_restore: Rc::new({
+            let weak = weak.clone();
+            move |id: String, window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    if shell.history.open_restore_confirm(&id) {
+                        let handle = shell.history_modal_focus.clone();
+                        window.focus(&handle, cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        }),
+        ask_delete: Rc::new({
+            let weak = weak.clone();
+            move |id: String, window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    if shell.history.open_delete_confirm(&id) {
+                        let handle = shell.history_modal_focus.clone();
+                        window.focus(&handle, cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        }),
+        confirm_clear: window_action(weak, |shell, _window, cx| {
+            shell.confirm_history_clear(cx);
+        }),
+        confirm_restore: window_action(weak, |shell, _window, cx| {
+            shell.confirm_history_restore(cx);
+        }),
+        confirm_delete: window_action(weak, |shell, _window, cx| {
+            shell.confirm_history_delete(cx);
+        }),
+        cancel_modal: window_action(weak, |shell, _window, _cx| {
+            shell.history.cancel_modal();
         }),
     }
 }
@@ -3130,6 +3378,22 @@ impl Render for Shell {
             let actions = settings_library_actions(&weak);
             if let Some(modal) = settings_screen::removal_modal(&self.settings_library, t, &actions)
             {
+                root = root.child(modal);
+            }
+        }
+
+        // Historial's backups manager and its confirmations sit over the whole window (S3, S5).
+        if self.state.view == View::Screen(Screen::History)
+            && self.reader.is_none()
+            && self.onboarding.is_none()
+        {
+            let actions = history_actions(&weak);
+            if let Some(modal) = history_screen::history_modal(history_screen::HistoryModalView {
+                state: &self.history,
+                t,
+                focus: &self.history_modal_focus,
+                actions: &actions,
+            }) {
                 root = root.child(modal);
             }
         }
