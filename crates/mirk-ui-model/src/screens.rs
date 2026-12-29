@@ -6,7 +6,10 @@
 //! the text of the screens that do not list documents — while the honesty rule about reading progress
 //! belongs to `library.ts` (T4).
 
-use mirk_i18n::Translate;
+use mirk_i18n::{Locale, Translate};
+use mirk_store::HistoryBackupInfo;
+
+use crate::history::{month_short, LocalDate, LocalZone, SystemZone};
 
 /// The four destinations of the permanent left rail.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -292,6 +295,238 @@ pub fn describe_removal(removal: &FolderRemoval, t: &Translate) -> String {
     }
 }
 
+/// The shell's own description of one history backup: its local date and time, and its counts.
+///
+/// The backup date is `27 dic 2026 · 10:14` in Spanish and `Dec 27, 2026 · 10:14` in English, using
+/// the same short month names as the calendar and the host's local clock.
+pub fn format_history_backup_date(unix_secs: i64, t: &Translate) -> String {
+    let date = SystemZone.local_date(unix_secs);
+    let (hour, minute) = local_clock(unix_secs).unwrap_or_else(|| utc_clock(unix_secs));
+    format_history_backup_date_parts(date, hour, minute, t)
+}
+
+/// Formats an explicit local date and clock time; tests use this without depending on the host zone.
+pub fn format_history_backup_date_parts(
+    date: LocalDate,
+    hour: u32,
+    minute: u32,
+    t: &Translate,
+) -> String {
+    let day = date.day.to_string();
+    let year = date.year.to_string();
+    let month = month_short(date.month, t);
+    let month = if t.locale() == Locale::Es {
+        lowercase_first(&month)
+    } else {
+        month
+    };
+    let time = format!("{hour:02}:{minute:02}");
+    t.with(
+        "history.backups.date",
+        &[
+            ("day", &day),
+            ("month", &month),
+            ("year", &year),
+            ("time", &time),
+        ],
+    )
+}
+
+fn lowercase_first(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+#[cfg(unix)]
+fn local_clock(unix_secs: i64) -> Option<(u32, u32)> {
+    let time = libc::time_t::try_from(unix_secs).ok()?;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::localtime_r(&time, &mut tm) };
+    if result.is_null() {
+        return None;
+    }
+    Some((
+        u32::try_from(tm.tm_hour).ok()?,
+        u32::try_from(tm.tm_min).ok()?,
+    ))
+}
+
+#[cfg(windows)]
+fn local_clock(unix_secs: i64) -> Option<(u32, u32)> {
+    let time = libc::time_t::try_from(unix_secs).ok()?;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::localtime_s(&mut tm, &time) };
+    if result != 0 {
+        return None;
+    }
+    Some((
+        u32::try_from(tm.tm_hour).ok()?,
+        u32::try_from(tm.tm_min).ok()?,
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn local_clock(_unix_secs: i64) -> Option<(u32, u32)> {
+    None
+}
+
+fn utc_clock(unix_secs: i64) -> (u32, u32) {
+    let seconds = unix_secs.rem_euclid(86_400);
+    ((seconds / 3_600) as u32, ((seconds % 3_600) / 60) as u32)
+}
+
+/// The backup row's four counts: `4 documentos · 12 sesiones · 84 visitas · 3 lecturas externas`.
+pub fn format_history_backup_counts(info: &HistoryBackupInfo, t: &Translate) -> String {
+    let documents = count_label(
+        info.document_count,
+        "history.backups.documentsOne",
+        "history.backups.documentsMany",
+        t,
+    );
+    let sessions = count_label(
+        info.session_count,
+        "history.backups.sessionsOne",
+        "history.backups.sessionsMany",
+        t,
+    );
+    let visits = count_label(
+        info.visit_count,
+        "history.backups.visitsOne",
+        "history.backups.visitsMany",
+        t,
+    );
+    let external = count_label(
+        info.external_reading_count,
+        "history.backups.externalOne",
+        "history.backups.externalMany",
+        t,
+    );
+    t.with(
+        "history.backups.counts",
+        &[
+            ("documents", &documents),
+            ("sessions", &sessions),
+            ("visits", &visits),
+            ("external", &external),
+        ],
+    )
+}
+
+fn count_label(count: usize, one_key: &str, many_key: &str, t: &Translate) -> String {
+    if count == 1 {
+        t.get(one_key)
+    } else {
+        t.with(many_key, &[("count", &count.to_string())])
+    }
+}
+
+/// The copy of one history confirmation dialog.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct HistoryDialogParts {
+    pub title: String,
+    pub body: String,
+    pub hint: Option<String>,
+}
+
+pub fn clear_dialog_parts(t: &Translate) -> HistoryDialogParts {
+    HistoryDialogParts {
+        title: t.get("history.clear.title"),
+        body: t.get("history.clear.body"),
+        hint: Some(t.get("history.clear.hint")),
+    }
+}
+
+pub fn restore_dialog_parts(backup_date: &str, t: &Translate) -> HistoryDialogParts {
+    HistoryDialogParts {
+        title: t.get("history.restore.title"),
+        body: t.with("history.restore.body", &[("date", backup_date)]),
+        hint: None,
+    }
+}
+
+pub fn delete_dialog_parts(backup_date: &str, t: &Translate) -> HistoryDialogParts {
+    HistoryDialogParts {
+        title: t.get("history.delete.title"),
+        body: t.with("history.delete.body", &[("date", backup_date)]),
+        hint: None,
+    }
+}
+
+/// The inline notice left on Historial after an action.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum HistoryNotice {
+    Cleared,
+    Restored { skipped_documents: usize },
+    Deleted,
+    ClearFailed,
+    RestoreFailed,
+    DeleteFailed,
+    BackupsUnavailable(String),
+    StoreUnavailable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HistoryNoticeTone {
+    Success,
+    Danger,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct HistoryNoticeText {
+    pub text: String,
+    pub tone: HistoryNoticeTone,
+}
+
+/// The localized sentence and tone of one history notice.
+pub fn history_notice_text(notice: &HistoryNotice, t: &Translate) -> HistoryNoticeText {
+    match notice {
+        HistoryNotice::Cleared => HistoryNoticeText {
+            text: t.get("history.notice.cleared"),
+            tone: HistoryNoticeTone::Success,
+        },
+        HistoryNotice::Restored { skipped_documents } => HistoryNoticeText {
+            text: if *skipped_documents == 0 {
+                t.get("history.notice.restored")
+            } else if *skipped_documents == 1 {
+                t.get("history.notice.restoredSkippedOne")
+            } else {
+                t.with(
+                    "history.notice.restoredSkippedMany",
+                    &[("count", &skipped_documents.to_string())],
+                )
+            },
+            tone: HistoryNoticeTone::Success,
+        },
+        HistoryNotice::Deleted => HistoryNoticeText {
+            text: t.get("history.notice.deleted"),
+            tone: HistoryNoticeTone::Success,
+        },
+        HistoryNotice::ClearFailed => HistoryNoticeText {
+            text: t.get("history.error.clear"),
+            tone: HistoryNoticeTone::Danger,
+        },
+        HistoryNotice::RestoreFailed => HistoryNoticeText {
+            text: t.get("history.error.restore"),
+            tone: HistoryNoticeTone::Danger,
+        },
+        HistoryNotice::DeleteFailed => HistoryNoticeText {
+            text: t.get("history.error.delete"),
+            tone: HistoryNoticeTone::Danger,
+        },
+        HistoryNotice::BackupsUnavailable(message) => HistoryNoticeText {
+            text: t.with("history.error.backups", &[("message", message)]),
+            tone: HistoryNoticeTone::Danger,
+        },
+        HistoryNotice::StoreUnavailable => HistoryNoticeText {
+            text: t.get("history.error.store"),
+            tone: HistoryNoticeTone::Danger,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +534,155 @@ mod tests {
 
     fn english() -> Translate {
         Locale::En.translate()
+    }
+
+    fn backup_info() -> HistoryBackupInfo {
+        HistoryBackupInfo {
+            id: "history-1-0.json".to_string(),
+            created_at: 1_798_000_000,
+            document_count: 4,
+            session_count: 12,
+            visit_count: 84,
+            external_reading_count: 3,
+        }
+    }
+
+    #[test]
+    fn backup_rows_state_the_local_date_and_counts_in_both_languages() {
+        let date = LocalDate {
+            year: 2026,
+            month: 12,
+            day: 27,
+        };
+        assert_eq!(
+            format_history_backup_date_parts(date, 10, 14, &spanish()),
+            "27 dic 2026 · 10:14"
+        );
+        assert_eq!(
+            format_history_backup_date_parts(date, 10, 14, &english()),
+            "Dec 27, 2026 · 10:14"
+        );
+        assert_eq!(
+            format_history_backup_counts(&backup_info(), &spanish()),
+            "4 documentos · 12 sesiones · 84 visitas · 3 lecturas externas"
+        );
+        assert_eq!(
+            format_history_backup_counts(&backup_info(), &english()),
+            "4 documents · 12 sessions · 84 visits · 3 external readings"
+        );
+        let one = HistoryBackupInfo {
+            id: "history-1-0.json".to_string(),
+            created_at: 1_798_000_000,
+            document_count: 1,
+            session_count: 1,
+            visit_count: 1,
+            external_reading_count: 1,
+        };
+        assert_eq!(
+            format_history_backup_counts(&one, &spanish()),
+            "1 documento · 1 sesión · 1 visita · 1 lectura externa"
+        );
+    }
+
+    #[test]
+    fn confirmation_copy_matches_the_approved_boards() {
+        let es = spanish();
+        let en = english();
+        let clear = clear_dialog_parts(&es);
+        assert_eq!(clear.title, "¿Limpiar el historial?");
+        assert_eq!(
+            clear.body,
+            "Se guarda una copia automática antes de borrar las páginas, el tiempo y las lecturas externas de todos los años. Las posiciones de lectura, la biblioteca y los ajustes no cambian."
+        );
+        assert_eq!(clear.hint.as_deref(), Some("La copia queda en Copias"));
+
+        let restore = restore_dialog_parts("21 dic 2026 · 18:02", &es);
+        assert_eq!(restore.title, "¿Restaurar esta copia?");
+        assert_eq!(
+            restore.body,
+            "El historial actual se reemplaza por la copia del 21 dic 2026 · 18:02. Antes de restaurar se guarda una copia automática del historial actual. Los documentos que ya no estén en la biblioteca se omiten."
+        );
+        assert_eq!(restore.hint, None);
+
+        let delete = delete_dialog_parts("14 dic 2026 · 09:30", &en);
+        assert_eq!(delete.title, "Delete this backup?");
+        assert_eq!(
+            delete.body,
+            "Only the backup from 14 dic 2026 · 09:30 is removed. The current history does not change and the other backups remain available."
+        );
+    }
+
+    #[test]
+    fn history_notices_report_successes_and_failures_honestly() {
+        let es = spanish();
+        let en = english();
+        assert_eq!(
+            history_notice_text(&HistoryNotice::Cleared, &en),
+            HistoryNoticeText {
+                text: "History cleared. An automatic backup was saved.".to_string(),
+                tone: HistoryNoticeTone::Success,
+            }
+        );
+        assert_eq!(
+            history_notice_text(
+                &HistoryNotice::Restored {
+                    skipped_documents: 0
+                },
+                &es
+            )
+            .text,
+            "Historial restaurado."
+        );
+        assert_eq!(
+            history_notice_text(
+                &HistoryNotice::Restored {
+                    skipped_documents: 1
+                },
+                &es
+            )
+            .text,
+            "Historial restaurado. 1 documento ya no está en la biblioteca y se omitió."
+        );
+        let skipped = history_notice_text(
+            &HistoryNotice::Restored {
+                skipped_documents: 2,
+            },
+            &es,
+        );
+        assert_eq!(
+            skipped.text,
+            "Historial restaurado. 2 documentos ya no están en la biblioteca y se omitieron."
+        );
+        assert_eq!(skipped.tone, HistoryNoticeTone::Success);
+
+        for (notice, expected) in [
+            (
+                HistoryNotice::ClearFailed,
+                "No se pudo guardar la copia. El historial no se modificó.",
+            ),
+            (
+                HistoryNotice::RestoreFailed,
+                "No se pudo restaurar la copia. El historial actual y las copias quedan como estaban.",
+            ),
+            (
+                HistoryNotice::DeleteFailed,
+                "No se pudo borrar la copia. El historial actual y las copias quedan como estaban.",
+            ),
+            (
+                HistoryNotice::StoreUnavailable,
+                "El almacén del historial no está disponible.",
+            ),
+        ] {
+            let text = history_notice_text(&notice, &es);
+            assert_eq!(text.text, expected);
+            assert_eq!(text.tone, HistoryNoticeTone::Danger);
+            assert!(!text.text.contains("Historial restaurado"));
+            assert!(!text.text.contains("Historial limpiado"));
+        }
+        assert_eq!(
+            history_notice_text(&HistoryNotice::BackupsUnavailable("disk".to_string()), &en).text,
+            "Could not read the backups: disk"
+        );
     }
 
     fn spanish() -> Translate {

@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 342, "the catalogue key count");
+        assert_eq!(keys().len(), 383, "the catalogue key count");
     }
 
     #[test]
@@ -227,6 +227,39 @@ mod tests {
 
         let partial = t.with("settings.folders.covered", &[]);
         assert!(partial.contains("{folder}"), "{partial}");
+    }
+
+    #[test]
+    fn the_history_options_copy_ships_in_both_languages() {
+        for key in [
+            "history.menu.aria",
+            "history.menu.backups",
+            "history.menu.clear",
+            "history.backups.title",
+            "history.backups.emptyTitle",
+            "history.clear.title",
+            "history.clear.body",
+            "history.restore.title",
+            "history.restore.body",
+            "history.delete.title",
+            "history.delete.body",
+            "history.notice.cleared",
+            "history.notice.restored",
+            "history.notice.restoredSkippedMany",
+            "history.notice.deleted",
+            "history.error.clear",
+            "history.error.restore",
+            "history.error.delete",
+            "history.error.backups",
+            "history.error.store",
+        ] {
+            assert!(is_listed(key), "the catalogue misses {key}");
+            let en = Locale::En.translate().get(key);
+            let es = Locale::Es.translate().get(key);
+            assert_ne!(en, key);
+            assert_ne!(es, key);
+            assert_ne!(en, es, "{key} should be translated in both languages");
+        }
     }
 
     #[test]
