@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use mirk_i18n::Translate;
 use mirk_store::{StoredExternalReading, StoredPageVisit};
 
-/// Minimum summed visible milliseconds for a page to count as read on a local day (S2).
-pub const PAGE_MIN_VISIBLE_MS: i64 = 1000;
+/// Minimum visible milliseconds for a visit with no stored requirement (legacy rows); matches
+/// `mirk_scan::MIN_PAGE_READING_MS` (S1).
+pub const PAGE_REQUIRED_FALLBACK_MS: i64 = 2_000;
 
 /// A local civil date.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -240,15 +241,19 @@ impl History {
     }
 }
 
+struct PageAggregate {
+    visible_ms: i64,
+    required_ms: i64,
+}
+
 #[derive(Default)]
 struct DocAggregate {
-    page_ms: BTreeMap<u32, i64>,
+    pages: BTreeMap<u32, PageAggregate>,
     latest_visit: Option<i64>,
 }
 
 #[derive(Default)]
 struct DayAggregate {
-    time_ms: i64,
     documents: BTreeMap<i64, DocAggregate>,
     external: BTreeMap<i64, i64>,
 }
@@ -258,18 +263,23 @@ impl DayAggregate {
         let mut entries: Vec<(i64, DayEntry)> = Vec::new();
         let mut native_docs: BTreeSet<i64> = BTreeSet::new();
         let mut total_pages = 0u32;
+        let mut total_time_ms = 0i64;
 
         for (doc_id, document) in self.documents {
-            let pages = document
-                .page_ms
-                .values()
-                .filter(|visible_ms| **visible_ms >= PAGE_MIN_VISIBLE_MS)
-                .count() as u32;
+            let mut pages = 0u32;
+            let mut time_ms = 0i64;
+            for page in document.pages.values() {
+                if page.visible_ms >= page.required_ms {
+                    pages += 1;
+                    time_ms += page.visible_ms;
+                }
+            }
             if pages == 0 {
                 continue;
             }
             native_docs.insert(doc_id);
             total_pages += pages;
+            total_time_ms += time_ms;
             entries.push((
                 document.latest_visit.unwrap_or(i64::MIN),
                 DayEntry {
@@ -302,7 +312,7 @@ impl DayAggregate {
         DayLog {
             date,
             pages: total_pages,
-            time_ms: self.time_ms,
+            time_ms: total_time_ms,
             entries: entries.into_iter().map(|(_, entry)| entry).collect(),
         }
     }
@@ -329,9 +339,14 @@ pub fn build_history(
             continue;
         }
         let day = aggregates.entry(date).or_default();
-        day.time_ms += visit.visible_ms;
         let document = day.documents.entry(visit.doc_id).or_default();
-        *document.page_ms.entry(visit.page).or_insert(0) += visit.visible_ms;
+        let required_ms = stored.required_ms.unwrap_or(PAGE_REQUIRED_FALLBACK_MS);
+        let page = document.pages.entry(visit.page).or_insert(PageAggregate {
+            visible_ms: 0,
+            required_ms,
+        });
+        page.visible_ms += visit.visible_ms;
+        page.required_ms = page.required_ms.max(required_ms);
         document.latest_visit = Some(
             document
                 .latest_visit
@@ -691,6 +706,17 @@ mod tests {
         observed_at: i64,
         visible_ms: i64,
     ) -> StoredPageVisit {
+        visit_with_required(id, doc_id, page, observed_at, visible_ms, Some(1_000))
+    }
+
+    fn visit_with_required(
+        id: i64,
+        doc_id: i64,
+        page: u32,
+        observed_at: i64,
+        visible_ms: i64,
+        required_ms: Option<i64>,
+    ) -> StoredPageVisit {
         StoredPageVisit {
             id,
             visit: PageVisit {
@@ -700,6 +726,7 @@ mod tests {
                 observed_at,
                 visible_ms,
             },
+            required_ms,
         }
     }
 
@@ -723,14 +750,14 @@ mod tests {
     }
 
     #[test]
-    fn counts_a_page_at_one_second_and_not_at_999_ms() {
+    fn a_page_counts_at_its_exact_requirement_and_not_one_ms_below() {
         let zone = FixedZone(0);
         let day = utc(2024, 4, 10, 12, 0, 0);
         let visits = [visit(1, 1, 0, day, 999), visit(2, 2, 0, day, 1_000)];
         let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
         let log = history.day_log(date(2024, 4, 10));
         assert_eq!(log.pages, 1);
-        assert_eq!(log.time_ms, 1_999);
+        assert_eq!(log.time_ms, 1_000);
         assert_eq!(log.entries.len(), 1);
         assert_eq!(log.entries[0].doc_id, 2);
         assert_eq!(log.entries[0].pages(), Some(1));
@@ -755,19 +782,118 @@ mod tests {
     }
 
     #[test]
-    fn day_time_includes_visits_below_the_page_threshold() {
+    fn day_time_only_sums_visits_to_counted_pages() {
         let zone = FixedZone(0);
         let base = utc(2024, 4, 10, 10, 0, 0);
         let visits = [
             visit(1, 1, 0, base, 600),
             visit(2, 1, 1, base + 1, 999),
             visit(3, 2, 0, base + 2, 1_000),
+            visit(4, 2, 1, base + 3, 999),
         ];
         let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
         let log = history.day_log(date(2024, 4, 10));
         assert_eq!(log.pages, 1);
-        assert_eq!(log.time_ms, 2_599);
-        assert_eq!(cell(&history, date(2024, 4, 10)).time_ms, 2_599);
+        assert_eq!(log.time_ms, 1_000);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].doc_id, 2);
+        assert_eq!(cell(&history, date(2024, 4, 10)).time_ms, 1_000);
+    }
+
+    #[test]
+    fn per_visit_requirement_rejects_short_visit_and_accepts_exact_requirement() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit_with_required(1, 1, 0, base, 1_000, Some(3_000)),
+            visit_with_required(2, 2, 0, base + 1, 1_000, Some(1_000)),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 1_000);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].doc_id, 2);
+    }
+
+    #[test]
+    fn legacy_visits_use_the_two_second_floor_at_the_exact_boundary() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit_with_required(1, 1, 0, base, 1_999, None),
+            visit_with_required(2, 2, 0, base + 1, 2_000, None),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 2_000);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].doc_id, 2);
+        assert_eq!(cell(&history, date(2024, 4, 10)).time_ms, 2_000);
+    }
+
+    #[test]
+    fn revisits_count_when_their_sum_reaches_the_maximum_requirement() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit_with_required(1, 1, 0, base, 800, Some(3_000)),
+            visit_with_required(2, 1, 0, base + 1, 800, Some(1_000)),
+            visit_with_required(3, 2, 0, base + 2, 900, Some(1_000)),
+            visit_with_required(4, 2, 0, base + 3, 1_100, Some(2_000)),
+            visit_with_required(5, 3, 0, base + 4, 1_500, Some(1_000)),
+            visit_with_required(6, 3, 0, base + 5, 1_500, Some(3_000)),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 2);
+        assert_eq!(log.time_ms, 5_000);
+        let ids: Vec<i64> = log.entries.iter().map(|entry| entry.doc_id).collect();
+        assert!(!ids.contains(&1));
+        assert!(ids.contains(&2));
+        assert!(ids.contains(&3));
+    }
+
+    #[test]
+    fn a_day_with_only_below_threshold_visits_has_no_entries_pages_or_time() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit_with_required(1, 1, 0, base, 1_999, None),
+            visit_with_required(2, 2, 0, base + 1, 999, Some(1_000)),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 0);
+        assert_eq!(log.time_ms, 0);
+        assert!(log.entries.is_empty());
+        let day_cell = cell(&history, date(2024, 4, 10));
+        assert_eq!(day_cell.pages, 0);
+        assert_eq!(day_cell.time_ms, 0);
+        assert_eq!(day_cell.level, 0);
+        assert!(!day_cell.external_only);
+        assert!(!history.has_readings());
+    }
+
+    #[test]
+    fn external_reading_is_shown_when_native_visits_are_below_threshold() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [visit_with_required(1, 7, 0, base, 1_000, Some(3_000))];
+        let reads = [external(7, base + 60)];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &reads, &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 0);
+        assert_eq!(log.time_ms, 0);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].doc_id, 7);
+        assert!(log.entries[0].is_external());
+        let day_cell = cell(&history, date(2024, 4, 10));
+        assert_eq!(day_cell.pages, 0);
+        assert_eq!(day_cell.time_ms, 0);
+        assert!(day_cell.external_only);
+        assert!(history.has_readings());
     }
 
     #[test]

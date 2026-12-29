@@ -469,6 +469,9 @@ pub struct ReaderSessionVisit {
     pub page: u32,
     pub observed_at: i64,
     pub visible_ms: i64,
+    /// Minimum visible milliseconds the reader calculated for this page, or `None` when the worker
+    /// had not answered while the page was current (the history read applies the floor).
+    pub required_ms: Option<i64>,
 }
 
 /// Records one finished reading session and the pages it showed (S4, R3b).
@@ -508,6 +511,15 @@ pub fn reader_record_session(
                 expected: "a non-negative duration in milliseconds".to_string(),
             });
         }
+        if let Some(required_ms) = visit.required_ms {
+            if required_ms < 0 {
+                return Err(MirkError::InvalidInput {
+                    field: "requiredMs",
+                    value: required_ms.to_string(),
+                    expected: "a non-negative duration in milliseconds".to_string(),
+                });
+            }
+        }
     }
 
     let session_id = store.record_reading_session(&ReadingSession {
@@ -518,13 +530,16 @@ pub fn reader_record_session(
     })?;
 
     for visit in facts.visits {
-        store.record_page_visit(&PageVisit {
-            doc_id: id,
-            session_id,
-            page: visit.page,
-            observed_at: visit.observed_at,
-            visible_ms: visit.visible_ms,
-        })?;
+        store.record_page_visit_with_required(
+            &PageVisit {
+                doc_id: id,
+                session_id,
+                page: visit.page,
+                observed_at: visit.observed_at,
+                visible_ms: visit.visible_ms,
+            },
+            visit.required_ms,
+        )?;
     }
 
     Ok(session_id)
@@ -2512,11 +2527,13 @@ mod tests {
                         page: 4,
                         observed_at: 1_700_000_010,
                         visible_ms: 12_000,
+                        required_ms: Some(4_200),
                     },
                     ReaderSessionVisit {
                         page: 5,
                         observed_at: 1_700_000_030,
                         visible_ms: 40_000,
+                        required_ms: None,
                     },
                 ],
             },
@@ -2546,6 +2563,14 @@ mod tests {
                 .all(|stored| stored.visit.session_id == session_id),
             "every visit names the session it happened in"
         );
+        assert_eq!(
+            visits
+                .iter()
+                .map(|stored| stored.required_ms)
+                .collect::<Vec<_>>(),
+            vec![Some(4_200), None],
+            "the visit records the reader's required time, and a missing one stays NULL"
+        );
     }
 
     #[test]
@@ -2563,6 +2588,7 @@ mod tests {
                     page: 4,
                     observed_at: 1_700_000_010,
                     visible_ms: -1,
+                    required_ms: None,
                 }],
             },
         )
@@ -2585,6 +2611,41 @@ mod tests {
                 .expect("read the visits")
                 .is_empty(),
             "and neither do its visits"
+        );
+
+        let error = reader_record_session(
+            &store,
+            id,
+            ReaderSessionFacts {
+                started_at: 1_700_000_000,
+                ended_at: 1_700_000_120,
+                active_ms: 96_000,
+                visits: vec![ReaderSessionVisit {
+                    page: 4,
+                    observed_at: 1_700_000_010,
+                    visible_ms: 12_000,
+                    required_ms: Some(-1),
+                }],
+            },
+        )
+        .expect_err("a negative required time is not a fact");
+        assert!(
+            matches!(error, MirkError::InvalidInput { .. }),
+            "the refusal names the input, not the storage: {error:?}"
+        );
+        assert!(
+            store
+                .reading_sessions_for_document(id)
+                .expect("read the sessions")
+                .is_empty(),
+            "a refused required time stores no session"
+        );
+        assert!(
+            store
+                .page_visits_for_document(id)
+                .expect("read the visits")
+                .is_empty(),
+            "and no visit either"
         );
     }
 

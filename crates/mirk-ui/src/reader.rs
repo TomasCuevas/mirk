@@ -12,9 +12,10 @@
 //!
 //! `pdfium-render`'s `thread_safe` feature holds one process-wide mutex for as long as a `Pdfium`
 //! instance is alive, so a reader that kept one would block every scan and cover in the application.
-//! Both workers here — [`geometry_on_worker`] and [`render_page_on_worker`] — bind the library, do
-//! their one job, and drop it before returning. They run on the background executor, never on the UI
-//! thread.
+//! The workers here — [`geometry_on_worker`], [`render_page_on_worker`] and
+//! [`reading_time_on_worker`] — bind the library, do their one job, and drop it before returning.
+//! They run on the background executor, never on the UI thread. Required page reading times are read
+//! lazily, one current page at a time, and cached per page.
 //!
 //! # Textures, not canvases
 //!
@@ -50,8 +51,8 @@ use mirk_app::commands;
 use mirk_i18n::Translate;
 use mirk_library_model::library::LibraryEntry;
 use mirk_scan::{
-    bind_pdfium_library, document_geometry, error_reason_code, render_page, DocumentGeometry,
-    GeometryOutcome, PageTarget, RenderOutcome,
+    bind_pdfium_library, document_geometry, error_reason_code, page_reading_time_ms, render_page,
+    DocumentGeometry, GeometryOutcome, PageTarget, RenderOutcome, MIN_PAGE_READING_MS,
 };
 use mirk_store::Store;
 use mirk_ui_model::reader_pages::{
@@ -265,6 +266,15 @@ pub fn fit_page_scroll_offset(layout: &PageLayout, page: u32, viewport_height: f
     }
     let preferred = box_.top - layout.padding;
     Some(preferred.clamp(lowest, highest))
+}
+
+/// Clamps a stored resume page into `0..page_count`, safely yielding 0 for zero-page geometry.
+pub fn clamped_resume_page(page: u32, page_count: u32) -> u32 {
+    if page_count == 0 {
+        0
+    } else {
+        page.min(page_count - 1)
+    }
 }
 
 /// How far through the document the reader is, as a whole number of percent.
@@ -591,6 +601,23 @@ pub fn render_page_on_worker(document: &Path, page: u32, width: u32) -> Result<P
         }
         Ok(RenderOutcome::Unavailable { reason, .. }) => Err(reason),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Reads one page's minimum reading time on a worker thread.
+///
+/// `page` is zero-based, exactly as `Progress.page`, `SessionVisit.page` and
+/// [`mirk_scan::page_reading_time_ms`] are. Binds pdfium for this one page and drops it before
+/// returning; if the library cannot be bound at all, the two-second floor is the answer, so a visit
+/// is never dropped or left without a computed time for that reason.
+pub fn reading_time_on_worker(document: &Path, page: u32) -> u32 {
+    match bind_pdfium_library() {
+        Ok(pdfium) => {
+            let required_ms = page_reading_time_ms(&pdfium, document, page);
+            drop(pdfium);
+            required_ms
+        }
+        Err(_) => MIN_PAGE_READING_MS,
     }
 }
 
@@ -957,6 +984,8 @@ fn system_now_ms() -> i64 {
 ///   is written — an untouched zoom writes nothing).
 /// - [`closed`](Bookkeeping::closed): the reader is leaving; the last quiet period is flushed, the
 ///   chosen zoom is written again and the session's facts are written once.
+/// - [`set_required_ms`](Bookkeeping::set_required_ms): a background worker answered a current
+///   page's required reading time; it is attached to the current visit or cached for a later one.
 ///
 /// The writes are queued in [`BookkeepingWrite`] order and drained by the shell; nothing here touches
 /// the store, so the rules stay testable with injected clocks.
@@ -969,6 +998,12 @@ pub struct Bookkeeping {
     clock: Box<dyn BookkeepingClock>,
     now: Rc<dyn Fn() -> i64>,
     zoom_chosen: bool,
+    /// Required reading times the workers already answered, per zero-based page.
+    required_ms: HashMap<u32, i64>,
+    /// Pages whose required time was already requested, so each page asks a worker at most once.
+    required_requested: HashSet<u32>,
+    /// Pages that became current and still need a required-time worker request.
+    required_pending: VecDeque<u32>,
 }
 
 impl Default for Bookkeeping {
@@ -997,6 +1032,9 @@ impl Bookkeeping {
             clock,
             now,
             zoom_chosen: false,
+            required_ms: HashMap::new(),
+            required_requested: HashSet::new(),
+            required_pending: VecDeque::new(),
         }
     }
 
@@ -1004,6 +1042,9 @@ impl Bookkeeping {
     pub fn opened(&mut self, id: i64, page: u32) {
         self.id = Some(id);
         self.last_page = Some(page);
+        self.required_ms.clear();
+        self.required_requested.clear();
+        self.required_pending.clear();
         let writes = Rc::clone(&self.writes);
         self.recorder = Some(PageRecorder::new(
             Box::new(move |changed| {
@@ -1018,6 +1059,7 @@ impl Bookkeeping {
         let mut session = ReadingSession::new(move || now());
         session.page(page);
         self.session = Some(session);
+        self.request_required_time(page);
     }
 
     /// The page the reader is on changed.
@@ -1026,19 +1068,55 @@ impl Bookkeeping {
             return;
         }
         self.last_page = Some(page);
-        let Self {
-            recorder,
-            session,
-            clock,
-            ..
-        } = self;
-        if let Some(recorder) = recorder.as_mut() {
-            let recorder_clock: &mut dyn RecorderClock = &mut **clock;
-            recorder.observe(page, recorder_clock);
+        {
+            let Self {
+                recorder,
+                session,
+                clock,
+                ..
+            } = self;
+            if let Some(recorder) = recorder.as_mut() {
+                let recorder_clock: &mut dyn RecorderClock = &mut **clock;
+                recorder.observe(page, recorder_clock);
+            }
+            if let Some(session) = session.as_mut() {
+                session.page(page);
+                session.interact();
+            }
         }
-        if let Some(session) = session.as_mut() {
-            session.page(page);
-            session.interact();
+        self.request_required_time(page);
+    }
+
+    /// Caches a page's worker-computed required time and, when that page is still current, attaches
+    /// it to the current visit. A result for a page already left stays cached for the next visit and
+    /// the visit that was left keeps `None`, so history applies the floor to it.
+    pub fn set_required_ms(&mut self, page: u32, required_ms: i64) {
+        if required_ms < 0 {
+            return;
+        }
+        self.required_ms.insert(page, required_ms);
+        if self.last_page == Some(page) {
+            if let Some(session) = self.session.as_mut() {
+                session.set_page_required_ms(page, required_ms);
+            }
+        }
+    }
+
+    /// Drains the pages that became current and still need their required time computed.
+    pub fn take_required_requests(&mut self) -> Vec<u32> {
+        self.required_pending.drain(..).collect()
+    }
+
+    /// Attaches a cached answer immediately, or queues one worker request for a page not asked yet.
+    fn request_required_time(&mut self, page: u32) {
+        if let Some(required_ms) = self.required_ms.get(&page).copied() {
+            if let Some(session) = self.session.as_mut() {
+                session.set_page_required_ms(page, required_ms);
+            }
+            return;
+        }
+        if self.required_requested.insert(page) {
+            self.required_pending.push_back(page);
         }
     }
 
@@ -1102,6 +1180,9 @@ impl Bookkeeping {
         }
         self.id = None;
         self.last_page = None;
+        self.required_ms.clear();
+        self.required_requested.clear();
+        self.required_pending.clear();
     }
 
     /// The deadline the shell's timer task must wake at, if any.
@@ -1146,6 +1227,7 @@ pub fn apply_bookkeeping_write(store: &Store, write: BookkeepingWrite) {
                         page: visit.page,
                         observed_at: visit.observed_at,
                         visible_ms: visit.visible_ms,
+                        required_ms: visit.required_ms,
                     })
                     .collect(),
             };
@@ -1550,8 +1632,11 @@ impl Reader {
                     reported: None,
                     sizes_dirty: false,
                 });
+                let initial_page = clamped_resume_page(self.initial_page, num_pages);
+                self.initial_page = initial_page;
+                self.current_page = initial_page;
                 self.phase = ReaderPhase::Ready;
-                self.bookkeeping.opened(self.id, self.current_page);
+                self.bookkeeping.opened(self.id, initial_page);
             }
             Err(failure) => {
                 eprintln!("the document could not be laid out: {}", failure.reason);
@@ -3310,6 +3395,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn reading_time_on_worker_falls_back_to_the_floor_for_a_page_without_text() {
+        let scratch = Scratch::new("reading-time");
+        let document = scratch.0.join("two-pages.pdf");
+        std::fs::write(&document, two_page_pdf()).expect("write the fixture");
+
+        assert_eq!(
+            reading_time_on_worker(&document, 0),
+            mirk_scan::MIN_PAGE_READING_MS
+        );
+        let missing = scratch.0.join("missing.pdf");
+        assert_eq!(
+            reading_time_on_worker(&missing, 0),
+            mirk_scan::MIN_PAGE_READING_MS,
+            "a missing document never drops the visit's floor"
+        );
+    }
+
+    #[test]
+    fn a_saved_resume_page_beyond_the_document_is_clamped_to_the_last_page() {
+        assert_eq!(clamped_resume_page(40, 3), 2);
+        assert_eq!(clamped_resume_page(2, 3), 2);
+        assert_eq!(clamped_resume_page(0, 3), 0);
+        assert_eq!(
+            clamped_resume_page(9, 0),
+            0,
+            "zero-page geometry clamps safely instead of underflowing"
+        );
+    }
+
     /// A document wired to the real model session and the GPUI host, with no window in the way.
     fn test_document(sizes: Vec<(f64, f64)>, scale: f64, ratio: f64) -> Document {
         let generation = 41;
@@ -3613,6 +3728,59 @@ mod tests {
         clock.advance(1200);
         book.timeout_elapsed();
         assert!(book.take_writes().is_empty());
+    }
+
+    #[test]
+    fn a_current_page_requests_its_required_time_once_and_attaches_only_to_its_own_visit() {
+        let (mut book, _clock, now) = test_bookkeeping();
+        let start = now.get();
+        book.opened(7, 0);
+        book.set_active(true);
+        assert_eq!(book.take_required_requests(), vec![0]);
+        assert!(
+            book.take_required_requests().is_empty(),
+            "a page is requested once, not on every frame"
+        );
+
+        now.set(start + 2_000);
+        book.page_reported(7, 1);
+        assert_eq!(book.take_required_requests(), vec![1]);
+
+        // The answer for page 0 arrives after the reader left it: its visit keeps `None`, while the
+        // answer is cached for a later visit to page 0.
+        book.set_required_ms(0, 4_200);
+        book.set_required_ms(1, 6_000);
+        now.set(start + 4_000);
+        book.page_reported(7, 0);
+        assert!(
+            book.take_required_requests().is_empty(),
+            "a cached page needs no second worker request"
+        );
+        now.set(start + 6_000);
+        book.closed(
+            7,
+            0,
+            ReaderZoom::Fit {
+                rule: ReaderFit::Page,
+            },
+        );
+
+        let facts = book
+            .take_writes()
+            .into_iter()
+            .find_map(|write| match write {
+                BookkeepingWrite::Session { facts, .. } => Some(facts),
+                _ => None,
+            })
+            .expect("the session facts");
+        assert_eq!(
+            facts
+                .visits
+                .iter()
+                .map(|visit| visit.required_ms)
+                .collect::<Vec<_>>(),
+            vec![None, Some(6_000), Some(4_200)]
+        );
     }
 
     #[test]

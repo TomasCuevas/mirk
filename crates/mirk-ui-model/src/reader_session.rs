@@ -29,6 +29,9 @@ pub struct SessionVisit {
     pub observed_at: i64,
     /// Visible-and-focused milliseconds this page spent on screen.
     pub visible_ms: i64,
+    /// Minimum visible milliseconds this page needs before it counts, or `None` when the reader
+    /// could not calculate it while the page was current (the history read applies the floor).
+    pub required_ms: Option<i64>,
 }
 
 /// The facts one session contributes, in the units the store writes.
@@ -71,6 +74,7 @@ struct VisitState {
     page: u32,
     observed_at_ms: i64,
     visible_ms: i64,
+    required_ms: Option<i64>,
 }
 
 /// An interval as Unix seconds, the unit both tables store an instant in.
@@ -167,8 +171,27 @@ impl ReadingSession {
             page,
             observed_at_ms: at,
             visible_ms: 0,
+            required_ms: None,
         });
         self.current = Some(self.visits.len() - 1);
+    }
+
+    /// Attaches the required reading time for `page` to the current visit when that visit is still
+    /// showing `page`. A late answer for a page the reader already left is ignored: that visit keeps
+    /// `None` and the history read uses the floor for it.
+    pub fn set_page_required_ms(&mut self, page: u32, required_ms: i64) {
+        if self.finished.is_some() || required_ms < 0 {
+            return;
+        }
+        let Some(index) = self.current else {
+            return;
+        };
+        let Some(visit) = self.visits.get_mut(index) else {
+            return;
+        };
+        if visit.page == page {
+            visit.required_ms = Some(required_ms);
+        }
     }
 
     /// Closes the session and answers its facts. Calling it twice answers the same facts.
@@ -189,6 +212,7 @@ impl ReadingSession {
                     page: visit.page,
                     observed_at: seconds(visit.observed_at_ms),
                     visible_ms: visit.visible_ms.max(0),
+                    required_ms: visit.required_ms,
                 })
                 .collect(),
         };
@@ -416,5 +440,33 @@ mod tests {
         let facts = f.session.finish();
         assert!(facts.visits.is_empty());
         assert_eq!(facts.active_ms, 5 * SECOND);
+    }
+
+    #[test]
+    fn a_visit_carries_the_required_time_attached_while_it_was_current() {
+        let mut f = Fixture::new();
+        f.session.set_active(true);
+        f.session.page(0);
+        f.advance(SECOND);
+        f.session.set_page_required_ms(0, 4_200);
+        f.advance(SECOND);
+        f.session.page(1);
+        f.advance(SECOND);
+        // The answer for page 0 arrives after the reader left it: that visit keeps `None`.
+        f.session.set_page_required_ms(0, 9_000);
+
+        let facts = f.session.finish();
+        assert_eq!(facts.visits[0].required_ms, Some(4_200));
+        assert_eq!(facts.visits[1].required_ms, None);
+    }
+
+    #[test]
+    fn an_unanswered_visit_keeps_no_required_time() {
+        let mut f = Fixture::new();
+        f.session.set_active(true);
+        f.session.page(0);
+        f.advance(2 * SECOND);
+
+        assert_eq!(f.session.finish().visits[0].required_ms, None);
     }
 }
