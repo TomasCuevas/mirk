@@ -99,8 +99,9 @@ use crate::pdf_write::{decode_data_url, read_file_metadata, MirkCover};
 
 pub use cover::{cover_for, CoverOutcome, COVER_WIDTH};
 pub use page::{
-    document_geometry, render_page, DocumentGeometry, GeometryOutcome, PageBitmap, PageSize,
-    PageTarget, RenderOutcome,
+    count_words, document_geometry, page_reading_time_ms, render_page, required_reading_ms,
+    DocumentGeometry, GeometryOutcome, PageBitmap, PageSize, PageTarget, RenderOutcome,
+    MIN_PAGE_READING_MS, READING_WORDS_PER_MINUTE,
 };
 pub use watch::{WatchBridge, WatchOutcome};
 

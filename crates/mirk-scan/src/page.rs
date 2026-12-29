@@ -56,6 +56,43 @@ use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
 
 use crate::Cause;
 
+/// Reading speed used to turn a page's word count into its minimum visible time: 250 words per
+/// minute.
+pub const READING_WORDS_PER_MINUTE: u32 = 250;
+
+/// The floor every page's required visible time is held to: 2 seconds.
+///
+/// Empty text, an extraction failure or an unavailable pdfium library falls back to this value, so
+/// a visit is never dropped or given less than the floor.
+pub const MIN_PAGE_READING_MS: u32 = 2_000;
+
+/// Counts words in `text`: whitespace-separated tokens containing at least one Unicode alphanumeric
+/// character.
+///
+/// Punctuation-only tokens (`—`, `...`, `¿?`) are not words; tokens that mix letters or digits with
+/// punctuation (`hola,`) are. `char::is_alphanumeric` covers non-ASCII scripts and digits, not only
+/// ASCII.
+pub fn count_words(text: &str) -> u32 {
+    let count = text
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphanumeric))
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The minimum visible time for a page of `words` words:
+/// `max(2000, ceil(words * 60_000 / 250))`.
+///
+/// 250 words per minute and a 2 second floor. Zero words is the floor, 8 words (1 920 ms) stays at
+/// the floor, 9 words (2 160 ms) crosses it, and 250 words is 60 000 ms.
+pub fn required_reading_ms(words: u32) -> u32 {
+    let words = u64::from(words);
+    let words_per_minute = u64::from(READING_WORDS_PER_MINUTE);
+    let required = (words * 60_000).div_ceil(words_per_minute);
+    let required = required.max(u64::from(MIN_PAGE_READING_MS));
+    u32::try_from(required).unwrap_or(u32::MAX)
+}
+
 /// One page's size in PDF points (1/72 inch), before any zoom.
 ///
 /// This is what the reader lays the continuous stack out with: the point size times the zoom is the
@@ -206,6 +243,42 @@ pub fn render_page(
             reason_code: cause.reason_code,
         }),
     }
+}
+
+/// Reads the minimum visible time for zero-based `page` of `document` from its extracted text.
+///
+/// The page's text is extracted with pdfium and counted by [`count_words`], then passed through
+/// [`required_reading_ms`]. Only that one page is loaded and extracted. The crate's render lock is
+/// held for this call only — one document load, one page lookup and its text extraction — matching
+/// [`render_page`]'s one-page-at-a-time discipline and lock ordering (the caller binds pdfium first).
+///
+/// The fallback is always the 2 second floor: a page with no text, a document or page that cannot be
+/// read (missing, damaged, encrypted or out of range) and an unavailable pdfium binding all yield
+/// [`MIN_PAGE_READING_MS`], so an extraction failure never drops a visit. A caller that cannot bind
+/// pdfium likewise uses [`MIN_PAGE_READING_MS`] directly.
+pub fn page_reading_time_ms(pdfium: &Pdfium, document: &Path, page: u32) -> u32 {
+    let _render = crate::cover::render_lock();
+
+    match read_page_reading_time_ms(pdfium, document, page) {
+        Ok(required_ms) => required_ms,
+        Err(_cause) => MIN_PAGE_READING_MS,
+    }
+}
+
+/// Extracts one page's text and applies the reading-time formula, with the render lock already held.
+fn read_page_reading_time_ms(pdfium: &Pdfium, document: &Path, page: u32) -> Result<u32, Cause> {
+    let pdf = crate::open_document(pdfium, document)?;
+    let page_handle = crate::page_at(&pdf, page)?;
+
+    let text_layer = page_handle.text().map_err(|error| {
+        Cause::new(
+            format!("cannot extract text from page {page}: {error}"),
+            crate::pdfium_reason_code(&error),
+        )
+    })?;
+    let text = text_layer.all();
+
+    Ok(required_reading_ms(count_words(&text)))
 }
 
 /// The geometry loop behind [`document_geometry`].

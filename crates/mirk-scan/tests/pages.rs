@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 
 use mirk_core::MirkError;
 use mirk_scan::{
-    bind_pdfium_library, cover_for, document_geometry, render_page, CoverOutcome, GeometryOutcome,
-    PageBitmap, PageTarget, RenderOutcome,
+    bind_pdfium_library, count_words, cover_for, document_geometry, page_reading_time_ms,
+    render_page, required_reading_ms, CoverOutcome, GeometryOutcome, PageBitmap, PageTarget,
+    RenderOutcome, MIN_PAGE_READING_MS, READING_WORDS_PER_MINUTE,
 };
 use pdfium_render::prelude::Pdfium;
 
@@ -99,12 +100,155 @@ fn two_page_pdf() -> Vec<u8> {
     out
 }
 
+/// A one-page PDF whose page contains `text` as a single Helvetica text run.
+fn one_page_text_pdf(text: &str) -> Vec<u8> {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)");
+    let content = format!("BT /F1 12 Tf 20 100 Td ({escaped}) Tj ET");
+    let objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R \
+          /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_vec(),
+        [
+            format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
+            content.as_bytes(),
+            b"\nendstream",
+        ]
+        .concat(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ];
+
+    let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_at = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in &offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
 /// The smallest valid document with no pages: a catalog whose `/Pages` has no children, with a real
 /// cross-reference table so the parser accepts it and only then finds nothing to render.
 const EMPTY_PDF: &[u8] = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
     2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
     xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n\
     trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n110\n%%EOF\n";
+
+#[test]
+fn the_reading_time_formula_floors_short_pages_at_two_seconds() {
+    assert_eq!(READING_WORDS_PER_MINUTE, 250);
+    assert_eq!(MIN_PAGE_READING_MS, 2_000);
+    assert_eq!(required_reading_ms(0), 2_000, "no words is the floor");
+    assert_eq!(required_reading_ms(1), 2_000);
+    assert_eq!(
+        required_reading_ms(8),
+        2_000,
+        "8 words is 1920 ms, held at the floor"
+    );
+    assert_eq!(
+        required_reading_ms(9),
+        2_160,
+        "9 words crosses the floor at 2160 ms"
+    );
+    assert_eq!(
+        required_reading_ms(250),
+        60_000,
+        "250 words is one minute at 250 words per minute"
+    );
+}
+
+#[test]
+fn word_counting_skips_punctuation_only_tokens_and_accepts_unicode_alphanumerics() {
+    assert_eq!(count_words(""), 0);
+    assert_eq!(count_words("   \n\t  "), 0);
+    assert_eq!(
+        count_words("— ... ¿? ¡!"),
+        0,
+        "tokens with no alphanumeric character are not words"
+    );
+    assert_eq!(count_words("hola, mundo!"), 2);
+    assert_eq!(
+        count_words("café niño 東京 12345"),
+        4,
+        "Unicode letters and digits count as alphanumeric"
+    );
+    assert_eq!(count_words("word — word"), 2);
+}
+
+#[test]
+fn page_reading_time_extracts_real_page_text_and_applies_the_formula() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let pdfium = bind_pdfium_library().expect("bind the repository's pdfium");
+
+    let short = fixture(directory.path(), "short.pdf", INFO_FIXTURE);
+    assert_eq!(
+        page_reading_time_ms(&pdfium, &short, 0),
+        MIN_PAGE_READING_MS,
+        "the fixture's \"A page\" is two words, below the floor"
+    );
+
+    let nine_words = fixture(
+        directory.path(),
+        "nine-words.pdf",
+        &one_page_text_pdf("one two three four five six seven eight nine"),
+    );
+    assert_eq!(
+        page_reading_time_ms(&pdfium, &nine_words, 0),
+        2_160,
+        "real extracted text crosses the floor at nine words"
+    );
+
+    let empty_page = fixture(directory.path(), "empty-page.pdf", &two_page_pdf());
+    assert_eq!(
+        page_reading_time_ms(&pdfium, &empty_page, 0),
+        MIN_PAGE_READING_MS,
+        "a page with no text falls back to the floor"
+    );
+}
+
+#[test]
+fn page_reading_time_falls_back_to_the_floor_when_the_page_cannot_be_read() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let missing = directory.path().join("gone.pdf");
+    let corrupt = fixture(directory.path(), "corrupt.pdf", b"not a PDF at all");
+    let document = fixture(directory.path(), "document.pdf", INFO_FIXTURE);
+    let pdfium = bind_pdfium_library().expect("bind the repository's pdfium");
+
+    assert_eq!(
+        page_reading_time_ms(&pdfium, &missing, 0),
+        MIN_PAGE_READING_MS,
+        "a missing document must not drop a visit"
+    );
+    assert_eq!(
+        page_reading_time_ms(&pdfium, &corrupt, 0),
+        MIN_PAGE_READING_MS,
+        "a corrupt document must not drop a visit"
+    );
+    assert_eq!(
+        page_reading_time_ms(&pdfium, &document, 99),
+        MIN_PAGE_READING_MS,
+        "a page beyond the document must not drop a visit"
+    );
+}
 
 #[test]
 fn document_geometry_reports_each_pages_size_in_points() {
