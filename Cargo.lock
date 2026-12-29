@@ -3588,6 +3588,8 @@ version = "0.6.1"
 dependencies = [
  "mirk-core",
  "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

@@ -162,6 +162,9 @@ use mirk_core::{
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
+mod history_backup;
+pub use history_backup::{HistoryBackupInfo, RestoreReport};
+
 /// The application directory name appended to each platform's user data directory.
 const APP_DIR: &str = "mirk";
 
