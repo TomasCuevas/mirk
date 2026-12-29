@@ -5,9 +5,13 @@
 //! week and entries fill the panel below (windowed) or beside it (maximized). Nothing here writes to
 //! the store; re-entering the screen takes a fresh snapshot.
 
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use gpui::{div, img, prelude::*, px, svg, AnyElement, FocusHandle, ObjectFit, SharedString};
+use gpui::{
+    div, img, prelude::*, px, rgba, svg, AnyElement, FocusHandle, HighlightStyle, ObjectFit,
+    SharedString, StyledText,
+};
 use mirk_app::commands;
 use mirk_i18n::Translate;
 use mirk_library_model::library::{display_title, LibraryEntry};
@@ -15,13 +19,13 @@ use mirk_store::{HistoryBackupInfo, Store};
 use mirk_ui_model::history::{
     build_history, fetch_window_secs, format_day_stat, format_day_tooltip, format_empty_day_line,
     format_entry_meta, format_week_aria, format_week_heading, format_weekday_date, month_columns,
-    month_short, week_dates, weekday_short, DayCell, DayEntry, DayEntryKind, History, LocalDate,
-    LocalZone, SystemZone,
+    month_short, page_ranges, week_dates, weekday_short, DayCell, DayEntry, DayEntryKind, History,
+    LocalDate, LocalZone, SystemZone,
 };
 use mirk_ui_model::screens::{
     clear_dialog_parts, delete_dialog_parts, format_history_backup_counts,
     format_history_backup_date, history_notice_text, restore_dialog_parts, HistoryDialogParts,
-    HistoryNotice, HistoryNoticeTone,
+    HistoryDialogSpan, HistoryNotice, HistoryNoticeTone,
 };
 use mirk_ui_model::window::{screen_padding, WindowLayout};
 
@@ -31,17 +35,20 @@ use crate::theme;
 
 const THUMB_CUT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" width="9" height="9"><path d="M0 0H9V9Z" fill="currentColor"/></svg>"##;
 
-const ICON_DOTS: &[u8] = br##"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 5.5v.01M12 12v.01M12 18.5v.01\"/></svg>"##;
-const ICON_ARCHIVE: &[u8] = br##"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z\"/><path d=\"M3 4.5h18v3H3Zm6 6h6\"/></svg>"##;
-const ICON_TRASH: &[u8] = br##"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 6.5h16M9 6.5V4h6v2.5m-8 0 .8 13q.1 1 1.2 1h6q1.1 0 1.2-1l.8-13M10 10.5v6m4-6v6\"/></svg>"##;
+const ICON_DOTS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01"/></svg>"##;
+const ICON_CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"##;
+const ICON_ARCHIVE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5h16v11.5q0 1.5-1.5 1.5h-13Q4 20.5 4 19Z"/><path d="M3 4.5h18v3H3Zm6 6h6"/></svg>"##;
+const ICON_TRASH: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h16M9 6.5V4h6v2.5m-8 0 .8 13q.1 1 1.2 1h6q1.1 0 1.2-1l.8-13M10 10.5v6m4-6v6"/></svg>"##;
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
-const ICON_CHECK: &[u8] = br##"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m5 12.5 4.2 4.2L19 7\"/></svg>"##;
-const ICON_ALERT: &[u8] = br##"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 4.5 3.5 19.5h17ZM12 9v5m0 3v.1\"/></svg>"##;
+const ICON_CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.2 4.2L19 7"/></svg>"##;
+const ICON_ALERT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5 3.5 19.5h17ZM12 9v5m0 3v.1"/></svg>"##;
 
 /// The year's snapshot taken when the screen opened, plus the reader's selected day.
 pub struct HistoryState {
     pub snapshot: Option<HistorySnapshot>,
     pub selected: LocalDate,
+    /// The document whose counted pages are expanded in the selected day's log.
+    pub expanded_pages: Option<i64>,
     pub error: Option<String>,
     /// Whether the header's options popover is open.
     pub menu_open: bool,
@@ -98,6 +105,7 @@ impl HistoryState {
                 month: 1,
                 day: 1,
             },
+            expanded_pages: None,
             error: None,
             menu_open: false,
             modal: None,
@@ -108,6 +116,7 @@ impl HistoryState {
 
     /// Takes a fresh snapshot of the current local year (S7) and selects today.
     pub fn open(&mut self, store: Option<&Store>, now_secs: i64) {
+        self.expanded_pages = None;
         self.menu_open = false;
         self.modal = None;
         self.backups.clear();
@@ -118,6 +127,7 @@ impl HistoryState {
     /// Reloads the year snapshot after a clear, restore or delete, keeping the selected day when
     /// the year did not change.
     pub fn refresh(&mut self, store: Option<&Store>, now_secs: i64) {
+        self.expanded_pages = None;
         let previous_year = self.snapshot.as_ref().map(|value| value.history.year);
         let previous_selected = self.selected;
         self.load_snapshot(store, now_secs, false);
@@ -164,7 +174,17 @@ impl HistoryState {
 
     /// Selects one day for the week strip and day log.
     pub fn select(&mut self, date: LocalDate) {
+        self.expanded_pages = None;
         self.selected = date;
+    }
+
+    /// Expands or collapses one entry's counted pages; only one entry is open at a time.
+    pub fn toggle_pages(&mut self, doc_id: i64) {
+        self.expanded_pages = if self.expanded_pages == Some(doc_id) {
+            None
+        } else {
+            Some(doc_id)
+        };
     }
 
     pub fn toggle_menu(&mut self) {
@@ -256,6 +276,7 @@ impl Default for HistoryState {
 /// What Historial's controls do in the shell.
 pub struct HistoryActions {
     pub select_day: ValueAction<LocalDate>,
+    pub toggle_pages: ValueAction<i64>,
     pub toggle_menu: WindowAction,
     pub close_menu: WindowAction,
     pub open_backups: WindowAction,
@@ -286,6 +307,7 @@ pub struct HistoryModalView<'a> {
     pub t: Translate,
     pub focus: &'a FocusHandle,
     pub actions: &'a HistoryActions,
+    pub viewport_height: f32,
 }
 
 /// Share of the content width the reading-week / day-log column takes when maximized.
@@ -358,6 +380,7 @@ pub fn render(view: HistoryView<'_>) -> AnyElement {
         &snapshot.history,
         snapshot.today,
         state.selected,
+        state.expanded_pages,
         entries,
         wide,
         covers,
@@ -620,6 +643,29 @@ fn notice_banner(notice: &HistoryNotice, t: &Translate) -> AnyElement {
         .into_any_element()
 }
 
+const CONFIRM_MODAL_MAX_WIDTH: f32 = 480.0;
+const MANAGER_MODAL_MAX_WIDTH: f32 = 560.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ModalBadge {
+    Danger,
+    Info,
+}
+
+fn modal_badge(modal: &HistoryModal) -> ModalBadge {
+    match modal {
+        HistoryModal::ClearConfirm | HistoryModal::DeleteConfirm(_) => ModalBadge::Danger,
+        HistoryModal::Manager | HistoryModal::RestoreConfirm(_) => ModalBadge::Info,
+    }
+}
+
+fn modal_max_width(modal: &HistoryModal) -> f32 {
+    match modal {
+        HistoryModal::Manager => MANAGER_MODAL_MAX_WIDTH,
+        _ => CONFIRM_MODAL_MAX_WIDTH,
+    }
+}
+
 /// Renders the history modal over the shell, or `None` when nothing is open.
 pub fn history_modal(view: HistoryModalView<'_>) -> Option<AnyElement> {
     let HistoryModalView {
@@ -627,71 +673,114 @@ pub fn history_modal(view: HistoryModalView<'_>) -> Option<AnyElement> {
         t,
         focus,
         actions,
+        viewport_height,
     } = view;
     let modal = state.modal.as_ref()?;
-    let cancel = actions.cancel_modal.clone();
-    let cancel_backdrop = cancel.clone();
-    let cancel_key = cancel.clone();
-    let focus = focus.clone();
+    let cancel_backdrop = actions.cancel_modal.clone();
+    let cancel_key = actions.cancel_modal.clone();
     let confirm_only = !matches!(modal, HistoryModal::Manager);
-    let (dialog_id, title, max_width, content): (&str, String, f32, AnyElement) = match modal {
-        HistoryModal::Manager => (
-            "history-backups-modal",
-            t.get("history.backups.title"),
-            600.0,
-            manager_content(state, &t, actions),
-        ),
-        HistoryModal::ClearConfirm => (
-            "history-clear-modal",
-            clear_dialog_parts(&t).title,
-            460.0,
-            clear_confirm_content(&t, actions),
-        ),
+    let max_width = modal_max_width(modal);
+    let badge = modal_badge(modal);
+    let max_height = (viewport_height - 48.0).max(200.0);
+
+    let dialog = match modal {
+        HistoryModal::Manager => {
+            let footer = modal_footer(vec![neutral_button(
+                SharedString::from("history-backups-close-footer"),
+                t.get("history.close"),
+                actions.cancel_modal.clone(),
+            )]);
+            modal_frame(
+                ModalFrame {
+                    id: "history-backups-modal",
+                    title: t.get("history.backups.title"),
+                    eyebrow: t.get("history.heading"),
+                    badge,
+                    max_width,
+                    close_id: "history-backups-close".to_string(),
+                    close_label: t.get("history.close"),
+                    close_action: actions.cancel_modal.clone(),
+                    body: modal_body_shell(
+                        "history-backups-body",
+                        manager_body(state, &t, actions),
+                    ),
+                    footer,
+                },
+                focus,
+                cancel_key,
+                confirm_only,
+                max_height,
+            )
+        }
+        HistoryModal::ClearConfirm => {
+            let parts = clear_dialog_parts(&t);
+            confirmation_modal(
+                ConfirmationModal {
+                    prefix: "history-clear",
+                    dialog_id: "history-clear-modal",
+                    parts,
+                    badge,
+                    max_width,
+                    confirm_button: danger_button(
+                        SharedString::from("history-clear-confirm"),
+                        t.get("history.clear.confirm"),
+                        actions.confirm_clear.clone(),
+                    ),
+                },
+                &t,
+                focus,
+                cancel_key,
+                confirm_only,
+                max_height,
+            )
+        }
         HistoryModal::RestoreConfirm(backup) => {
             let date = format_history_backup_date(backup.created_at, &t);
-            (
-                "history-restore-modal",
-                restore_dialog_parts(&date, &t).title,
-                460.0,
-                restore_confirm_content(&date, &t, actions),
+            let parts = restore_dialog_parts(&date, &t);
+            confirmation_modal(
+                ConfirmationModal {
+                    prefix: "history-restore",
+                    dialog_id: "history-restore-modal",
+                    parts,
+                    badge,
+                    max_width,
+                    confirm_button: primary_button(
+                        SharedString::from("history-restore-confirm"),
+                        t.get("history.restore.confirm"),
+                        actions.confirm_restore.clone(),
+                    ),
+                },
+                &t,
+                focus,
+                cancel_key,
+                confirm_only,
+                max_height,
             )
         }
         HistoryModal::DeleteConfirm(backup) => {
             let date = format_history_backup_date(backup.created_at, &t);
-            (
-                "history-delete-modal",
-                delete_dialog_parts(&date, &t).title,
-                460.0,
-                delete_confirm_content(&date, &t, actions),
+            let parts = delete_dialog_parts(&date, &t);
+            confirmation_modal(
+                ConfirmationModal {
+                    prefix: "history-delete",
+                    dialog_id: "history-delete-modal",
+                    parts,
+                    badge,
+                    max_width,
+                    confirm_button: danger_button(
+                        SharedString::from("history-delete-confirm"),
+                        t.get("history.delete.confirm"),
+                        actions.confirm_delete.clone(),
+                    ),
+                },
+                &t,
+                focus,
+                cancel_key,
+                confirm_only,
+                max_height,
             )
         }
     };
-
-    let dialog = div()
-        .id(dialog_id)
-        .track_focus(&focus)
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(px(max_width))
-        .max_h(px(720.0))
-        .overflow_hidden()
-        .bg(theme::dialog_surface())
-        .border_1()
-        .border_color(theme::glass_border())
-        .rounded(theme::r_lg())
-        .shadow(theme::modal_shadow())
-        .role(gpui::Role::Dialog)
-        .aria_label(SharedString::from(title))
-        .on_click(|_event, _window, cx| cx.stop_propagation())
-        .on_key_down(move |event, window, cx| {
-            let key = event.keystroke.key.as_str();
-            if key == "escape" || (confirm_only && key == "enter") {
-                cx.stop_propagation();
-                cancel_key(window, cx);
-            }
-        })
-        .child(content);
 
     Some(
         div()
@@ -713,329 +802,221 @@ pub fn history_modal(view: HistoryModalView<'_>) -> Option<AnyElement> {
     )
 }
 
-fn manager_content(state: &HistoryState, t: &Translate, actions: &HistoryActions) -> AnyElement {
-    let close_aria = t.get("history.close");
-    let close_head = actions.cancel_modal.clone();
-    let close_foot = actions.cancel_modal.clone();
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .w_full()
-        .flex_1()
-        .min_h(px(0.0));
-
-    body = body.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .justify_between()
-            .gap(px(16.0))
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .line_height(px(22.0))
-                            .font_weight(theme::weight_semibold())
-                            .text_color(theme::fg())
-                            .child(SharedString::from(t.get("history.backups.title"))),
-                    )
-                    .child(
-                        div()
-                            .mt(px(6.0))
-                            .text_size(theme::text_sm())
-                            .line_height(px(20.0))
-                            .text_color(theme::fg_muted())
-                            .whitespace_normal()
-                            .child(SharedString::from(t.get("history.backups.subtitle"))),
-                    ),
-            )
-            .child(close_icon_button(
-                "history-backups-close",
-                close_aria,
-                close_head,
-                30.0,
-            )),
-    );
-
-    if let Some(notice) = state.notice.as_ref() {
-        body = body.child(notice_banner(notice, t));
-    }
-
-    if state.backups.is_empty() {
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .text_center()
-                .py(px(26.0))
-                .border_t_1()
-                .border_color(theme::line())
-                .child(
-                    div()
-                        .text_size(theme::text_base())
-                        .font_weight(theme::weight_medium())
-                        .text_color(theme::fg())
-                        .child(SharedString::from(t.get("history.backups.emptyTitle"))),
-                )
-                .child(
-                    div()
-                        .mt(px(6.0))
-                        .text_size(theme::text_sm())
-                        .line_height(px(20.0))
-                        .text_color(theme::fg_muted())
-                        .whitespace_normal()
-                        .child(SharedString::from(t.get("history.backups.emptyBody"))),
-                ),
-        );
-    } else {
-        let total = state.backups.len();
-        let mut list = div()
-            .id("history-backup-list")
-            .flex()
-            .flex_col()
-            .w_full()
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .border_t_1()
-            .border_color(theme::line());
-        for (index, backup) in state.backups.iter().enumerate() {
-            let restore = actions.ask_restore.clone();
-            let delete = actions.ask_delete.clone();
-            let restore_id = backup.id.clone();
-            let delete_id = backup.id.clone();
-            let restore_click: WindowAction =
-                Rc::new(move |window, cx| restore(restore_id.clone(), window, cx));
-            let delete_click: WindowAction =
-                Rc::new(move |window, cx| delete(delete_id.clone(), window, cx));
-            let last = index + 1 == total;
-            let row = div()
-                .id(SharedString::from(format!("history-backup-{}", backup.id)))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .w_full()
-                .py(px(14.0))
-                .when(!last, |row| row.border_b_1().border_color(theme::line()))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_size(theme::text_sm())
-                                .line_height(px(18.0))
-                                .font_weight(theme::weight_medium())
-                                .text_color(theme::fg())
-                                .child(SharedString::from(format_history_backup_date(
-                                    backup.created_at,
-                                    t,
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .mt(px(4.0))
-                                .text_size(theme::text_xs())
-                                .line_height(px(16.0))
-                                .text_color(theme::fg_muted())
-                                .child(SharedString::from(format_history_backup_counts(backup, t))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .flex_none()
-                        .child(secondary_button(
-                            SharedString::from(format!("history-backup-restore-{}", backup.id)),
-                            t.get("history.backups.restore"),
-                            restore_click,
-                        ))
-                        .child(quiet_danger_button(
-                            SharedString::from(format!("history-backup-delete-{}", backup.id)),
-                            t.get("history.backups.delete"),
-                            delete_click,
-                        )),
-                );
-            list = list.child(row);
-        }
-        body = body.child(list);
-    }
-
-    body = body.child(
-        div()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .w_full()
-            .child(secondary_button(
-                SharedString::from("history-backups-close-footer"),
-                t.get("history.close"),
-                close_foot,
-            )),
-    );
-    body.into_any_element()
+struct ModalFrame {
+    id: &'static str,
+    title: String,
+    eyebrow: String,
+    badge: ModalBadge,
+    max_width: f32,
+    close_id: String,
+    close_label: String,
+    close_action: WindowAction,
+    body: AnyElement,
+    footer: AnyElement,
 }
 
-fn clear_confirm_content(t: &Translate, actions: &HistoryActions) -> AnyElement {
-    let parts = clear_dialog_parts(t);
-    confirmation_content(
-        "history-clear",
-        parts,
-        t,
-        actions,
-        danger_button(
-            SharedString::from("history-clear-confirm"),
-            t.get("history.clear.confirm"),
-            actions.confirm_clear.clone(),
-        ),
-    )
-}
-
-fn restore_confirm_content(date: &str, t: &Translate, actions: &HistoryActions) -> AnyElement {
-    let parts = restore_dialog_parts(date, t);
-    confirmation_content(
-        "history-restore",
-        parts,
-        t,
-        actions,
-        primary_button(
-            SharedString::from("history-restore-confirm"),
-            t.get("history.restore.confirm"),
-            actions.confirm_restore.clone(),
-        ),
-    )
-}
-
-fn delete_confirm_content(date: &str, t: &Translate, actions: &HistoryActions) -> AnyElement {
-    let parts = delete_dialog_parts(date, t);
-    confirmation_content(
-        "history-delete",
-        parts,
-        t,
-        actions,
-        danger_button(
-            SharedString::from("history-delete-confirm"),
-            t.get("history.delete.confirm"),
-            actions.confirm_delete.clone(),
-        ),
-    )
-}
-
-fn confirmation_content(
-    prefix: &'static str,
-    parts: HistoryDialogParts,
-    t: &Translate,
-    actions: &HistoryActions,
-    confirm_button: AnyElement,
+fn modal_frame(
+    frame: ModalFrame,
+    focus: &FocusHandle,
+    cancel_key: WindowAction,
+    confirm_only: bool,
+    max_height: f32,
 ) -> AnyElement {
-    let close_aria = t.get("history.close");
-    let close_action = actions.cancel_modal.clone();
-    let cancel_action = actions.cancel_modal.clone();
-    let mut footer = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_end()
-        .gap(px(8.0))
-        .w_full();
-    if let Some(hint) = parts.hint {
-        footer = footer.child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_subtle())
-                .child(SharedString::from(hint)),
-        );
-    }
-    footer = footer
-        .child(cancel_button(
-            SharedString::from(format!("{prefix}-cancel")),
-            t.get("history.cancel"),
-            cancel_action,
-        ))
-        .child(confirm_button);
-
+    let ModalFrame {
+        id,
+        title,
+        eyebrow,
+        badge,
+        max_width,
+        close_id,
+        close_label,
+        close_action,
+        body,
+        footer,
+    } = frame;
+    let header = modal_header(
+        eyebrow,
+        title.clone(),
+        badge,
+        close_id,
+        close_label,
+        close_action,
+    );
     div()
+        .id(id)
+        .track_focus(focus)
         .flex()
         .flex_col()
-        .gap(px(14.0))
         .w_full()
-        .child(dialog_header(
-            parts.title,
-            close_aria,
-            close_action,
-            format!("{prefix}-close"),
-        ))
-        .child(
-            div()
-                .text_size(theme::text_sm())
-                .line_height(px(20.15))
-                .text_color(theme::fg_muted())
-                .whitespace_normal()
-                .child(SharedString::from(parts.body)),
-        )
+        .max_w(px(max_width))
+        .max_h(px(max_height))
+        .overflow_hidden()
+        .bg(theme::dialog_surface())
+        .border_1()
+        .border_color(theme::glass_border())
+        .rounded(theme::r_xl())
+        .shadow(theme::modal_shadow())
+        .role(gpui::Role::Dialog)
+        .aria_label(SharedString::from(title))
+        .on_click(|_event, _window, cx| cx.stop_propagation())
+        .on_key_down(move |event, window, cx| {
+            let key = event.keystroke.key.as_str();
+            if key == "escape" || (confirm_only && key == "enter") {
+                cx.stop_propagation();
+                cancel_key(window, cx);
+            }
+        })
+        .child(header)
+        .child(body)
         .child(footer)
         .into_any_element()
 }
 
-fn dialog_header(
+struct ConfirmationModal {
+    prefix: &'static str,
+    dialog_id: &'static str,
+    parts: HistoryDialogParts,
+    badge: ModalBadge,
+    max_width: f32,
+    confirm_button: AnyElement,
+}
+
+fn confirmation_modal(
+    modal: ConfirmationModal,
+    t: &Translate,
+    focus: &FocusHandle,
+    cancel_key: WindowAction,
+    confirm_only: bool,
+    max_height: f32,
+) -> AnyElement {
+    let ConfirmationModal {
+        prefix,
+        dialog_id,
+        parts,
+        badge,
+        max_width,
+        confirm_button,
+    } = modal;
+    let body = modal_body_shell(format!("{prefix}-body"), confirmation_body(&parts));
+    let footer = modal_footer(vec![
+        neutral_button(
+            SharedString::from(format!("{prefix}-cancel")),
+            t.get("history.cancel"),
+            cancel_key.clone(),
+        ),
+        confirm_button,
+    ]);
+    modal_frame(
+        ModalFrame {
+            id: dialog_id,
+            title: parts.title,
+            eyebrow: parts.eyebrow,
+            badge,
+            max_width,
+            close_id: format!("{prefix}-close"),
+            close_label: t.get("history.close"),
+            close_action: cancel_key.clone(),
+            body,
+            footer,
+        },
+        focus,
+        cancel_key,
+        confirm_only,
+        max_height,
+    )
+}
+
+fn modal_header(
+    eyebrow: String,
     title: String,
+    badge: ModalBadge,
+    close_id: String,
     close_label: String,
     close_action: WindowAction,
-    close_id: String,
 ) -> AnyElement {
+    let (badge_bg, badge_border, badge_fg, badge_icon) = match badge {
+        ModalBadge::Danger => (
+            theme::danger().alpha(0.12),
+            theme::danger().alpha(0.28),
+            theme::danger(),
+            ICON_TRASH,
+        ),
+        ModalBadge::Info => (
+            theme::brand().alpha(0.10),
+            theme::brand().alpha(0.25),
+            theme::brand(),
+            ICON_ARCHIVE,
+        ),
+    };
     div()
         .flex()
         .flex_row()
         .items_start()
-        .justify_between()
         .gap(px(14.0))
         .w_full()
+        .flex_none()
+        .px(px(24.0))
+        .pt(px(24.0))
         .child(
             div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(40.0))
+                .rounded(theme::r_lg())
+                .border_1()
+                .border_color(badge_border)
+                .bg(badge_bg)
+                .child(
+                    svg()
+                        .data(badge_icon)
+                        .flex_none()
+                        .size(px(18.0))
+                        .text_color(badge_fg),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(16.0))
-                .line_height(px(20.0))
-                .font_weight(theme::weight_semibold())
-                .text_color(theme::fg())
-                .whitespace_normal()
-                .child(SharedString::from(title)),
+                .pt(px(1.0))
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .font_weight(theme::weight_medium())
+                        .text_color(theme::fg_muted())
+                        .child(SharedString::from(eyebrow.to_uppercase())),
+                )
+                .child(
+                    div()
+                        .mt(px(4.0))
+                        .font_family(theme::FONT_DISPLAY)
+                        .font_weight(theme::weight_regular())
+                        .text_size(px(24.0))
+                        .line_height(px(27.6))
+                        .text_color(theme::fg())
+                        .whitespace_normal()
+                        .child(SharedString::from(title)),
+                ),
         )
-        .child(close_icon_button(close_id, close_label, close_action, 28.0))
+        .child(modal_close_button(close_id, close_label, close_action))
         .into_any_element()
 }
 
-fn close_icon_button(
-    id: impl Into<SharedString>,
-    label: String,
-    action: WindowAction,
-    size: f32,
-) -> AnyElement {
+fn modal_close_button(id: String, label: String, action: WindowAction) -> AnyElement {
     div()
-        .id(id.into())
+        .id(id)
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(size))
+        .size(px(30.0))
+        .mt(px(-4.0))
+        .mr(px(-6.0))
         .rounded(theme::r_sm())
         .text_color(theme::fg_muted())
         .cursor_pointer()
@@ -1046,20 +1027,274 @@ fn close_icon_button(
             svg()
                 .data(ICON_CLOSE)
                 .flex_none()
-                .size(px(if size >= 30.0 { 16.0 } else { 15.0 }))
+                .size(px(15.0))
                 .text_color(theme::fg_muted()),
         )
         .into_any_element()
 }
 
-fn secondary_button(id: SharedString, label: String, action: WindowAction) -> AnyElement {
+fn modal_body_shell(id: impl Into<SharedString>, content: AnyElement) -> AnyElement {
+    div()
+        .id(id.into())
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .overflow_y_scroll()
+        .child(content)
+        .into_any_element()
+}
+
+fn modal_footer(children: Vec<AnyElement>) -> AnyElement {
+    let mut footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(10.0))
+        .w_full()
+        .flex_none()
+        .px(px(24.0))
+        .py(px(14.0))
+        .border_t_1()
+        .border_color(theme::line())
+        .bg(rgba(0x00000024));
+    for child in children {
+        footer = footer.child(child);
+    }
+    footer.into_any_element()
+}
+
+fn confirmation_body(parts: &HistoryDialogParts) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .px(px(24.0))
+        .pt(px(12.0))
+        .pb(px(20.0))
+        .child(body_paragraph(&parts.body))
+        .child(modal_callout(&parts.callout))
+        .into_any_element()
+}
+
+fn body_paragraph(spans: &[HistoryDialogSpan]) -> AnyElement {
+    let mut full = String::new();
+    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    for span in spans {
+        match span {
+            HistoryDialogSpan::Text(text) => full.push_str(text),
+            HistoryDialogSpan::Strong(text) => {
+                let start = full.len();
+                full.push_str(text);
+                highlights.push((
+                    start..full.len(),
+                    HighlightStyle {
+                        color: Some(theme::fg().into()),
+                        font_weight: Some(theme::weight_medium()),
+                        ..HighlightStyle::default()
+                    },
+                ));
+            }
+        }
+    }
+    div()
+        .text_size(theme::text_sm())
+        .line_height(px(21.0))
+        .text_color(theme::fg_muted())
+        .whitespace_normal()
+        .child(StyledText::new(SharedString::from(full)).with_highlights(highlights))
+        .into_any_element()
+}
+
+fn callout_frame(content: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.0))
+        .mt(px(16.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .rounded(theme::r_md())
+        .bg(theme::surface())
+        .border_1()
+        .border_color(theme::line())
+        .child(
+            svg()
+                .data(ICON_ARCHIVE)
+                .flex_none()
+                .size(px(15.0))
+                .mt(px(1.0))
+                .text_color(theme::fg_muted()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(content),
+        )
+        .into_any_element()
+}
+
+fn modal_callout(text: &str) -> AnyElement {
+    callout_frame(
+        div()
+            .text_size(px(12.0))
+            .line_height(px(18.0))
+            .text_color(theme::fg_muted())
+            .whitespace_normal()
+            .child(SharedString::from(text.to_string()))
+            .into_any_element(),
+    )
+}
+
+fn empty_backups_callout(title: String, body: String) -> AnyElement {
+    callout_frame(
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(
+                div()
+                    .text_size(theme::text_sm())
+                    .font_weight(theme::weight_medium())
+                    .text_color(theme::fg())
+                    .child(SharedString::from(title)),
+            )
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .text_size(px(12.0))
+                    .line_height(px(18.6))
+                    .text_color(theme::fg_muted())
+                    .whitespace_normal()
+                    .child(SharedString::from(body)),
+            )
+            .into_any_element(),
+    )
+}
+
+fn manager_body(state: &HistoryState, t: &Translate, actions: &HistoryActions) -> AnyElement {
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .px(px(24.0))
+        .pt(px(12.0))
+        .pb(px(20.0));
+
+    if state.backups.is_empty() {
+        if let Some(notice) = state.notice.as_ref() {
+            content = content.child(notice_banner(notice, t));
+        }
+        return content
+            .child(empty_backups_callout(
+                t.get("history.backups.emptyTitle"),
+                t.get("history.backups.emptyBody"),
+            ))
+            .into_any_element();
+    }
+
+    content = content.child(
+        div()
+            .text_size(theme::text_sm())
+            .line_height(px(21.0))
+            .text_color(theme::fg_muted())
+            .whitespace_normal()
+            .child(SharedString::from(t.get("history.backups.subtitle"))),
+    );
+    if let Some(notice) = state.notice.as_ref() {
+        content = content.child(notice_banner(notice, t));
+    }
+
+    let total = state.backups.len();
+    let mut list = div()
+        .id("history-backup-list")
+        .flex()
+        .flex_col()
+        .w_full()
+        .mt(px(16.0))
+        .border_t_1()
+        .border_color(theme::line());
+    for (index, backup) in state.backups.iter().enumerate() {
+        let restore = actions.ask_restore.clone();
+        let delete = actions.ask_delete.clone();
+        let restore_id = backup.id.clone();
+        let delete_id = backup.id.clone();
+        let restore_click: WindowAction =
+            Rc::new(move |window, cx| restore(restore_id.clone(), window, cx));
+        let delete_click: WindowAction =
+            Rc::new(move |window, cx| delete(delete_id.clone(), window, cx));
+        let last = index + 1 == total;
+        let row = div()
+            .id(SharedString::from(format!("history-backup-{}", backup.id)))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(16.0))
+            .w_full()
+            .py(px(14.0))
+            .when(!last, |row| row.border_b_1().border_color(theme::line()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .text_size(theme::text_sm())
+                            .line_height(px(18.0))
+                            .font_weight(theme::weight_medium())
+                            .text_color(theme::fg())
+                            .child(SharedString::from(format_history_backup_date(
+                                backup.created_at,
+                                t,
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .text_size(theme::text_xs())
+                            .line_height(px(16.0))
+                            .text_color(theme::fg_muted())
+                            .child(SharedString::from(format_history_backup_counts(backup, t))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .flex_none()
+                    .child(neutral_button(
+                        SharedString::from(format!("history-backup-restore-{}", backup.id)),
+                        t.get("history.backups.restore"),
+                        restore_click,
+                    ))
+                    .child(quiet_danger_button(
+                        SharedString::from(format!("history-backup-delete-{}", backup.id)),
+                        t.get("history.backups.delete"),
+                        delete_click,
+                    )),
+            );
+        list = list.child(row);
+    }
+    content.child(list).into_any_element()
+}
+
+fn neutral_button(id: SharedString, label: String, action: WindowAction) -> AnyElement {
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .h(px(32.0))
-        .px(px(12.0))
+        .h(px(36.0))
+        .px(px(16.0))
         .border_1()
         .border_color(theme::line())
         .rounded(theme::r_sm())
@@ -1080,45 +1315,29 @@ fn secondary_button(id: SharedString, label: String, action: WindowAction) -> An
         .into_any_element()
 }
 
-fn cancel_button(id: SharedString, label: String, action: WindowAction) -> AnyElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(32.0))
-        .px(px(12.0))
-        .border_1()
-        .border_color(theme::line_focus())
-        .rounded(theme::r_sm())
-        .bg(theme::surface())
-        .text_size(theme::text_sm())
-        .font_weight(theme::weight_medium())
-        .text_color(theme::fg())
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_2()))
-        .aria_label(SharedString::from(label.clone()))
-        .on_click(move |_event, window, cx| action(window, cx))
-        .child(SharedString::from(label))
-        .into_any_element()
-}
-
 fn quiet_danger_button(id: SharedString, label: String, action: WindowAction) -> AnyElement {
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .h(px(32.0))
-        .px(px(12.0))
+        .h(px(36.0))
+        .px(px(14.0))
+        .border_1()
+        .border_color(theme::danger().alpha(0.0))
         .rounded(theme::r_sm())
+        // Explicitly transparent idle background so the danger label stays visible.
+        .bg(theme::danger().alpha(0.0))
         .text_size(theme::text_sm())
         .font_weight(theme::weight_medium())
         .text_color(theme::danger())
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|style| style.bg(theme::danger().alpha(0.12)))
+        .hover(|style| {
+            style
+                .bg(theme::danger().alpha(0.12))
+                .border_color(theme::danger().alpha(0.0))
+        })
         .aria_label(SharedString::from(label.clone()))
         .on_click(move |_event, window, cx| action(window, cx))
         .child(SharedString::from(label))
@@ -1131,22 +1350,18 @@ fn danger_button(id: SharedString, label: String, action: WindowAction) -> AnyEl
         .flex()
         .items_center()
         .justify_center()
-        .h(px(32.0))
-        .px(px(12.0))
+        .h(px(36.0))
+        .px(px(16.0))
         .border_1()
-        .border_color(theme::danger().alpha(0.30))
+        .border_color(theme::danger())
         .rounded(theme::r_sm())
-        .bg(theme::danger().alpha(0.12))
+        .bg(theme::danger())
         .text_size(theme::text_sm())
-        .font_weight(theme::weight_medium())
-        .text_color(theme::danger())
+        .font_weight(theme::weight_semibold())
+        .text_color(theme::fg_on_loud())
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|style| {
-            style
-                .bg(theme::danger().alpha(0.20))
-                .border_color(theme::danger().alpha(0.45))
-        })
+        .hover(|style| style.opacity(0.92))
         .aria_label(SharedString::from(label.clone()))
         .on_click(move |_event, window, cx| action(window, cx))
         .child(SharedString::from(label))
@@ -1159,8 +1374,8 @@ fn primary_button(id: SharedString, label: String, action: WindowAction) -> AnyE
         .flex()
         .items_center()
         .justify_center()
-        .h(px(32.0))
-        .px(px(12.0))
+        .h(px(36.0))
+        .px(px(16.0))
         .border_1()
         .border_color(theme::fg())
         .rounded(theme::r_sm())
@@ -1619,6 +1834,7 @@ fn day_panel(
     history: &History,
     today: LocalDate,
     selected: LocalDate,
+    expanded_pages: Option<i64>,
     entries: &[LibraryEntry],
     wide: bool,
     covers: &CoverCache,
@@ -1707,7 +1923,15 @@ fn day_panel(
                 continue;
             };
             list = list.child(day_entry_row(
-                document, index, entry, selected, wide, covers, t,
+                document,
+                index,
+                entry,
+                selected,
+                expanded_pages == Some(entry.doc_id),
+                wide,
+                covers,
+                t,
+                actions,
             ));
         }
         panel = panel.child(list);
@@ -1716,21 +1940,24 @@ fn day_panel(
     panel.into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn day_entry_row(
     document: &LibraryEntry,
     index: usize,
     entry: &DayEntry,
     date: LocalDate,
+    expanded: bool,
     wide: bool,
     covers: &CoverCache,
     t: &Translate,
+    actions: &HistoryActions,
 ) -> AnyElement {
     let title = display_title(document).to_string();
-    let meta = match entry.kind {
-        DayEntryKind::Native { pages } => div()
+    let meta = match &entry.kind {
+        DayEntryKind::Native { pages, .. } => div()
             .text_size(theme::text_xs())
             .text_color(theme::fg_muted())
-            .child(SharedString::from(format_entry_meta(date, pages, t))),
+            .child(SharedString::from(format_entry_meta(date, *pages, t))),
         DayEntryKind::External => div()
             .flex()
             .flex_row()
@@ -1748,16 +1975,33 @@ fn day_entry_row(
             )
             .child(SharedString::from(t.get("history.readElsewhere"))),
     };
+    let native_pages = match &entry.kind {
+        DayEntryKind::Native {
+            pages,
+            page_numbers,
+        } if *pages > 0 => Some((*pages, page_numbers.as_slice())),
+        _ => None,
+    };
 
-    div()
+    let row_id = format!(
+        "history-entry-{}-{}-{}-{}",
+        date.year, date.month, date.day, entry.doc_id
+    );
+    let mut row = div()
+        .id(SharedString::from(row_id))
         .flex()
         .flex_row()
         .items_center()
         .gap(px(12.0))
-        .w_full()
-        .py(px(if wide { 12.0 } else { 11.0 }))
-        .border_b_1()
-        .border_color(theme::line())
+        .w_full();
+    if native_pages.is_some() {
+        let toggle = actions.toggle_pages.clone();
+        let doc_id = entry.doc_id;
+        row = row
+            .cursor_pointer()
+            .on_click(move |_event, window, cx| toggle(doc_id, window, cx));
+    }
+    row = row
         .child(entry_thumb(
             document,
             index,
@@ -1769,6 +2013,7 @@ fn day_entry_row(
             div()
                 .flex()
                 .flex_col()
+                .flex_1()
                 .gap(px(2.0))
                 .min_w(px(0.0))
                 .child(
@@ -1780,8 +2025,195 @@ fn day_entry_row(
                         .child(SharedString::from(title)),
                 )
                 .child(meta),
-        )
+        );
+    if native_pages.is_some() {
+        row = row.child(pages_toggle(date, entry.doc_id, expanded, t, actions));
+    }
+
+    let mut wrapper = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .py(px(if wide { 12.0 } else { 11.0 }))
+        .border_b_1()
+        .border_color(theme::line())
+        .child(row);
+
+    if let Some((pages, page_numbers)) = native_pages {
+        if expanded {
+            let ranges = page_ranges(page_numbers);
+            let label = format_pages_read_label(pages, t).to_uppercase();
+            let aria = format_page_ranges_aria(pages, &ranges, t);
+            let mut chips = div()
+                .id(SharedString::from(format!(
+                    "history-pages-ranges-{}",
+                    entry.doc_id
+                )))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(5.0))
+                .mt(px(7.0))
+                .aria_label(SharedString::from(aria));
+            for range in &ranges {
+                chips = chips.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(theme::r_xs())
+                        .bg(theme::surface_2())
+                        .border_1()
+                        .border_color(theme::line())
+                        .text_size(theme::text_xs())
+                        .text_color(theme::fg())
+                        .whitespace_nowrap()
+                        .child(SharedString::from(format_page_range(range))),
+                );
+            }
+            wrapper = wrapper.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "history-pages-{}",
+                        entry.doc_id
+                    )))
+                    .flex()
+                    .flex_col()
+                    .mt(px(9.0))
+                    .ml(px(40.0))
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(theme::r_sm())
+                    .border_1()
+                    .border_color(theme::line())
+                    .bg(theme::surface())
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .font_weight(theme::weight_medium())
+                            .text_color(theme::fg_muted())
+                            .child(SharedString::from(label)),
+                    )
+                    .child(chips),
+            );
+        }
+    }
+
+    wrapper.into_any_element()
+}
+
+fn pages_toggle(
+    date: LocalDate,
+    doc_id: i64,
+    expanded: bool,
+    t: &Translate,
+    actions: &HistoryActions,
+) -> AnyElement {
+    let label = t.get(if expanded {
+        "history.pagesHide"
+    } else {
+        "history.pagesShow"
+    });
+    let color = if expanded {
+        theme::fg()
+    } else {
+        theme::fg_muted()
+    };
+    let mut chevron = svg()
+        .data(ICON_CHEVRON)
+        .flex_none()
+        .size(px(13.0))
+        .text_color(color);
+    if expanded {
+        chevron = chevron.with_transformation(gpui::Transformation::rotate(gpui::radians(
+            std::f32::consts::PI,
+        )));
+    }
+    let action = actions.toggle_pages.clone();
+    let id = format!(
+        "history-pages-toggle-{}-{}-{}-{}",
+        date.year, date.month, date.day, doc_id
+    );
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .ml_auto()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(6.0))
+        .py(px(4.0))
+        .rounded(theme::r_xs())
+        .border_1()
+        .border_color(theme::line_focus().alpha(0.0))
+        .text_size(theme::text_xs())
+        .text_color(color)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .role(gpui::Role::Button)
+        .focusable()
+        .focus_visible(|style| style.border_color(theme::line_focus()))
+        .aria_label(SharedString::from(label.clone()))
+        .aria_expanded(expanded)
+        .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
+        .on_click(move |_event, window, cx| {
+            cx.stop_propagation();
+            action(doc_id, window, cx);
+        })
+        .child(SharedString::from(label))
+        .child(chevron)
         .into_any_element()
+}
+
+fn format_page_range(range: &RangeInclusive<u32>) -> String {
+    if range.start() == range.end() {
+        range.start().to_string()
+    } else {
+        format!("{}–{}", range.start(), range.end())
+    }
+}
+
+fn format_page_range_aria(range: &RangeInclusive<u32>, t: &Translate) -> String {
+    if range.start() == range.end() {
+        range.start().to_string()
+    } else {
+        let from = range.start().to_string();
+        let to = range.end().to_string();
+        t.with("history.pagesRangeAria", &[("from", &from), ("to", &to)])
+    }
+}
+
+fn format_page_ranges_aria(pages: u32, ranges: &[RangeInclusive<u32>], t: &Translate) -> String {
+    let parts: Vec<String> = ranges
+        .iter()
+        .map(|range| format_page_range_aria(range, t))
+        .collect();
+    let ranges_text = match parts.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [head @ .., last] => {
+            let and = t.get("history.pagesAnd");
+            format!("{} {} {}", head.join(", "), and, last)
+        }
+    };
+    let key = if pages == 1 {
+        "history.pageRangesAria"
+    } else {
+        "history.pagesRangesAria"
+    };
+    t.with(key, &[("ranges", &ranges_text)])
+}
+
+fn format_pages_read_label(pages: u32, t: &Translate) -> String {
+    let count = pages.to_string();
+    let key = if pages == 1 {
+        "history.pageRead"
+    } else {
+        "history.pagesRead"
+    };
+    t.with(key, &[("count", &count)])
 }
 
 fn entry_thumb(
@@ -2051,6 +2483,72 @@ mod tests {
     }
 
     #[test]
+    fn expanding_pages_keeps_one_entry_open_and_collapses_on_selection_open_or_refresh() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let mut state = HistoryState::new();
+        assert_eq!(state.expanded_pages, None);
+        state.toggle_pages(10);
+        assert_eq!(state.expanded_pages, Some(10));
+        state.toggle_pages(10);
+        assert_eq!(state.expanded_pages, None);
+
+        state.toggle_pages(10);
+        state.toggle_pages(20);
+        assert_eq!(state.expanded_pages, Some(20));
+
+        state.select(LocalDate {
+            year: 2026,
+            month: 2,
+            day: 3,
+        });
+        assert_eq!(state.expanded_pages, None);
+
+        state.toggle_pages(10);
+        state.open(Some(&store), 1_782_000_000);
+        assert_eq!(state.expanded_pages, None);
+
+        state.toggle_pages(10);
+        state.refresh(Some(&store), 1_782_000_100);
+        assert_eq!(state.expanded_pages, None);
+    }
+
+    #[test]
+    fn page_range_chips_and_accessible_lists_follow_the_approved_wording() {
+        let es = mirk_i18n::Locale::Es.translate();
+        let en = mirk_i18n::Locale::En.translate();
+        let ranges = [12..=21, 24..=27, 30..=31];
+        let chips: Vec<String> = ranges.iter().map(format_page_range).collect();
+        assert_eq!(chips, vec!["12–21", "24–27", "30–31"]);
+        assert_eq!(format_page_range(&(5..=5)), "5");
+
+        assert_eq!(format_pages_read_label(16, &es), "Páginas leídas · 16");
+        assert_eq!(
+            format_pages_read_label(16, &es).to_uppercase(),
+            "PÁGINAS LEÍDAS · 16"
+        );
+        assert_eq!(format_pages_read_label(1, &es), "Página leída · 1");
+        assert_eq!(format_pages_read_label(16, &en), "Pages read · 16");
+        assert_eq!(format_pages_read_label(1, &en), "Page read · 1");
+
+        assert_eq!(
+            format_page_ranges_aria(16, &ranges, &es),
+            "Páginas 12 a 21, 24 a 27 y 30 a 31"
+        );
+        assert_eq!(
+            format_page_ranges_aria(16, &ranges, &en),
+            "Pages 12 to 21, 24 to 27 and 30 to 31"
+        );
+        assert_eq!(
+            format_page_ranges_aria(1, std::slice::from_ref(&(5..=5)), &es),
+            "Página 5"
+        );
+        assert_eq!(
+            format_page_ranges_aria(2, &[1..=1, 3..=3], &es),
+            "Páginas 1 y 3"
+        );
+    }
+
+    #[test]
     fn refreshing_after_an_action_keeps_the_selected_day_in_the_same_year() {
         let store = Store::open_in_memory().expect("in-memory store");
         let mut state = HistoryState::new();
@@ -2063,5 +2561,66 @@ mod tests {
         state.select(chosen);
         state.refresh(Some(&store), 1_782_000_100);
         assert_eq!(state.selected, chosen);
+    }
+
+    #[test]
+    fn svg_icon_constants_are_literal_svg_without_escaped_quotes() {
+        for (name, bytes) in [
+            ("THUMB_CUT", THUMB_CUT),
+            ("ICON_DOTS", ICON_DOTS),
+            ("ICON_CHEVRON", ICON_CHEVRON),
+            ("ICON_ARCHIVE", ICON_ARCHIVE),
+            ("ICON_TRASH", ICON_TRASH),
+            ("ICON_CLOSE", ICON_CLOSE),
+            ("ICON_CHECK", ICON_CHECK),
+            ("ICON_ALERT", ICON_ALERT),
+        ] {
+            let text = std::str::from_utf8(bytes)
+                .unwrap_or_else(|_| panic!("{name} is not UTF-8"))
+                .trim();
+            assert!(
+                text.starts_with("<svg"),
+                "{name} does not start with <svg: {text}"
+            );
+            assert!(
+                text.ends_with("</svg>"),
+                "{name} does not end with </svg>: {text}"
+            );
+            assert!(
+                !text.contains("\\\""),
+                "{name} carries escaped quotes: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_modal_picks_its_badge_and_width() {
+        let info = backup("info", 100);
+        assert_eq!(modal_badge(&HistoryModal::Manager), ModalBadge::Info);
+        assert_eq!(
+            modal_badge(&HistoryModal::RestoreConfirm(info.clone())),
+            ModalBadge::Info
+        );
+        assert_eq!(modal_badge(&HistoryModal::ClearConfirm), ModalBadge::Danger);
+        assert_eq!(
+            modal_badge(&HistoryModal::DeleteConfirm(info)),
+            ModalBadge::Danger
+        );
+        assert_eq!(
+            modal_max_width(&HistoryModal::Manager),
+            MANAGER_MODAL_MAX_WIDTH
+        );
+        assert_eq!(
+            modal_max_width(&HistoryModal::ClearConfirm),
+            CONFIRM_MODAL_MAX_WIDTH
+        );
+        assert_eq!(
+            modal_max_width(&HistoryModal::RestoreConfirm(backup("r", 1))),
+            CONFIRM_MODAL_MAX_WIDTH
+        );
+        assert_eq!(
+            modal_max_width(&HistoryModal::DeleteConfirm(backup("d", 1))),
+            CONFIRM_MODAL_MAX_WIDTH
+        );
     }
 }

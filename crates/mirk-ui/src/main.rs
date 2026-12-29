@@ -1632,8 +1632,17 @@ impl Shell {
         };
 
         // The screen's own side and bottom padding follows the V2 board (24 px windowed, 48 px
-        // maximized) and the 44 px top row already sits above this scroller.
+        // maximized) and the 44 px top row already sits above this scroller. Ajustes brings its own
+        // inner top padding; the other screens use a smaller distance of their own so every title
+        // sits comfortably below the top bar without matching Ajustes.
         let padding = px(screen_padding(self.state.window_layout) as f32);
+        let top_padding = if self.state.view == View::Screen(Screen::Settings) {
+            8.0
+        } else if self.state.window_layout == WindowLayout::Auto {
+            24.0
+        } else {
+            12.0
+        };
         div()
             .id("screen-scroller")
             .flex()
@@ -1643,7 +1652,7 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.screen_scroller)
-            .pt(px(8.0))
+            .pt(px(top_padding))
             .pb(padding)
             .pl(padding)
             .pr(padding)
@@ -2398,6 +2407,16 @@ fn history_actions(weak: &WeakEntity<Shell>) -> history_screen::HistoryActions {
             move |date: LocalDate, _window: &mut Window, cx: &mut App| {
                 weak.update(cx, |shell, cx| {
                     shell.history.select(date);
+                    cx.notify();
+                })
+                .ok();
+            }
+        }),
+        toggle_pages: Rc::new({
+            let weak = weak.clone();
+            move |doc_id: i64, _window: &mut Window, cx: &mut App| {
+                weak.update(cx, |shell, cx| {
+                    shell.history.toggle_pages(doc_id);
                     cx.notify();
                 })
                 .ok();
@@ -3393,6 +3412,7 @@ impl Render for Shell {
                 t,
                 focus: &self.history_modal_focus,
                 actions: &actions,
+                viewport_height: window.viewport_size().height.to_f64() as f32,
             }) {
                 root = root.child(modal);
             }

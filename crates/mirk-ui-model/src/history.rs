@@ -5,6 +5,7 @@
 //! wins external merge, the day log and the Monday-first calendar-year grid.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use mirk_i18n::Translate;
 use mirk_store::{StoredExternalReading, StoredPageVisit};
@@ -176,9 +177,13 @@ pub struct WeekColumn {
 }
 
 /// What a day-log entry represents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DayEntryKind {
-    Native { pages: u32 },
+    Native {
+        pages: u32,
+        /// Counted pages as sorted, distinct 1-based page numbers.
+        page_numbers: Vec<u32>,
+    },
     External,
 }
 
@@ -191,15 +196,45 @@ pub struct DayEntry {
 
 impl DayEntry {
     pub fn is_external(&self) -> bool {
-        matches!(self.kind, DayEntryKind::External)
+        matches!(&self.kind, DayEntryKind::External)
     }
 
     pub fn pages(&self) -> Option<u32> {
-        match self.kind {
-            DayEntryKind::Native { pages } => Some(pages),
+        match &self.kind {
+            DayEntryKind::Native { pages, .. } => Some(*pages),
             DayEntryKind::External => None,
         }
     }
+
+    /// Counted pages for a native entry, sorted and distinct (1-based); empty for external ones.
+    pub fn page_numbers(&self) -> &[u32] {
+        match &self.kind {
+            DayEntryKind::Native { page_numbers, .. } => page_numbers,
+            DayEntryKind::External => &[],
+        }
+    }
+}
+
+/// Collapses 1-based page numbers into contiguous inclusive ranges.
+///
+/// The result is sorted and distinct even if the input is not.
+pub fn page_ranges(page_numbers: &[u32]) -> Vec<RangeInclusive<u32>> {
+    let mut sorted = page_numbers.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut ranges: Vec<RangeInclusive<u32>> = Vec::new();
+    for page in sorted {
+        if let Some(last) = ranges.last_mut() {
+            if page <= last.end().saturating_add(1) {
+                if page > *last.end() {
+                    *last = *last.start()..=page;
+                }
+                continue;
+            }
+        }
+        ranges.push(page..=page);
+    }
+    ranges
 }
 
 /// One local day's log totals and ordered entries.
@@ -244,6 +279,7 @@ impl History {
 struct PageAggregate {
     visible_ms: i64,
     required_ms: i64,
+    latest: (i64, i64),
 }
 
 #[derive(Default)]
@@ -267,11 +303,13 @@ impl DayAggregate {
 
         for (doc_id, document) in self.documents {
             let mut pages = 0u32;
+            let mut page_numbers = Vec::new();
             let mut time_ms = 0i64;
-            for page in document.pages.values() {
-                if page.visible_ms >= page.required_ms {
+            for (&page, aggregate) in &document.pages {
+                if aggregate.visible_ms >= aggregate.required_ms {
                     pages += 1;
-                    time_ms += page.visible_ms;
+                    page_numbers.push(page + 1);
+                    time_ms += aggregate.visible_ms;
                 }
             }
             if pages == 0 {
@@ -284,7 +322,10 @@ impl DayAggregate {
                 document.latest_visit.unwrap_or(i64::MIN),
                 DayEntry {
                     doc_id,
-                    kind: DayEntryKind::Native { pages },
+                    kind: DayEntryKind::Native {
+                        pages,
+                        page_numbers,
+                    },
                 },
             ));
         }
@@ -341,12 +382,17 @@ pub fn build_history(
         let day = aggregates.entry(date).or_default();
         let document = day.documents.entry(visit.doc_id).or_default();
         let required_ms = stored.required_ms.unwrap_or(PAGE_REQUIRED_FALLBACK_MS);
+        let latest = (visit.observed_at, stored.id);
         let page = document.pages.entry(visit.page).or_insert(PageAggregate {
             visible_ms: 0,
             required_ms,
+            latest,
         });
         page.visible_ms += visit.visible_ms;
-        page.required_ms = page.required_ms.max(required_ms);
+        if latest > page.latest {
+            page.latest = latest;
+            page.required_ms = required_ms;
+        }
         document.latest_visit = Some(
             document
                 .latest_visit
@@ -834,7 +880,7 @@ mod tests {
     }
 
     #[test]
-    fn revisits_count_when_their_sum_reaches_the_maximum_requirement() {
+    fn revisits_use_the_latest_requirement_while_summing_time() {
         let zone = FixedZone(0);
         let base = utc(2024, 4, 10, 10, 0, 0);
         let visits = [
@@ -843,16 +889,31 @@ mod tests {
             visit_with_required(3, 2, 0, base + 2, 900, Some(1_000)),
             visit_with_required(4, 2, 0, base + 3, 1_100, Some(2_000)),
             visit_with_required(5, 3, 0, base + 4, 1_500, Some(1_000)),
-            visit_with_required(6, 3, 0, base + 5, 1_500, Some(3_000)),
+            visit_with_required(6, 3, 0, base + 5, 1_400, Some(3_000)),
         ];
         let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
         let log = history.day_log(date(2024, 4, 10));
         assert_eq!(log.pages, 2);
-        assert_eq!(log.time_ms, 5_000);
+        assert_eq!(log.time_ms, 3_600);
         let ids: Vec<i64> = log.entries.iter().map(|entry| entry.doc_id).collect();
-        assert!(!ids.contains(&1));
+        assert!(ids.contains(&1));
         assert!(ids.contains(&2));
-        assert!(ids.contains(&3));
+        assert!(!ids.contains(&3));
+    }
+
+    #[test]
+    fn a_new_visit_with_a_lower_requirement_replaces_an_older_threshold() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit_with_required(1, 1, 0, base, 40_000, Some(68_880)),
+            visit_with_required(2, 1, 0, base + 1, 1_000, Some(28_700)),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 1);
+        assert_eq!(log.time_ms, 41_000);
+        assert_eq!(log.entries.len(), 1);
     }
 
     #[test]
@@ -952,6 +1013,68 @@ mod tests {
         let day_cell = cell(&history, date(2024, 4, 10));
         assert_eq!(day_cell.pages, 3);
         assert_eq!(day_cell.level, 1);
+    }
+
+    #[test]
+    fn page_ranges_keep_a_single_page_as_its_own_range() {
+        assert_eq!(page_ranges(&[5]), vec![5..=5]);
+    }
+
+    #[test]
+    fn page_ranges_merge_a_contiguous_run() {
+        let pages: Vec<u32> = (12..=21).collect();
+        assert_eq!(page_ranges(&pages), vec![12..=21]);
+    }
+
+    #[test]
+    fn page_ranges_split_disjoint_runs() {
+        let pages: Vec<u32> = [12..=21, 24..=27, 30..=31].into_iter().flatten().collect();
+        assert_eq!(page_ranges(&pages), vec![12..=21, 24..=27, 30..=31]);
+    }
+
+    #[test]
+    fn empty_and_external_entries_have_no_page_numbers_or_ranges() {
+        assert!(page_ranges(&[]).is_empty());
+        let entry = DayEntry {
+            doc_id: 7,
+            kind: DayEntryKind::External,
+        };
+        assert_eq!(entry.pages(), None);
+        assert!(entry.page_numbers().is_empty());
+        assert!(page_ranges(entry.page_numbers()).is_empty());
+    }
+
+    #[test]
+    fn day_entry_page_numbers_match_count_are_sorted_and_skip_uncounted_pages() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [
+            visit(1, 1, 4, base, 1_000),
+            visit(2, 1, 0, base + 1, 1_000),
+            visit(3, 1, 2, base + 2, 1_000),
+            visit(4, 1, 1, base + 3, 999),
+            visit(5, 1, 4, base + 4, 500),
+        ];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.pages, 3);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].pages(), Some(3));
+        assert_eq!(log.entries[0].page_numbers(), &[1, 3, 5]);
+        assert_eq!(
+            log.entries[0].page_numbers().len(),
+            log.entries[0].pages().unwrap() as usize
+        );
+    }
+
+    #[test]
+    fn day_entry_page_numbers_convert_stored_zero_based_pages_to_one_based() {
+        let zone = FixedZone(0);
+        let base = utc(2024, 4, 10, 10, 0, 0);
+        let visits = [visit(1, 1, 0, base, 1_000), visit(2, 1, 2, base + 1, 1_000)];
+        let history = build_history(2024, date(2024, 12, 31), &visits, &[], &zone);
+        let log = history.day_log(date(2024, 4, 10));
+        assert_eq!(log.entries[0].page_numbers(), &[1, 3]);
     }
 
     #[test]
@@ -1304,7 +1427,10 @@ mod tests {
             time_ms: 45 * 60_000,
             entries: vec![DayEntry {
                 doc_id: 1,
-                kind: DayEntryKind::Native { pages: 23 },
+                kind: DayEntryKind::Native {
+                    pages: 23,
+                    page_numbers: vec![12, 13],
+                },
             }],
         };
         assert_eq!(format_day_stat(&read_log, &es), "23 páginas · 45 min");

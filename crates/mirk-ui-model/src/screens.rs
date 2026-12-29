@@ -423,35 +423,69 @@ fn count_label(count: usize, one_key: &str, many_key: &str, t: &Translate) -> St
     }
 }
 
+/// One styled run of a confirmation dialog's body.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum HistoryDialogSpan {
+    Text(String),
+    Strong(String),
+}
+
 /// The copy of one history confirmation dialog.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct HistoryDialogParts {
+    pub eyebrow: String,
     pub title: String,
-    pub body: String,
-    pub hint: Option<String>,
+    pub body: Vec<HistoryDialogSpan>,
+    pub callout: String,
+}
+
+fn dialog_body_with_strong_date(
+    key: &str,
+    backup_date: &str,
+    t: &Translate,
+) -> Vec<HistoryDialogSpan> {
+    let full = t.with(key, &[("date", backup_date)]);
+    if backup_date.is_empty() {
+        return vec![HistoryDialogSpan::Text(full)];
+    }
+    let Some((before, after)) = full.split_once(backup_date) else {
+        return vec![HistoryDialogSpan::Text(full)];
+    };
+    let mut spans = Vec::new();
+    if !before.is_empty() {
+        spans.push(HistoryDialogSpan::Text(before.to_string()));
+    }
+    spans.push(HistoryDialogSpan::Strong(backup_date.to_string()));
+    if !after.is_empty() {
+        spans.push(HistoryDialogSpan::Text(after.to_string()));
+    }
+    spans
 }
 
 pub fn clear_dialog_parts(t: &Translate) -> HistoryDialogParts {
     HistoryDialogParts {
+        eyebrow: t.get("history.heading"),
         title: t.get("history.clear.title"),
-        body: t.get("history.clear.body"),
-        hint: Some(t.get("history.clear.hint")),
+        body: vec![HistoryDialogSpan::Text(t.get("history.clear.body"))],
+        callout: t.get("history.clear.callout"),
     }
 }
 
 pub fn restore_dialog_parts(backup_date: &str, t: &Translate) -> HistoryDialogParts {
     HistoryDialogParts {
+        eyebrow: t.get("history.heading"),
         title: t.get("history.restore.title"),
-        body: t.with("history.restore.body", &[("date", backup_date)]),
-        hint: None,
+        body: dialog_body_with_strong_date("history.restore.body", backup_date, t),
+        callout: t.get("history.restore.callout"),
     }
 }
 
 pub fn delete_dialog_parts(backup_date: &str, t: &Translate) -> HistoryDialogParts {
     HistoryDialogParts {
+        eyebrow: t.get("history.eyebrow.copies"),
         title: t.get("history.delete.title"),
-        body: t.with("history.delete.body", &[("date", backup_date)]),
-        hint: None,
+        body: dialog_body_with_strong_date("history.delete.body", backup_date, t),
+        callout: t.get("history.delete.callout"),
     }
 }
 
@@ -584,31 +618,97 @@ mod tests {
         );
     }
 
+    fn text(value: &str) -> HistoryDialogSpan {
+        HistoryDialogSpan::Text(value.to_string())
+    }
+
+    fn strong(value: &str) -> HistoryDialogSpan {
+        HistoryDialogSpan::Strong(value.to_string())
+    }
+
     #[test]
     fn confirmation_copy_matches_the_approved_boards() {
         let es = spanish();
         let en = english();
         let clear = clear_dialog_parts(&es);
+        assert_eq!(clear.eyebrow, "Historial");
         assert_eq!(clear.title, "¿Limpiar el historial?");
         assert_eq!(
             clear.body,
-            "Se guarda una copia automática antes de borrar las páginas, el tiempo y las lecturas externas de todos los años. Las posiciones de lectura, la biblioteca y los ajustes no cambian."
+            vec![text(
+                "Se borran las páginas, el tiempo y las lecturas externas de todos los años. Las posiciones de lectura, la biblioteca y los ajustes no cambian."
+            )]
         );
-        assert_eq!(clear.hint.as_deref(), Some("La copia queda en Copias"));
+        assert_eq!(
+            clear.callout,
+            "Antes de limpiar se guarda una copia automática. Queda disponible en Copias."
+        );
 
         let restore = restore_dialog_parts("21 dic 2026 · 18:02", &es);
+        assert_eq!(restore.eyebrow, "Historial");
         assert_eq!(restore.title, "¿Restaurar esta copia?");
         assert_eq!(
             restore.body,
-            "El historial actual se reemplaza por la copia del 21 dic 2026 · 18:02. Antes de restaurar se guarda una copia automática del historial actual. Los documentos que ya no estén en la biblioteca se omiten."
+            vec![
+                text("Las lecturas de la copia del "),
+                strong("21 dic 2026 · 18:02"),
+                text(" se suman al historial actual. No se borra ninguna lectura existente."),
+            ]
         );
-        assert_eq!(restore.hint, None);
+        assert_eq!(
+            restore.callout,
+            "Los documentos que ya no estén en la biblioteca se omiten. La copia queda disponible en Copias."
+        );
+        let restore_en = restore_dialog_parts("Dec 21, 2026 · 18:02", &en);
+        assert_eq!(
+            restore_en.body,
+            vec![
+                text("The readings in the backup from "),
+                strong("Dec 21, 2026 · 18:02"),
+                text(" are added to the current history. No existing reading is deleted."),
+            ]
+        );
+        assert_eq!(
+            restore_en.callout,
+            "Documents that are no longer in the library are skipped. The backup stays available in Backups."
+        );
 
         let delete = delete_dialog_parts("14 dic 2026 · 09:30", &en);
+        assert_eq!(delete.eyebrow, "Backups");
         assert_eq!(delete.title, "Delete this backup?");
         assert_eq!(
             delete.body,
-            "Only the backup from 14 dic 2026 · 09:30 is removed. The current history does not change and the other backups remain available."
+            vec![
+                text("Only the backup from "),
+                strong("14 dic 2026 · 09:30"),
+                text(" is removed."),
+            ]
+        );
+        assert_eq!(
+            delete.callout,
+            "The current history does not change and the other backups remain available."
+        );
+    }
+
+    #[test]
+    fn backup_manager_copy_only_promises_clear_backups() {
+        let es = spanish();
+        let en = english();
+        assert_eq!(
+            es.get("history.backups.subtitle"),
+            "Se crean automáticamente al limpiar el historial."
+        );
+        assert_eq!(
+            en.get("history.backups.subtitle"),
+            "They are created automatically when clearing history."
+        );
+        assert_eq!(
+            es.get("history.backups.emptyBody"),
+            "Al limpiar el historial se guardará una copia automática acá."
+        );
+        assert_eq!(
+            en.get("history.backups.emptyBody"),
+            "Clearing history will save an automatic backup here."
         );
     }
 
@@ -631,7 +731,17 @@ mod tests {
                 &es
             )
             .text,
-            "Historial restaurado."
+            "Historial combinado."
+        );
+        assert_eq!(
+            history_notice_text(
+                &HistoryNotice::Restored {
+                    skipped_documents: 0
+                },
+                &en
+            )
+            .text,
+            "Backup readings merged into the current history."
         );
         assert_eq!(
             history_notice_text(
@@ -641,7 +751,7 @@ mod tests {
                 &es
             )
             .text,
-            "Historial restaurado. 1 documento ya no está en la biblioteca y se omitió."
+            "Historial combinado. 1 documento ya no está en la biblioteca y se omitió."
         );
         let skipped = history_notice_text(
             &HistoryNotice::Restored {
@@ -651,7 +761,7 @@ mod tests {
         );
         assert_eq!(
             skipped.text,
-            "Historial restaurado. 2 documentos ya no están en la biblioteca y se omitieron."
+            "Historial combinado. 2 documentos ya no están en la biblioteca y se omitieron."
         );
         assert_eq!(skipped.tone, HistoryNoticeTone::Success);
 
@@ -676,7 +786,7 @@ mod tests {
             let text = history_notice_text(&notice, &es);
             assert_eq!(text.text, expected);
             assert_eq!(text.tone, HistoryNoticeTone::Danger);
-            assert!(!text.text.contains("Historial restaurado"));
+            assert!(!text.text.contains("Historial combinado"));
             assert!(!text.text.contains("Historial limpiado"));
         }
         assert_eq!(

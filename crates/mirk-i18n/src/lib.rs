@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 383, "the catalogue key count");
+        assert_eq!(keys().len(), 394, "the catalogue key count");
     }
 
     #[test]
@@ -235,14 +235,26 @@ mod tests {
             "history.menu.aria",
             "history.menu.backups",
             "history.menu.clear",
+            "history.pagesShow",
+            "history.pagesHide",
+            "history.pagesRead",
+            "history.pageRead",
+            "history.pagesRangesAria",
+            "history.pageRangesAria",
+            "history.pagesRangeAria",
+            "history.pagesAnd",
+            "history.eyebrow.copies",
             "history.backups.title",
             "history.backups.emptyTitle",
             "history.clear.title",
             "history.clear.body",
+            "history.clear.callout",
             "history.restore.title",
             "history.restore.body",
+            "history.restore.callout",
             "history.delete.title",
             "history.delete.body",
+            "history.delete.callout",
             "history.notice.cleared",
             "history.notice.restored",
             "history.notice.restoredSkippedMany",
@@ -260,6 +272,46 @@ mod tests {
             assert_ne!(es, key);
             assert_ne!(en, es, "{key} should be translated in both languages");
         }
+    }
+
+    #[test]
+    fn the_history_pages_copy_matches_the_approved_wording() {
+        let es = Locale::Es.translate();
+        let en = Locale::En.translate();
+        assert_eq!(es.get("history.pagesShow"), "Ver páginas");
+        assert_eq!(es.get("history.pagesHide"), "Ocultar páginas");
+        assert_eq!(
+            es.with("history.pagesRead", &[("count", "16")]),
+            "Páginas leídas · 16"
+        );
+        assert_eq!(
+            es.with("history.pageRead", &[("count", "1")]),
+            "Página leída · 1"
+        );
+        assert_eq!(
+            es.with("history.pagesRangeAria", &[("from", "12"), ("to", "21")]),
+            "12 a 21"
+        );
+        assert_eq!(es.get("history.pagesAnd"), "y");
+        assert_eq!(
+            es.with("history.pagesRangesAria", &[("ranges", "12 a 21")]),
+            "Páginas 12 a 21"
+        );
+        assert_eq!(
+            es.with("history.pageRangesAria", &[("ranges", "5")]),
+            "Página 5"
+        );
+        assert_eq!(en.get("history.pagesShow"), "Show pages");
+        assert_eq!(en.get("history.pagesHide"), "Hide pages");
+        assert_eq!(
+            en.with("history.pagesRead", &[("count", "16")]),
+            "Pages read · 16"
+        );
+        assert_eq!(
+            en.with("history.pagesRangeAria", &[("from", "12"), ("to", "21")]),
+            "12 to 21"
+        );
+        assert_eq!(en.get("history.pagesAnd"), "and");
     }
 
     #[test]
