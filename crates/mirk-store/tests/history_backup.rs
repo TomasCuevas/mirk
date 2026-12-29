@@ -376,6 +376,10 @@ fn restore_after_clear_restores_sessions_visits_required_ms_external_and_keeps_p
     let backup = store.clear_history().expect("clear history");
     let progress_before_restore = store.progress_for_document(doc).expect("progress");
     let zoom_before_restore = store.zoom_for_document(doc).expect("zoom");
+    let backups_before_restore = store
+        .list_history_backups()
+        .expect("backups before restore");
+    let dir_before_restore = dir_snapshot(&backup_dir(&store));
 
     let report = store
         .restore_history_backup(&backup.id)
@@ -420,28 +424,19 @@ fn restore_after_clear_restores_sessions_visits_required_ms_external_and_keeps_p
 
     let listed = store.list_history_backups().expect("list backups");
     assert_eq!(
-        listed.len(),
-        2,
-        "restore creates an automatic backup of the current history"
+        listed, backups_before_restore,
+        "restore creates no backup of the current history"
     );
-    assert!(listed.iter().any(|info| info.id == backup.id));
-    let auto = listed
-        .iter()
-        .find(|info| info.id != backup.id)
-        .expect("auto backup");
+    assert_eq!(listed, vec![backup.clone()]);
     assert_eq!(
-        (
-            auto.session_count,
-            auto.visit_count,
-            auto.external_reading_count
-        ),
-        (0, 0, 0),
-        "the auto backup captures the history that was current before restore"
+        dir_snapshot(&backup_dir(&store)),
+        dir_before_restore,
+        "restore writes no backup file"
     );
 }
 
 #[test]
-fn restore_replaces_newer_history_and_never_reverts_progress() {
+fn restore_merges_older_backup_and_preserves_newer_history_and_progress() {
     let (_dir, store) = temp_store();
     let doc = store
         .upsert_document(&document("/library/a.pdf", 4))
@@ -527,32 +522,51 @@ fn restore_replaces_newer_history_and_never_reverts_progress() {
     let progress_before = store.progress_for_document(doc).expect("progress");
     let zoom_before = store.zoom_for_document(doc).expect("zoom");
     let library_before = store.library().expect("library");
+    let backups_before_restore = store
+        .list_history_backups()
+        .expect("backups before restore");
+    let dir_before_restore = dir_snapshot(&backup_dir(&store));
 
     let report = store
         .restore_history_backup(&original_backup.id)
         .expect("restore original");
-    assert_eq!(report.restored_sessions, 1);
-    assert_eq!(report.restored_visits, 1);
-    assert_eq!(report.restored_external_readings, 1);
+    assert_eq!(
+        report,
+        RestoreReport {
+            restored_sessions: 1,
+            restored_visits: 1,
+            restored_external_readings: 1,
+            matched_documents: 1,
+            skipped_documents: 0,
+        }
+    );
     assert_eq!(
         session_summary(&store, doc),
-        vec![(100, 200, 1_000)],
-        "restore replaces newer sessions"
+        vec![(100, 200, 1_000), (800, 900, 2_000)],
+        "restore adds older sessions and keeps newer ones"
     );
     assert_eq!(
         visit_summary(&store, doc),
-        vec![(0, 110, 1_000, Some(1_111))],
-        "restore replaces newer visits"
+        vec![(0, 110, 1_000, Some(1_111)), (5, 850, 2_000, Some(2_222)),],
+        "restore adds older visits and keeps newer ones"
     );
     assert_eq!(
         store.external_reads_between(0, i64::MAX).expect("external"),
-        vec![mirk_store::StoredExternalReading {
-            doc_id: doc,
-            read_at: 100,
-            source: ProgressSource::External("evince-gvfs"),
-            confidence: Confidence::Exact,
-        }],
-        "restore replaces newer external readings"
+        vec![
+            mirk_store::StoredExternalReading {
+                doc_id: doc,
+                read_at: 100,
+                source: ProgressSource::External("evince-gvfs"),
+                confidence: Confidence::Exact,
+            },
+            mirk_store::StoredExternalReading {
+                doc_id: doc,
+                read_at: 800,
+                source: ProgressSource::External("okular"),
+                confidence: Confidence::Exact,
+            },
+        ],
+        "restore adds older external readings and keeps newer ones"
     );
     assert_eq!(
         store.progress_for_document(doc).expect("progress"),
@@ -569,16 +583,273 @@ fn restore_replaces_newer_history_and_never_reverts_progress() {
         library_before,
         "restore leaves the library view untouched"
     );
+    assert_eq!(
+        store.list_history_backups().expect("list backups"),
+        backups_before_restore,
+        "restore creates no automatic backup"
+    );
+    assert_eq!(
+        dir_snapshot(&backup_dir(&store)),
+        dir_before_restore,
+        "restore writes no backup file"
+    );
+}
 
-    let listed = store.list_history_backups().expect("list backups");
-    assert!(
-        listed.iter().any(|info| {
-            info.id != original_backup.id
-                && info.session_count == 1
-                && info.visit_count == 1
-                && info.external_reading_count == 1
-        }),
-        "the automatic backup captured the newer history that restore replaced"
+#[test]
+fn repeated_restore_is_idempotent_and_does_not_inflate_time() {
+    let (_dir, store) = temp_store();
+    let doc = store
+        .upsert_document(&document("/library/a.pdf", 5))
+        .expect("insert document");
+    let session = store
+        .record_reading_session(&ReadingSession {
+            doc_id: doc,
+            started_at: 100,
+            ended_at: 200,
+            active_ms: 5_000,
+        })
+        .expect("record session");
+    store
+        .record_page_visit_with_required(
+            &PageVisit {
+                doc_id: doc,
+                session_id: session,
+                page: 0,
+                observed_at: 110,
+                visible_ms: 4_200,
+            },
+            Some(4_200),
+        )
+        .expect("record required visit");
+    store
+        .record_progress(
+            doc,
+            &StoredProgress::new(
+                2,
+                Some(10),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact,
+            )
+            .with_read_at(Some(900)),
+        )
+        .expect("record external progress");
+    let backup = store.create_history_backup().expect("backup");
+    store.clear_history().expect("clear history");
+
+    let first = store
+        .restore_history_backup(&backup.id)
+        .expect("first restore");
+    assert_eq!(
+        first,
+        RestoreReport {
+            restored_sessions: 1,
+            restored_visits: 1,
+            restored_external_readings: 1,
+            matched_documents: 1,
+            skipped_documents: 0,
+        }
+    );
+    let sessions = session_summary(&store, doc);
+    let visits = visit_summary(&store, doc);
+    let external = store.external_reads_between(0, i64::MAX).expect("external");
+    let active_ms: i64 = sessions.iter().map(|(_, _, active)| *active).sum();
+    let visible_ms: i64 = visits.iter().map(|(_, _, visible, _)| *visible).sum();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(visits.len(), 1);
+    assert_eq!(external.len(), 1);
+
+    let backups_before_second = store.list_history_backups().expect("backups before second");
+    let dir_before_second = dir_snapshot(&backup_dir(&store));
+    let second = store
+        .restore_history_backup(&backup.id)
+        .expect("second restore");
+    assert_eq!(
+        second,
+        RestoreReport {
+            restored_sessions: 0,
+            restored_visits: 0,
+            restored_external_readings: 0,
+            matched_documents: 1,
+            skipped_documents: 0,
+        }
+    );
+    assert_eq!(
+        session_summary(&store, doc),
+        sessions,
+        "repeated restore keeps sessions stable"
+    );
+    assert_eq!(
+        visit_summary(&store, doc),
+        visits,
+        "repeated restore keeps visits stable"
+    );
+    assert_eq!(
+        store.external_reads_between(0, i64::MAX).expect("external"),
+        external,
+        "repeated restore keeps external readings stable"
+    );
+    let sessions_after: i64 = session_summary(&store, doc)
+        .iter()
+        .map(|(_, _, active)| *active)
+        .sum();
+    let visits_after: i64 = visit_summary(&store, doc)
+        .iter()
+        .map(|(_, _, visible, _)| *visible)
+        .sum();
+    assert_eq!(
+        sessions_after, active_ms,
+        "restore does not inflate active time"
+    );
+    assert_eq!(
+        visits_after, visible_ms,
+        "restore does not inflate visible time"
+    );
+    assert_eq!(
+        store.list_history_backups().expect("list backups"),
+        backups_before_second,
+        "repeated restore creates no backup"
+    );
+    assert_eq!(
+        dir_snapshot(&backup_dir(&store)),
+        dir_before_second,
+        "repeated restore writes no backup file"
+    );
+}
+
+#[test]
+fn restore_merges_duplicate_backup_rows_as_a_multiset() {
+    let (_dir, store) = temp_store();
+    let doc = store
+        .upsert_document(&document("/library/dup.pdf", 60))
+        .expect("insert document");
+    let existing_session = store
+        .record_reading_session(&ReadingSession {
+            doc_id: doc,
+            started_at: 100,
+            ended_at: 200,
+            active_ms: 1_000,
+        })
+        .expect("existing session");
+    store
+        .record_page_visit_with_required(
+            &PageVisit {
+                doc_id: doc,
+                session_id: existing_session,
+                page: 0,
+                observed_at: 110,
+                visible_ms: 500,
+            },
+            Some(2_000),
+        )
+        .expect("existing visit");
+    store
+        .record_progress(
+            doc,
+            &StoredProgress::new(
+                0,
+                Some(10),
+                ProgressSource::External("evince-gvfs"),
+                Confidence::Exact,
+            )
+            .with_read_at(Some(120)),
+        )
+        .expect("existing external");
+
+    let duplicate_backup = serde_json::json!({
+        "format": 1,
+        "created_at": 300_i64,
+        "documents": [{
+            "file_id_kind": "posix",
+            "volume_id": "64",
+            "file_index": "60",
+            "content_hash": null,
+            "path": "/library/dup.pdf"
+        }],
+        "sessions": [
+            { "document": 0, "started_at": 100, "ended_at": 200, "active_ms": 1_000 },
+            { "document": 0, "started_at": 100, "ended_at": 200, "active_ms": 1_000 }
+        ],
+        "visits": [
+            { "session": 0, "page": 0, "observed_at": 110, "visible_ms": 500, "required_ms": 2_000 },
+            { "session": 0, "page": 0, "observed_at": 110, "visible_ms": 500, "required_ms": 2_000 },
+            { "session": 1, "page": 0, "observed_at": 110, "visible_ms": 500, "required_ms": 2_000 },
+            { "session": 1, "page": 0, "observed_at": 110, "visible_ms": 500, "required_ms": 2_000 }
+        ],
+        "external_readings": [
+            { "document": 0, "read_at": 120, "source": "evince-gvfs", "confidence": "exact" },
+            { "document": 0, "read_at": 120, "source": "evince-gvfs", "confidence": "exact" }
+        ]
+    });
+    let dir = backup_dir(&store);
+    fs::create_dir_all(&dir).expect("backup dir");
+    let backup_id = "history-300-0.json";
+    fs::write(
+        dir.join(backup_id),
+        serde_json::to_vec(&duplicate_backup).expect("serialize duplicate backup"),
+    )
+    .expect("write duplicate backup");
+
+    let first = store
+        .restore_history_backup(backup_id)
+        .expect("first merge");
+    assert_eq!(
+        first,
+        RestoreReport {
+            restored_sessions: 1,
+            restored_visits: 3,
+            restored_external_readings: 1,
+            matched_documents: 1,
+            skipped_documents: 0,
+        }
+    );
+    let sessions = session_summary(&store, doc);
+    let visits = visit_summary(&store, doc);
+    let external = store.external_reads_between(0, i64::MAX).expect("external");
+    assert_eq!(
+        sessions,
+        vec![(100, 200, 1_000), (100, 200, 1_000)],
+        "one existing session matches one duplicate and the other is inserted"
+    );
+    assert_eq!(
+        visits,
+        vec![
+            (0, 110, 500, Some(2_000)),
+            (0, 110, 500, Some(2_000)),
+            (0, 110, 500, Some(2_000)),
+            (0, 110, 500, Some(2_000)),
+        ],
+        "existing visit matches one duplicate and the rest are inserted"
+    );
+    let expected_external = mirk_store::StoredExternalReading {
+        doc_id: doc,
+        read_at: 120,
+        source: ProgressSource::External("evince-gvfs"),
+        confidence: Confidence::Exact,
+    };
+    assert_eq!(
+        external,
+        vec![expected_external.clone(), expected_external],
+        "existing external reading matches one duplicate and the other is inserted"
+    );
+
+    let second = store
+        .restore_history_backup(backup_id)
+        .expect("second merge");
+    assert_eq!(
+        second,
+        RestoreReport {
+            restored_sessions: 0,
+            restored_visits: 0,
+            restored_external_readings: 0,
+            matched_documents: 1,
+            skipped_documents: 0,
+        }
+    );
+    assert_eq!(session_summary(&store, doc), sessions);
+    assert_eq!(visit_summary(&store, doc), visits);
+    assert_eq!(
+        store.external_reads_between(0, i64::MAX).expect("external"),
+        external
     );
 }
 
@@ -684,6 +955,7 @@ fn restore_skips_missing_documents_and_reports_them() {
 
     store.forget_folder(folder_b).expect("forget folder b");
     assert_eq!(store.document_count().expect("document count"), 1);
+    store.clear_history().expect("clear before restore");
 
     let report = store
         .restore_history_backup(&backup.id)
@@ -753,7 +1025,12 @@ fn corrupt_unsupported_and_invalid_backups_leave_history_and_backups_untouched()
             .with_read_at(Some(15)),
         )
         .expect("external");
+    store
+        .record_zoom(doc, 5, "percent:150")
+        .expect("record zoom");
 
+    let progress_before = store.progress_for_document(doc).expect("progress before");
+    let zoom_before = store.zoom_for_document(doc).expect("zoom before");
     let valid = store.create_history_backup().expect("valid backup");
     let target = store.create_history_backup().expect("target backup");
     assert_ne!(valid.id, target.id);
@@ -781,6 +1058,16 @@ fn corrupt_unsupported_and_invalid_backups_leave_history_and_backups_untouched()
         store.external_reads_between(0, i64::MAX).expect("external"),
         external_before
     );
+    assert_eq!(
+        store.progress_for_document(doc).expect("progress"),
+        progress_before,
+        "corrupt restore leaves positions untouched"
+    );
+    assert_eq!(
+        store.zoom_for_document(doc).expect("zoom"),
+        zoom_before,
+        "corrupt restore leaves zoom untouched"
+    );
 
     let unsupported_id = "history-1700000000-77.json";
     let unsupported = serde_json::json!({
@@ -803,6 +1090,16 @@ fn corrupt_unsupported_and_invalid_backups_leave_history_and_backups_untouched()
     assert!(matches!(error, MirkError::Storage(_)), "got {error:?}");
     assert_eq!(dir_snapshot(&dir), before_unsupported_restore);
     assert_eq!(session_summary(&store, doc), sessions_before);
+    assert_eq!(
+        store.progress_for_document(doc).expect("progress"),
+        progress_before,
+        "unsupported restore leaves positions untouched"
+    );
+    assert_eq!(
+        store.zoom_for_document(doc).expect("zoom"),
+        zoom_before,
+        "unsupported restore leaves zoom untouched"
+    );
 
     let invalid_cases = [
         (
@@ -896,6 +1193,16 @@ fn corrupt_unsupported_and_invalid_backups_leave_history_and_backups_untouched()
         );
         assert_eq!(session_summary(&store, doc), sessions_before);
         assert_eq!(visit_summary(&store, doc), visits_before);
+        assert_eq!(
+            store.progress_for_document(doc).expect("progress"),
+            progress_before,
+            "invalid restore leaves positions untouched"
+        );
+        assert_eq!(
+            store.zoom_for_document(doc).expect("zoom"),
+            zoom_before,
+            "invalid restore leaves zoom untouched"
+        );
     }
 }
 

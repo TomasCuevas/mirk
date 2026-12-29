@@ -7,7 +7,7 @@
 //! restoring history must never rewrite them, and restoring a backup into a library with newer
 //! progress leaves that newer progress alone.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -220,14 +220,16 @@ impl Store {
         Ok(info)
     }
 
-    /// Restores one backup, replacing current reading history after validating it completely.
+    /// Restores one backup by merging it into current reading history after validating it fully.
     ///
     /// The backup is parsed and validated before any mutation. Existing documents are matched by
     /// stable identity (file id or content hash); documents absent now are skipped and counted in
-    /// [`RestoreReport`]. An automatic backup of the current history is written before the single
-    /// restore transaction clears current history and inserts the matched sessions, visits and
-    /// external readings. A corrupt, unsupported or invalid backup, or a failed transaction, leaves
-    /// current history and backups as they were. Progress rows and zoom are never touched.
+    /// [`RestoreReport`]. One transaction inserts only the backup sessions, visits and external
+    /// readings missing from current history: existing history is never deleted or updated, and a
+    /// repeated restore of the same backup is idempotent. A corrupt, unsupported or invalid backup,
+    /// or a failed transaction, leaves current history, positions and backups as they were.
+    /// Restoring never writes an automatic backup; only clearing does. Progress rows and zoom are
+    /// never touched.
     pub fn restore_history_backup(&self, id: &str) -> Result<RestoreReport, MirkError> {
         let _ = parse_backup_id(id)?;
         let directory = self.history_backup_directory()?;
@@ -254,24 +256,15 @@ impl Store {
             document_map.push(matched);
         }
 
-        // The auto-backup is the only file write before the restore transaction. If the
-        // transaction fails, remove that auto-backup so backups stay exactly as they were.
-        let (_auto_info, auto_path) = self.write_history_backup()?;
-        match self.apply_restore(&backup, &document_map) {
-            Ok((restored_sessions, restored_visits, restored_external_readings)) => {
-                Ok(RestoreReport {
-                    restored_sessions,
-                    restored_visits,
-                    restored_external_readings,
-                    matched_documents,
-                    skipped_documents,
-                })
-            }
-            Err(error) => {
-                let _ = std::fs::remove_file(&auto_path);
-                Err(error)
-            }
-        }
+        let (restored_sessions, restored_visits, restored_external_readings) =
+            self.apply_restore(&backup, &document_map)?;
+        Ok(RestoreReport {
+            restored_sessions,
+            restored_visits,
+            restored_external_readings,
+            matched_documents,
+            skipped_documents,
+        })
     }
 
     /// Deletes exactly one backup file after validating its id.
@@ -567,64 +560,155 @@ impl Store {
             .connection
             .unchecked_transaction()
             .map_err(storage_error)?;
-        transaction
-            .execute("DELETE FROM page_visits", [])
-            .map_err(storage_error)?;
-        transaction
-            .execute("DELETE FROM reading_sessions", [])
-            .map_err(storage_error)?;
-        transaction
-            .execute("DELETE FROM external_readings", [])
-            .map_err(storage_error)?;
 
-        let mut session_ids: Vec<Option<i64>> = Vec::with_capacity(backup.sessions.len());
-        let mut restored_sessions = 0usize;
-        for session in &backup.sessions {
-            let Some(doc_id) = document_map[session.document] else {
-                session_ids.push(None);
-                continue;
-            };
-            transaction
-                .execute(
-                    "INSERT INTO reading_sessions (doc_id, started_at, ended_at, active_ms) \
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        doc_id,
-                        session.started_at,
-                        session.ended_at,
-                        session.active_ms
-                    ],
+        let mut existing_sessions: HashMap<(i64, i64, i64, i64), VecDeque<i64>> = HashMap::new();
+        {
+            let mut statement = transaction
+                .prepare(
+                    "SELECT id, doc_id, started_at, ended_at, active_ms \
+                     FROM reading_sessions ORDER BY id",
                 )
                 .map_err(storage_error)?;
-            session_ids.push(Some(transaction.last_insert_rowid()));
-            restored_sessions += 1;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                })
+                .map_err(storage_error)?;
+            for row in rows {
+                let (id, doc_id, started_at, ended_at, active_ms) = row.map_err(storage_error)?;
+                existing_sessions
+                    .entry((doc_id, started_at, ended_at, active_ms))
+                    .or_default()
+                    .push_back(id);
+            }
         }
 
-        let mut restored_visits = 0usize;
+        let mut existing_external: HashMap<(i64, i64, String, String), usize> = HashMap::new();
+        {
+            let mut statement = transaction
+                .prepare("SELECT doc_id, read_at, source, confidence FROM external_readings")
+                .map_err(storage_error)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(storage_error)?;
+            for row in rows {
+                let (doc_id, read_at, source, confidence) = row.map_err(storage_error)?;
+                *existing_external
+                    .entry((doc_id, read_at, source, confidence))
+                    .or_insert(0) += 1;
+            }
+        }
+
+        let mut visits_by_session: Vec<Vec<&BackupVisit>> = vec![Vec::new(); backup.sessions.len()];
         for visit in &backup.visits {
-            let Some(session_id) = session_ids[visit.session] else {
-                continue;
-            };
-            let session = &backup.sessions[visit.session];
+            visits_by_session[visit.session].push(visit);
+        }
+
+        let mut restored_sessions = 0usize;
+        let mut restored_visits = 0usize;
+        for (session_index, session) in backup.sessions.iter().enumerate() {
             let Some(doc_id) = document_map[session.document] else {
                 continue;
             };
-            transaction
-                .execute(
-                    "INSERT INTO page_visits \
-                         (doc_id, session_id, page, observed_at, visible_ms, required_ms) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![
-                        doc_id,
-                        session_id,
-                        i64::from(visit.page),
-                        visit.observed_at,
-                        visit.visible_ms,
-                        visit.required_ms
-                    ],
-                )
-                .map_err(storage_error)?;
-            restored_visits += 1;
+            let session_key = (
+                doc_id,
+                session.started_at,
+                session.ended_at,
+                session.active_ms,
+            );
+            let matched_session = existing_sessions
+                .get_mut(&session_key)
+                .and_then(|ids| ids.pop_front());
+            let session_id = match matched_session {
+                Some(id) => id,
+                None => {
+                    transaction
+                        .execute(
+                            "INSERT INTO reading_sessions (doc_id, started_at, ended_at, active_ms) \
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![
+                                doc_id,
+                                session.started_at,
+                                session.ended_at,
+                                session.active_ms
+                            ],
+                        )
+                        .map_err(storage_error)?;
+                    restored_sessions += 1;
+                    transaction.last_insert_rowid()
+                }
+            };
+
+            let mut existing_visits: HashMap<(i64, i64, i64, Option<i64>), usize> = HashMap::new();
+            {
+                let mut statement = transaction
+                    .prepare(
+                        "SELECT page, observed_at, visible_ms, required_ms \
+                         FROM page_visits WHERE session_id = ?1",
+                    )
+                    .map_err(storage_error)?;
+                let rows = statement
+                    .query_map(params![session_id], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, Option<i64>>(3)?,
+                        ))
+                    })
+                    .map_err(storage_error)?;
+                for row in rows {
+                    let (page, observed_at, visible_ms, required_ms) =
+                        row.map_err(storage_error)?;
+                    *existing_visits
+                        .entry((page, observed_at, visible_ms, required_ms))
+                        .or_insert(0) += 1;
+                }
+            }
+
+            for visit in &visits_by_session[session_index] {
+                let visit_key = (
+                    i64::from(visit.page),
+                    visit.observed_at,
+                    visit.visible_ms,
+                    visit.required_ms,
+                );
+                if let Some(available) = existing_visits.get_mut(&visit_key) {
+                    if *available > 0 {
+                        *available -= 1;
+                        continue;
+                    }
+                }
+                transaction
+                    .execute(
+                        "INSERT INTO page_visits \
+                             (doc_id, session_id, page, observed_at, visible_ms, required_ms) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            doc_id,
+                            session_id,
+                            i64::from(visit.page),
+                            visit.observed_at,
+                            visit.visible_ms,
+                            visit.required_ms
+                        ],
+                    )
+                    .map_err(storage_error)?;
+                restored_visits += 1;
+            }
         }
 
         let mut restored_external_readings = 0usize;
@@ -632,17 +716,24 @@ impl Store {
             let Some(doc_id) = document_map[reading.document] else {
                 continue;
             };
-            let confidence = parse_confidence(&reading.confidence)?;
+            let confidence = confidence_id(parse_confidence(&reading.confidence)?);
+            let reading_key = (
+                doc_id,
+                reading.read_at,
+                reading.source.clone(),
+                confidence.to_string(),
+            );
+            if let Some(available) = existing_external.get_mut(&reading_key) {
+                if *available > 0 {
+                    *available -= 1;
+                    continue;
+                }
+            }
             transaction
                 .execute(
                     "INSERT INTO external_readings (doc_id, read_at, source, confidence) \
                      VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        doc_id,
-                        reading.read_at,
-                        reading.source,
-                        confidence_id(confidence)
-                    ],
+                    params![doc_id, reading.read_at, reading.source.as_str(), confidence],
                 )
                 .map_err(storage_error)?;
             restored_external_readings += 1;
