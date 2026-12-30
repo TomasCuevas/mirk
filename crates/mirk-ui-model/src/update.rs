@@ -129,44 +129,72 @@ pub fn update_line(state: &UpdateState, t: &Translate) -> String {
     }
 }
 
-/// The top-bar chip while a newer version is offered or installing.
+/// The top-bar chip while a newer version is offered, installing, or no update is available.
 ///
 /// The chip speaks the same two facts as Ajustes, in the shortest words that fit a top row: the
-/// version it would install, then the download's own percent. Everything else stays quiet, so a
-/// reader who is already current never sees it.
+/// version it would install, then the download's own percent. Without an offer it names the installed
+/// version as neutral, non-interactive text.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct UpdateChip {
     /// The words the chip shows.
     pub label: String,
-    /// Whether pressing it starts the install; an install in progress only reports its progress.
+    /// Whether pressing it starts the install; an install in progress and the installed version only
+    /// report status.
     pub installable: bool,
+    /// Whether the chip draws the download glyph; the installed-version chip is text only.
+    pub show_icon: bool,
+    /// The accessible name, which for the installed version names the version as installed.
+    pub accessible_label: String,
 }
 
-/// The top-bar chip for this state, or `None` when there is nothing to announce.
-pub fn update_chip(state: &UpdateState, t: &Translate) -> Option<UpdateChip> {
+/// The top-bar chip for this state, showing the installed version when no update is offered.
+pub fn update_chip(state: &UpdateState, version: &str, t: &Translate) -> Option<UpdateChip> {
     match state {
-        UpdateState::Available { offer } => Some(UpdateChip {
-            label: t.with("update.chip.available", &[("version", &offer.version)]),
-            installable: true,
-        }),
+        UpdateState::Available { offer } => {
+            let label = t.with("update.chip.available", &[("version", &offer.version)]);
+            Some(UpdateChip {
+                accessible_label: label.clone(),
+                label,
+                installable: true,
+                show_icon: true,
+            })
+        }
         UpdateState::Installing {
             percent: Some(percent),
             ..
-        } => Some(UpdateChip {
-            label: t.with(
+        } => {
+            let label = t.with(
                 "update.chip.installing",
                 &[("percent", &percent.to_string())],
-            ),
-            installable: false,
-        }),
-        UpdateState::Installing { percent: None, .. } => Some(UpdateChip {
-            label: t.get("update.chip.installingUnknown"),
-            installable: false,
-        }),
+            );
+            Some(UpdateChip {
+                accessible_label: label.clone(),
+                label,
+                installable: false,
+                show_icon: true,
+            })
+        }
+        UpdateState::Installing { percent: None, .. } => {
+            let label = t.get("update.chip.installingUnknown");
+            Some(UpdateChip {
+                accessible_label: label.clone(),
+                label,
+                installable: false,
+                show_icon: true,
+            })
+        }
         UpdateState::Idle
         | UpdateState::Checking
         | UpdateState::Current
-        | UpdateState::Failed { .. } => None,
+        | UpdateState::Failed { .. } => {
+            let label = format!("v{version}");
+            Some(UpdateChip {
+                accessible_label: t.with("update.chip.installed", &[("version", &label)]),
+                label,
+                installable: false,
+                show_icon: false,
+            })
+        }
     }
 }
 
@@ -540,19 +568,27 @@ mod tests {
     fn the_top_bar_chip_names_the_offer_then_the_installs_progress() {
         let en = english();
         let es = spanish();
-        let available = update_chip(&UpdateState::Available { offer: offer() }, &en).unwrap();
+        let available = update_chip(
+            &UpdateState::Available { offer: offer() },
+            "0.8.1",
+            &en,
+        )
+        .unwrap();
         assert_eq!(
             available.label,
             en.with("update.chip.available", &[("version", "0.2.0")])
         );
         assert!(available.label.contains("0.2.0"));
         assert!(available.installable);
+        assert!(available.show_icon);
+        assert_eq!(available.accessible_label, available.label);
 
         let installing = update_chip(
             &UpdateState::Installing {
                 offer: offer(),
                 percent: Some(42),
             },
+            "0.8.1",
             &en,
         )
         .unwrap();
@@ -561,24 +597,32 @@ mod tests {
             en.with("update.chip.installing", &[("percent", "42")])
         );
         assert!(!installing.installable);
+        assert!(installing.show_icon);
+        assert_eq!(installing.accessible_label, installing.label);
 
         let unknown = update_chip(
             &UpdateState::Installing {
                 offer: offer(),
                 percent: None,
             },
+            "0.8.1",
             &es,
         )
         .unwrap();
         assert_eq!(unknown.label, es.get("update.chip.installingUnknown"));
+        assert!(unknown.show_icon);
+        assert_eq!(unknown.accessible_label, unknown.label);
         let spanish_available =
-            update_chip(&UpdateState::Available { offer: offer() }, &es).unwrap();
+            update_chip(&UpdateState::Available { offer: offer() }, "0.8.1", &es).unwrap();
         assert!(spanish_available.label.contains("0.2.0"));
         assert!(!spanish_available.label.starts_with("update."));
+        assert!(spanish_available.show_icon);
     }
 
     #[test]
-    fn the_top_bar_chip_stays_hidden_when_there_is_nothing_to_announce() {
+    fn the_top_bar_chip_shows_the_installed_version_when_no_update_is_offered() {
+        let en = english();
+        let es = spanish();
         for state in [
             UpdateState::Idle,
             UpdateState::Checking,
@@ -588,7 +632,16 @@ mod tests {
                 reason_code: None,
             },
         ] {
-            assert_eq!(update_chip(&state, &english()), None);
+            for (t, visible, accessible) in [
+                (&en, "v0.8.1", "Installed version v0.8.1"),
+                (&es, "v0.8.1", "Versión instalada v0.8.1"),
+            ] {
+                let chip = update_chip(&state, "0.8.1", t).expect("a chip for every state");
+                assert_eq!(chip.label, visible);
+                assert_eq!(chip.accessible_label, accessible);
+                assert!(!chip.installable);
+                assert!(!chip.show_icon);
+            }
         }
     }
 }

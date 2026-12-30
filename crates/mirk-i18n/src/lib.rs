@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 449, "the catalogue key count");
+        assert_eq!(keys().len(), 450, "the catalogue key count");
     }
 
     #[test]
@@ -414,6 +414,20 @@ mod tests {
             .filter(|key| key.starts_with("whatsNew."))
             .collect();
         assert_eq!(whats_new_keys.len(), 53, "whatsNew key count");
+    }
+
+    #[test]
+    fn the_update_chip_installed_version_copy_matches_the_approved_wording() {
+        let en = Locale::En.translate();
+        let es = Locale::Es.translate();
+        assert_eq!(
+            en.with("update.chip.installed", &[("version", "v0.8.1")]),
+            "Installed version v0.8.1"
+        );
+        assert_eq!(
+            es.with("update.chip.installed", &[("version", "v0.8.1")]),
+            "Versión instalada v0.8.1"
+        );
     }
 
     #[test]

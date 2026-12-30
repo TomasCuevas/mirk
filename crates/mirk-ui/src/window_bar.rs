@@ -240,14 +240,15 @@ fn reader_window_controls(
         .into_any_element()
 }
 
-/// The top-bar chip that announces a newer version and starts its install when pressed.
+/// The top-bar chip that announces a newer version and starts its install when pressed, or names the
+/// installed version when there is nothing newer.
 ///
-/// It sits beside the window controls on every screen, and only while an offer or an install is
-/// live: an idle, current or failed check leaves the row exactly as it was. While installing it is
-/// a quiet status pill, never a second press.
+/// It sits beside the window controls on every screen. While an offer or install is live it carries
+/// the download glyph; while installing it is a quiet status pill, never a second press. Without an
+/// offer it is the installed version as neutral text, no glyph and no press.
 fn update_chip_view(update: UpdateChip, install: &WindowAction) -> AnyElement {
     let label = SharedString::from(update.label);
-    let mut icon = svg().data(ICON_DOWNLOAD).size(px(13.0)).flex_none();
+    let accessible_label = SharedString::from(update.accessible_label);
     let mut chip = div()
         .id("update-chip")
         .flex()
@@ -260,14 +261,9 @@ fn update_chip_view(update: UpdateChip, install: &WindowAction) -> AnyElement {
         .border_1()
         .text_size(px(11.5))
         .font_weight(theme::weight_medium())
-        .aria_label(label.clone());
+        .aria_label(accessible_label);
     if update.installable {
         let handler = install.clone();
-        icon = icon
-            .text_color(theme::brand())
-            .group_hover("update-chip-icon", |style| {
-                style.text_color(theme::fg_on_loud())
-            });
         chip = chip
             .group("update-chip-icon")
             .border_color(theme::brand_mid())
@@ -283,13 +279,25 @@ fn update_chip_view(update: UpdateChip, install: &WindowAction) -> AnyElement {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_event, window, cx| handler(window, cx));
     } else {
-        icon = icon.text_color(theme::fg_subtle());
         chip = chip
             .border_color(theme::line_strong())
             .bg(theme::surface_1())
             .text_color(theme::fg_muted());
     }
-    chip.child(icon).child(label).into_any_element()
+    if update.show_icon {
+        let mut icon = svg().data(ICON_DOWNLOAD).size(px(13.0)).flex_none();
+        if update.installable {
+            icon = icon
+                .text_color(theme::brand())
+                .group_hover("update-chip-icon", |style| {
+                    style.text_color(theme::fg_on_loud())
+                });
+        } else {
+            icon = icon.text_color(theme::fg_subtle());
+        }
+        chip = chip.child(icon);
+    }
+    chip.child(label).into_any_element()
 }
 
 /// The three window controls shared by the normal bar and the onboarding top row.
@@ -723,6 +731,28 @@ mod tests {
             .expect("the back button");
         assert!(back_source.contains(".aria_label(back_label.clone())"));
         assert!(back_source.contains(".tooltip(control_tooltip(back_label))"));
+    }
+
+    #[test]
+    fn the_update_chip_draws_the_icon_only_when_asked_and_uses_its_accessible_label() {
+        let source = include_str!("window_bar.rs");
+        let chip_source = source
+            .split("fn update_chip_view(")
+            .nth(1)
+            .and_then(|rest| rest.split("/// The three window controls").next())
+            .expect("update_chip_view");
+        assert!(chip_source.contains(".aria_label(accessible_label)"));
+        let icon_block = chip_source
+            .split("if update.show_icon {")
+            .nth(1)
+            .and_then(|rest| rest.split(".child(label)").next())
+            .expect("the conditional icon block");
+        assert!(icon_block.contains("svg().data(ICON_DOWNLOAD)"));
+        let before_icon = chip_source
+            .split("if update.show_icon {")
+            .next()
+            .expect("everything before the icon block");
+        assert!(!before_icon.contains("ICON_DOWNLOAD"));
     }
 
     #[test]

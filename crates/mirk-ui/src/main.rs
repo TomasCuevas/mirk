@@ -3298,7 +3298,11 @@ impl Render for Shell {
                 shell.start_update_install(cx);
             }),
         };
-        let update_chip = mirk_ui_model::update::update_chip(&self.state.update, &t);
+        let update_chip = mirk_ui_model::update::update_chip(
+            &self.state.update,
+            env!("CARGO_PKG_VERSION"),
+            &t,
+        );
 
         if self.state.pending_whats_new.is_some() && !self.whats_new_focus_claimed {
             let handle = self.whats_new_focus.clone();
