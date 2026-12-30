@@ -66,7 +66,7 @@ layer plus one screen: no migration, no new writes, nothing stored.
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T0 | Mockup in `design/historial/`: windowed, maximized and states boards reviewed before implementation. | S1–S9 | design | 0a03a62 |
+| T0 | Mockup in `design/v2-screens/` (history boards 16–21): windowed, maximized and states boards reviewed before implementation. | S1–S9 | design | 0a03a62 |
 | T1 | Store range reads: page visits between two instants; non-native progress rows with `read_at` between two instants. Tests: inclusive start, exclusive end, native/manual rows filtered out, empty range. | S6, S8 | inline | 788f884 |
 | T2 | Aggregation in `mirk-ui-model`: local-day helper, per-day per-document page counts (S2 threshold), day time, four levels, external entries with native-wins merge, year grid buckets. | S2, S5, S6, S7 | inline | 64c1991 |
 | T3 | Screen wiring: `Screen::History` and its hash, rail icon and label, render arm, nav keys, empty states. | S1, S9, S10 | inline | a90defa |
@@ -96,9 +96,10 @@ layer plus one screen: no migration, no new writes, nothing stored.
   Theme tokens at `crates/mirk-ui/src/theme.rs` (no heatmap palette yet); no date crate in
   `Cargo.toml`; i18n catalogue at `crates/mirk-i18n/src/catalog.rs`.
 - **L6** — *"Antes de comenzar la implementacion, hay que desarrollar el mockup para esta nueva pantalla. Arranca"*
-- **L7** — Mockup at `design/historial/`: `01-historial-ventana.html` (windowed, 634 × 844),
-  `02-historial-maximizado.html` (maximized, 1440 × 900) and `03-historial-estados.html` (states and
-  cell key, 1280 × 900). Manifest `design/historial/design.json`, linked to this feature. Tokens come
+- **L7** — Mockup now consolidated in `design/v2-screens/` (history boards 16–21):
+  `16-historial-windowed.html` (windowed, 634 × 844), `17-historial-maximizado.html`
+  (maximized, 1440 × 900) and `20-historial-confirmaciones.html` (states and cell key, 1280 × 1040).
+  Manifest `design/v2-screens/design.json`, linked to this feature. Tokens come
   from `design/system.md` plus a proposed heat ramp derived from `--brand-mid` that implementation
   must add to the theme.
 - **L8** — *"Muy bien, los diseños quedaros espectacular, prosigue con la implementacion"*.

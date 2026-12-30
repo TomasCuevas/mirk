@@ -1,5 +1,7 @@
 {
   "title": "Mirk v2 — onboarding",
+  "feature": "odd/tasks/mirk-v2.md",
+  "status": "canonical",
   "brief": "Mirk se abre en modo ventana (634 × 844) o maximizado (1440 × 900). Los cinco pasos y resultados del onboarding se adaptan a los dos tamaños: en ventana la composición es de una columna; maximizado, la ilustración ocupa la izquierda y el contenido la derecha. El escaneo siempre incluye las subcarpetas. Si no hay PDF, la única acción es «Elegir otra carpeta». La X oculta Mirk en la bandeja del sistema sin salir de la aplicación.",
   "artboards": [
     {

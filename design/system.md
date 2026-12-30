@@ -1,18 +1,19 @@
 # mirk — design system
 
-Captured from the project's own sources on 2026-11-06. Every value below exists in the source named
-beside it; nothing here is invented.
+Captured from the project's own sources; metadata updated on 2026-12-30. Every value below exists in the
+source named beside it; nothing here is invented.
 
-Source of truth: `web/src/styles/tokens.css` (one file, one source of truth — its own words). The two
-`pdf_viewer.css` files the canvas reported are vendored pdf.js viewer styles, not mirk's system, and are
-excluded deliberately.
+Source of truth: `crates/mirk-ui/src/theme.rs` (the current app's design tokens). The former
+`web/src/styles/tokens.css` no longer exists in the tree. The two `pdf_viewer.css` files the canvas
+reported are vendored pdf.js viewer styles, not mirk's system, and are excluded deliberately.
 
-Window scale: the window opens at **430 × 844** and the reader can widen it (`Ajustes → Ventana`: two,
-three or four per row, or full screen). The scale is sized for the narrowest window, not for a browser.
+Window scale: the app has two V2 layouts: **634 × 844** windowed (three grid columns) and
+**1440 × 900** maximized (seven columns). The scale is sized for the narrowest window, not for a
+browser; the old width-switching presets are retired.
 
 ## Color
 
-All from `web/src/styles/tokens.css`.
+All from `crates/mirk-ui/src/theme.rs`.
 
 | Token | Value | Usage |
 | --- | --- | --- |

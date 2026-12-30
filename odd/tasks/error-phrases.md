@@ -63,7 +63,7 @@ The owner's decision, verbatim: **"Mirk debe traducirlo a frases propias. Traduc
 
 ## Consequences for the mockups
 
-`design/estados/01-estados.html` drew two failures with invented raw text. They now use the catalogue: the scan error says its code's sentence, the update failure says `update-offline`. Nothing else in the bench changes: the dialog, the tones and the layouts were already right — what was missing was the words.
+`design/v2-screens/14-estados.html` drew two failures with invented raw text. They now use the catalogue: the scan error says its code's sentence, the update failure says `update-offline`. Nothing else in the bench changes: the dialog, the tones and the layouts were already right — what was missing was the words.
 
 ## Note on the dismissed update version
 

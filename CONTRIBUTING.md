@@ -110,8 +110,8 @@ no explanation of what changed. The modal is built from two files:
   jargon). Then bump the pinned key count in `crates/mirk-i18n/src/lib.rs`.
 
 Run `cargo test -p mirk-ui-model whats_new` and `cargo test -p mirk-i18n` before the release tag. The
-approved visual reference and wording rules live in `design/versiones-nuevas/` and
-`odd/tasks/whats-new-modal.md`; the modal's trigger and dismissal are in
+approved visual reference and wording rules live in `design/v2-screens/` (Ajustes board `11` and
+Novedades boards `22`–`25`, indexed in `design/README.md`) and `odd/tasks/whats-new-modal.md`; the modal's trigger and dismissal are in
 `crates/mirk-ui/src/whats_new.rs` and `crates/mirk-ui/src/state.rs`.
 
 mirk updates itself, and that needs a minisign signing key pair.

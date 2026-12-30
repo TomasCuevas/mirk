@@ -1,5 +1,7 @@
 {
   "title": "Mirk · Landing",
+  "feature": "odd/tasks/pdf-progress-tracker.md",
+  "status": "canonical",
   "brief": "Landing aceptada de Mirk: presenta la biblioteca y el lector de PDF para Linux, la demostración interactiva, las descargas, lo que viene y las preguntas frecuentes.",
   "artboards": [
     {

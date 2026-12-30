@@ -2,8 +2,9 @@
 
 Branch: `feat/mirk-v2-ui`. Created: 2026-12-16.
 Engram mirror: `odd/mirk-v2/tasks`.
-The approved artboards under `design/v2-screens/` and `design/v2-onboarding/` are the visual and copy
-specification; this document binds the behaviour that surrounds them.
+The approved artboards under `design/v2-screens/` (25 consolidated boards, indexed in `design/README.md`)
+and `design/v2-onboarding/` are the visual and copy specification; this document binds the behaviour
+that surrounds them.
 
 ## Specs
 
@@ -48,8 +49,9 @@ the repository's own PDF fixtures, never `~/mega/libros`. No capture or smoke ru
 `~/mega/libros`.
 
 **S5 — the approved artboards are the interface to build.**
-The 10 boards in `design/v2-screens/` and the 10 in `design/v2-onboarding/` (compact 430 first, then
-634) are authoritative for layout, vector drawings, icons, typography, palette, labels and examples.
+The 25 boards in `design/v2-screens/` (consolidated current app screens, indexed in `design/README.md`)
+and the 10 in `design/v2-onboarding/` are authoritative for layout, vector drawings, icons, typography,
+palette, labels and examples.
 The interface keeps Inter + Instrument Serif and the existing token palette from `theme.rs`. Every
 new visible string exists in both the Spanish and English catalogues.
 
@@ -81,7 +83,7 @@ next to the title only in the maximised window; windowed has no cover. Concentra
 keeps the sheet, shows a small progress ring and an "Esc para salir" hint; Esc exits. Existing
 keyboard zoom, page navigation and reader actions keep working.
 
-**S9 — Ajustes (artboards 08–09 and 10).**
+**S9 — Ajustes (artboards 11–12 and 14).**
 Ajustes is one screen (no index or sub-screens): Biblioteca (watched folders with illustrated folder
 icons, path, document count and "incluye subcarpetas", add-folder and scan actions, scope note) and
 Aplicación (language segmented control, version/update status and action). Windowed is a compact stack;
@@ -91,7 +93,7 @@ folder, count and path, with Cancelar focused and safe; confirming removes it fr
 files. Scanning and folder errors appear inline with their recovery actions; no separate Ventana screen
 or 2/3/4 options remain.
 
-**S10 — Onboarding (artboards 01–10, compact 430 and 634).**
+**S10 — Onboarding (artboards 01–10 in `design/v2-onboarding/`, windowed 634 and maximized 1440).**
 First run opens the onboarding when onboarding has not been completed or skipped. It has three steps:
 1. Bienvenida: intro, "Solo lectura" and "Solo PDF" notes, primary "Elegir una carpeta…", secondary
    "Configurar después" that marks onboarding done and opens the empty library.
@@ -124,7 +126,7 @@ removed. Reading-time tracking (`track.rs`, `RecentDocuments::read_at`, open-doc
 suggestion references in S9 and S11.
 
 **S11 — contextual states, copy and verification.**
-The states gallery (board 10) guides inline recoveries: empty library, missing folder, permission
+The states gallery (board 14) guides inline recoveries: empty library, missing folder, permission
 failure, scanning row, update in progress/failed, scan-finished notice, external-viewer notice and
 unavailable PDF. Copy uses the existing error phrases/catalogue where applicable. Onboarding, layout
 migration, percentage cards, window controls and settings merging get deterministic tests; the
@@ -210,8 +212,8 @@ L3 — Owner specified the small UI rules:
 > maximizar y cerrar, que cerrar realmente cierra la aplicacion al tray."
 
 L4 — Owner approved the art direction ("los diseños quedaron ESPECTACULARES") and asked for a backup
-and a final SVG polish. Backup is `design/mirk-v2-antes-svg-20261216.zip`; all 137 SVG placements were
-redrawn and visually checked.
+and a final SVG polish. Backup was `design/mirk-v2-antes-svg-20261216.zip` (preserved in git history; removed from the current
+tree); all 137 SVG placements were redrawn and visually checked.
 
 L5 — Owner asked to group the old boards into one canvas board "Mirk V1 - pantallas" for navigation;
 done with 30 artboards, 27 preserved comments and one manifest. Later removed its 2-per-row and
@@ -231,7 +233,7 @@ route-hidden or disabled, and keep existing installed data readable.
 
 L8 — Implementation finished on `feat/mirk-v2-ui`: suggestions removed (`72ff4c5`); V2 shell/window (`3be949b`), Inicio/Biblioteca (`152cfa8`), Lector (`f3221ed`), Onboarding + cancellable background scan (`21267c6`), merged Ajustes (`40c1196`), final visual/copy/capture polish (`9f6d0d5`) and design archive (`7a99260`). Verification: workspace tests, rustfmt check and clippy all green; headless capture rendered the V2 screens at 634 windowed, maximized and compact onboarding 430 px. Development data stayed isolated under `.dev/` (repository PDF fixtures), never `~/mega/libros`.
 
-L9 — Design iteration in `design/v2-screens/`: `11-editor-documento.html` and `09-ajustes-maximized.html` (canvas only).
+L9 — Design iteration in `design/v2-screens/`: `13-editor-documento.html` and `12-ajustes-maximized.html` (canvas only).
 > No me gusta como quedo el artboard "editor de documento", mejoralo completamente. Otra cosa que debes mejorar es el artboard "ajustes maximizado", debes agregar algun tipo de linea vertical que separe la columna izquierda de la derecha y tambien el boton "Agregar carpeta" debe estar mas claro en el diseño, tal vez ocupar todo el ancho disponible en la columna izquierda
 
 L10 — Authorized app implementation of the approved artboards plus three reported bugs (not yet verified at log time).
@@ -248,7 +250,7 @@ L11 — Bugfix (user): «Cuando doy a guardar en el editor de PDF no se quita el
 
 L12 — Bugfix (user): «cuando doy click sobre el selector, luego si hago click fuera de el no se quita». El contenido del modal cierra las sugerencias en mouse_down; el combobox detiene la propagación para clics internos. Test `document_editor::tests` 18 passed, `clippy -p mirk-ui --all-targets -D warnings` y build verdes; app reiniciada.
 
-L13 — Ajuste visual (user): «la pantalla ajustes maximizada en la aplicacion no tiene el suficiente espacio top para separarse de la barra superior, tambien le hace mas separacion entre la columna derecha e izquierda». `settings_screen` maximizado: pt 16→56, gap 42→64, padding tras divider 41→63; artboard 09 actualizado. `cargo fmt --check` y `cargo build -p mirk-ui` verdes; app reiniciada.
+L13 — Ajuste visual (user): «la pantalla ajustes maximizada en la aplicacion no tiene el suficiente espacio top para separarse de la barra superior, tambien le hace mas separacion entre la columna derecha e izquierda». `settings_screen` maximizado: pt 16→56, gap 42→64, padding tras divider 41→63; artboard 12 actualizado. `cargo fmt --check` y `cargo build -p mirk-ui` verdes; app reiniciada.
 
 L14 — Bugfix visual (user): «los documentos en la pantalla biblioteca tienen una presentacion media rara». En maximizado la grilla pasaba a 8 columnas en pantallas anchas mientras la página trae 14 documentos (dos filas de 7), dejando la segunda fila con 6. Ahora maximizado fija 7 columnas (3 en ventana); test book_grid incluye 1440/1920. `cargo fmt --check`, 3 tests de book_grid y build verdes; app reiniciada. (Recordatorio: la revisión nativa del candidato completo sigue bloqueada por `lens_context_budget_exceeded`; no hay autoridad creada.)
 

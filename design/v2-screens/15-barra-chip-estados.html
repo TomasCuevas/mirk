@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=900">
+<title>Barra superior · estados del chip de actualización</title>
+<style>
+:root{
+  --canvas:#0a0714; --surface:rgba(255,255,255,.035); --surface-1:rgba(255,255,255,.05);
+  --surface-2:rgba(255,255,255,.075); --surface-3:rgba(255,255,255,.11);
+  --glass:rgba(18,13,32,.5); --glass-strong:rgba(24,18,40,.68);
+  --glass-border:rgba(255,255,255,.1); --glass-highlight:rgba(255,255,255,.12); --glass-blur:20px;
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.13);
+  --line-focus:#a9b8f0; --fg:#f2eef9; --fg-muted:#a79fbb; --fg-subtle:#7b7391; --fg-on-loud:#0b0714;
+  --brand:#e6a3c9; --brand-glow:rgba(230,163,201,.35); --brand-mid:#c47aa8; --brand-mid-soft:rgba(196,122,168,.22);
+  --danger:#e58a95; --success:#8fd6b4; --warning:#e0b78d; --info:#a9b8f0;
+  --font-sans:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-display:"Instrument Serif",Georgia,serif;
+  --text-xs:11px; --text-sm:13px; --text-base:14px; --text-lg:16px; --text-xl:18px; --display:30px;
+  --r-xs:4px; --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:16px; --r-full:999px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px;
+  --ease:cubic-bezier(.2,.8,.2,1); --fast:120ms;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--canvas);color:var(--fg);font-family:var(--font-sans);font-size:var(--text-base);
+  line-height:1.45;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block}
+.ico{width:16px;height:16px;flex:none;pointer-events:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sheet{height:100%;padding:26px 32px 24px;display:flex;flex-direction:column;gap:18px}
+.head{display:flex;align-items:flex-end;gap:18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.head .grow{flex:1;min-width:0}
+.kicker{margin:0 0 4px;font-size:var(--text-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted);font-weight:500}
+h1{margin:0;font-family:var(--font-display);font-weight:400;font-size:var(--display);line-height:1.05;letter-spacing:-.012em}
+.lede{margin:0;color:var(--fg-muted);font-size:var(--text-sm);max-width:38ch;text-align:right}
+.states{display:flex;flex-direction:column;gap:14px;flex:1;min-height:0;justify-content:center}
+.state{display:grid;grid-template-columns:190px minmax(0,1fr);align-items:center;gap:18px}
+.state-label{min-width:0}
+.state-label .name{display:flex;align-items:baseline;gap:8px;font-size:var(--text-sm);font-weight:500;color:var(--fg)}
+.state-label .num{font-size:var(--text-xs);color:var(--fg-muted);font-variant-numeric:tabular-nums;letter-spacing:.08em}
+.state-label .note{margin:3px 0 0;font-size:var(--text-xs);color:var(--fg-muted);line-height:1.45}
+/* tira de barra superior: el chip vive a la izquierda de los controles de ventana */
+.topbar-demo{height:56px;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 12px;
+  border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface)}
+.wc{display:flex;gap:2px}
+.wc .wbtn{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-xs);color:var(--fg-muted)}
+/* chip: 26 px de alto, padding 10 px, icono 13 px, texto 11.5 px medium */
+.update-chip{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 10px;border-radius:var(--r-full);
+  border:1px solid var(--line-strong);background:var(--surface-1);color:var(--fg-muted);
+  font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
+.update-chip .upd-ico{width:13px;height:13px;flex:none;color:var(--fg-subtle);stroke:currentColor;fill:none;
+  stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.update-chip.available{border-color:var(--brand-mid);background:var(--brand-mid-soft);color:var(--fg);cursor:pointer;
+  transition:background var(--fast) var(--ease),border-color var(--fast) var(--ease),color var(--fast) var(--ease)}
+.update-chip.available .upd-ico{color:var(--brand)}
+.update-chip.available:hover{border-color:var(--brand);background:var(--brand-mid);color:var(--fg-on-loud)}
+.update-chip.available:hover .upd-ico{color:var(--fg-on-loud)}
+.update-chip.installing{cursor:default}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body style="width:900px;height:360px">
+<div class="sheet">
+  <header class="head">
+    <div class="grow">
+      <p class="kicker">Barra superior</p>
+      <h1>Chip de actualización</h1>
+    </div>
+    <p class="lede">Tres estados del mismo pill, siempre a la izquierda de los controles de ventana.</p>
+  </header>
+  <div class="states">
+    <div class="state">
+      <div class="state-label">
+        <span class="name"><span class="num">01</span>Al día</span>
+        <p class="note">Versión instalada, sin actualización disponible. Superficie neutra.</p>
+      </div>
+      <div class="topbar-demo" role="group" aria-label="Barra superior con versión instalada">
+        <span class="update-chip" aria-label="Versión instalada v0.8.1">
+          v0.8.1
+        </span>
+        <div class="wc" aria-hidden="true">
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M4.5 12.75h15"/></svg></span>
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M6 4.5h12q1.5 0 1.5 1.5v12q0 1.5-1.5 1.5H6q-1.5 0-1.5-1.5V6q0-1.5 1.5-1.5Z"/></svg></span>
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></span>
+        </div>
+      </div>
+    </div>
+    <div class="state">
+      <div class="state-label">
+        <span class="name"><span class="num">02</span>Actualización disponible</span>
+        <p class="note">Botón: inicia la descarga. Único uso de brand en el chip.</p>
+      </div>
+      <div class="topbar-demo" role="group" aria-label="Barra superior con actualización disponible">
+        <button class="update-chip available" type="button" aria-label="Actualizar a 0.8.2">
+          <svg class="upd-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></svg>
+          Actualizar a 0.8.2
+        </button>
+        <div class="wc" aria-hidden="true">
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M4.5 12.75h15"/></svg></span>
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M6 4.5h12q1.5 0 1.5 1.5v12q0 1.5-1.5 1.5H6q-1.5 0-1.5-1.5V6q0-1.5 1.5-1.5Z"/></svg></span>
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></span>
+        </div>
+      </div>
+    </div>
+    <div class="state">
+      <div class="state-label">
+        <span class="name"><span class="num">03</span>Instalando</span>
+        <p class="note">Estado de progreso, no un segundo botón. Superficie neutra.</p>
+      </div>
+      <div class="topbar-demo" role="group" aria-label="Barra superior durante la instalación">
+        <span class="update-chip installing" role="status" aria-live="polite" aria-label="Instalando 38 %">
+          <svg class="upd-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></svg>
+          Instalando 38 %
+        </span>
+        <div class="wc" aria-hidden="true">
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M4.5 12.75h15"/></svg></span>
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M6 4.5h12q1.5 0 1.5 1.5v12q0 1.5-1.5 1.5H6q-1.5 0-1.5-1.5V6q0-1.5 1.5-1.5Z"/></svg></span>
+          <span class="wbtn"><svg class="ico" viewBox="0 0 24 24"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,47 +1,48 @@
 {
-  "title": "Mirk v2 — pantallas",
-  "brief": "Rediseño completo de Inicio, Biblioteca, Lector, Ajustes y estados. Se mantienen tipografías y paleta; se cambia el lenguaje de iconos, la estructura de cada pantalla y se eliminan los modos de 2, 3 y 4 por fila: solo ventana (3 por fila) o maximizado. La navegación pasa a un riel fijo a la izquierda presente en todos los tamaños; una sola fila superior con hairline reemplaza la barra de vidrio; el vidrio queda solo para lo que flota (diálogo, aviso, popover). Los controles de ventana son tres y en orden: minimizar, maximizar o restaurar, y cerrar en la bandeja. Cerrar en la bandeja oculta la ventana en la bandeja del sistema; no cierra la aplicación. Las cards muestran el progreso solo en porcentaje y las carpetas siempre incluyen subcarpetas.",
+  "title": "Mirk v2 — pantallas actuales",
+  "brief": "Conjunto canónico actual de pantallas y overlays de Mirk: Inicio, Biblioteca con scroll infinito, Lector con barra inferior y maximizada, Ajustes con novedades, Editor de documento, Estados, barra superior con chip de actualización, Historial (menú, copias, confirmaciones y páginas leídas) y Novedades de actualización. Se mantienen tipografías y paleta; se cambia el lenguaje de iconos, la estructura de cada pantalla y se eliminan los modos de 2, 3 y 4 por fila: solo ventana (634 × 844, tres columnas) o maximizado (1440 × 900, siete columnas). La navegación pasa a un riel fijo a la izquierda presente en todos los tamaños; una sola fila superior con hairline reemplaza la barra de vidrio; el vidrio queda solo para lo que flota (diálogo, aviso, popover). Los controles de ventana son tres y en orden: minimizar, maximizar o restaurar, y cerrar en la bandeja. Cerrar en la bandeja oculta la ventana en la bandeja del sistema; no cierra la aplicación. Las cards muestran el progreso solo en porcentaje y las carpetas siempre incluyen subcarpetas. La barra superior muestra el chip de versión/actualización en sus estados: versión instalada (v0.8.1), actualización disponible (Actualizar a 0.8.2) e instalación en curso (Instalando 38 %).",
   "feature": "odd/tasks/mirk-v2.md",
+  "status": "canonical",
   "artboards": [
     {
       "file": "01-inicio-windowed.html",
       "title": "Inicio · ventana (634 px)",
-      "tradeoff": "Hero de un solo libro, tres portadas por franja; sin carruseles ni flechas y progreso siempre en porcentaje.",
+      "tradeoff": "Hero de un solo libro, tres portadas por franja; sin carruseles ni flechas, progreso siempre en porcentaje y chip de versión instalada 0.8.1 en la barra superior.",
       "width": 634,
       "height": 844
     },
     {
       "file": "02-inicio-maximized.html",
       "title": "Inicio · maximizado",
-      "tradeoff": "Mismo orden, siete por franja; nada se reconstruye, solo entran más libros y el progreso siempre en porcentaje.",
+      "tradeoff": "Mismo orden, siete por franja; nada se reconstruye, solo entran más libros, el progreso siempre en porcentaje y el chip de versión v0.8.1 junto a los controles.",
       "width": 1440,
       "height": 900
     },
     {
       "file": "03-biblioteca-windowed.html",
-      "title": "Biblioteca · ventana",
-      "tradeoff": "Tres columnas fijas; bajo el título y el resumen viven la búsqueda y dos selectores con línea inferior, icono, etiqueta, valor y chevron; una sola paginación.",
+      "title": "Biblioteca · ventana con scroll infinito (634 px)",
+      "tradeoff": "Tres columnas fijas con scroll infinito y sin controles de página; la fila «Cargando más libros…» se ancla al pie sobre un degradado para quedar visible en 634×844 sin quitar cabecera ni filtros; en la app vive al final del lote cargado.",
       "width": 634,
       "height": 844
     },
     {
       "file": "04-biblioteca-maximized.html",
-      "title": "Biblioteca · maximizado",
-      "tradeoff": "Auto-fill de siete columnas; el título y su resumen encabezan la pantalla, y debajo van búsqueda y filtros con línea inferior e icono, más una sola paginación.",
+      "title": "Biblioteca · maximizado con scroll infinito (1440 px)",
+      "tradeoff": "Siete columnas con scroll infinito y sin controles de página; la misma fila de carga se ancla al pie sobre un degradado para ser visible sin desplazar la cabecera ni los filtros.",
       "width": 1440,
       "height": 900
     },
     {
       "file": "05-lector-windowed.html",
-      "title": "Lector · ventana",
-      "tradeoff": "Sin pie: zoom, concentración y página viven en la fila superior; la hoja blanca es el PDF real y la portada junto al título queda solo en maximizado.",
+      "title": "Lector · ventana con barra inferior",
+      "tradeoff": "Título y autor junto a la portada con elipsis; página, zoom y concentración en una barra inferior fija.",
       "width": 634,
       "height": 844
     },
     {
       "file": "06-lector-maximized.html",
       "title": "Lector · maximizado",
-      "tradeoff": "La hoja crece a 640 px con el mismo cromo; la portada en miniatura aparece junto al título y el canal de progreso se queda en el borde derecho.",
+      "tradeoff": "En maximizado página, zoom y concentración vuelven a la barra superior, junto a portada, título y autor.",
       "width": 1440,
       "height": 900
     },
@@ -53,32 +54,130 @@
       "height": 900
     },
     {
-      "file": "08-ajustes-windowed.html",
-      "title": "Ajustes · ventana",
-      "tradeoff": "Las carpetas agrupan los PDF y sus rutas. El signo menos identifica la confirmación para quitar una carpeta.",
+      "file": "08-lector-titulo-hover.html",
+      "title": "Lector · título con hover",
+      "tradeoff": "Estado de hover sobre un título truncado: popup con el título completo.",
       "width": 634,
       "height": 844
     },
     {
-      "file": "09-ajustes-maximized.html",
-      "title": "Ajustes · maximizado",
-      "tradeoff": "Una línea vertical separa la columna de carpetas de las preferencias. Agregar carpeta ocupa todo el ancho de la izquierda.",
+      "file": "09-lector-opciones-hover.html",
+      "title": "Lector · opciones con hover",
+      "tradeoff": "Estado de hover de una opción en la barra inferior: popover con la etiqueta del control.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "10-lector-opciones-hover-max.html",
+      "title": "Lector · opciones con hover · maximizado",
+      "tradeoff": "Estado de hover de una opción en la barra superior maximizada: el mismo popover debajo del control.",
       "width": 1440,
       "height": 900
     },
     {
-      "file": "10-estados.html",
+      "file": "11-ajustes-windowed.html",
+      "title": "Ajustes · ventana (634 px)",
+      "tradeoff": "Las carpetas agrupan los PDF y sus rutas; en Aplicación, una fila propia Novedades de Mirk debajo de Versión (0.8.1) permite reabrir el modal sin competir con Buscar actualizaciones. El signo menos identifica la confirmación para quitar una carpeta.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "12-ajustes-maximized.html",
+      "title": "Ajustes · maximizado",
+      "tradeoff": "Una línea vertical separa la columna de carpetas de las preferencias; Agregar carpeta ocupa todo el ancho de la izquierda y Aplicación incluye la misma fila Novedades de Mirk que en ventana.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "13-editor-documento.html",
+      "title": "Editor de documento",
+      "tradeoff": "Ficha de la obra sobre la biblioteca: portada grande junto al título y los autores, elección entre página e imagen y una sola fila de acciones al pie.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "14-estados.html",
       "title": "Estados, avisos y confirmaciones",
       "tradeoff": "Galería editorial de estados contextuales: confirmación, errores en línea, escaneo indeterminado, avisos junto a su contexto y actualizaciones; las carpetas siempre incluyen subcarpetas.",
       "width": 1280,
       "height": 1460
     },
     {
-      "file": "11-editor-documento.html",
-      "title": "Editor de documento",
-      "tradeoff": "Ficha de la obra sobre la biblioteca: portada grande junto al título y los autores, elección entre página e imagen y una sola fila de acciones al pie.",
+      "file": "15-barra-chip-estados.html",
+      "title": "Barra superior · estados del chip de actualización",
+      "tradeoff": "Banco de tres tiras de barra superior con los chips alineados a la izquierda de los controles de ventana; solo la variante actualizable usa brand, las otras dos usan superficies neutras y el chip al día muestra v0.8.1 sin icono.",
+      "width": 900,
+      "height": 360
+    },
+    {
+      "file": "16-historial-windowed.html",
+      "title": "Historial · ventana",
+      "tradeoff": "Un solo botón ⋯ discreto en el encabezado; las acciones secundarias no compiten con el calendario ni con el registro del día.",
       "width": 634,
       "height": 844
+    },
+    {
+      "file": "17-historial-maximizado.html",
+      "title": "Historial · maximizado",
+      "tradeoff": "Mantiene la densidad del calendario y el panel del día; el disparador del menú queda lejos del contenido principal.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "18-historial-menu.html",
+      "title": "Historial · menú de opciones",
+      "tradeoff": "Menú expandido sobre el historial; las acciones están a un clic y el contenedor admite futuras opciones antes del separador.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "19-historial-copias.html",
+      "title": "Historial · copias",
+      "tradeoff": "Modal de copias en ventana angosta; las filas ocupan dos líneas y Restaurar y Borrar quedan siempre visibles.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "20-historial-confirmaciones.html",
+      "title": "Historial · confirmaciones y estados",
+      "tradeoff": "Concentra confirmaciones, vacío, avisos, error y el menú extensible en un tablero; requiere más alto que una pantalla real.",
+      "width": 1280,
+      "height": 1040
+    },
+    {
+      "file": "21-historial-paginas.html",
+      "title": "Historial · páginas leídas",
+      "tradeoff": "Las entradas nativas muestran Ver páginas y expanden los rangos leídos de ese día; las externas no ofrecen acción porque no tienen páginas.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "22-novedades-windowed.html",
+      "title": "Novedades · ventana",
+      "tradeoff": "En ventana no maximizada el modal mide 480 px de ancho y como máximo 620 px de alto, dejando aire alrededor con el pie Entendido siempre visible; la lista de versiones se desplaza adentro.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "23-novedades-una-version.html",
+      "title": "Novedades · una sola versión",
+      "tradeoff": "Con una sola versión nueva el modal conserva el ancho compacto de ventana y se adapta al contenido sin scroll.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "24-novedades-maximizado.html",
+      "title": "Novedades · maximizado",
+      "tradeoff": "En pantalla completa el modal se ensancha un 50%: 816 px (antes 544) centrado sobre el inicio, manteniendo el alto disponible para ver más versiones a la vez.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "25-novedades-contenido.html",
+      "title": "Novedades · banco de contenido completo",
+      "tradeoff": "Tablero de revisión de copy: muestra todas las entradas de 0.1.0 a 0.8.0; en la app el modal muestra las versiones posteriores a la anterior del usuario y, al reabrirlo, todas hasta la actual.",
+      "width": 634,
+      "height": 2160
     }
   ]
 }

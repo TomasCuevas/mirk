@@ -52,7 +52,11 @@ svg{display:block}
 .wide .main{padding:0 48px 40px}
 .toprow{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;height:44px;
   background:linear-gradient(var(--canvas) 72%,transparent)}
-.wc{margin-left:auto;display:flex;gap:2px}
+.topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.update-chip{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 10px;border-radius:var(--r-full);
+  border:1px solid var(--line-strong);background:var(--surface-1);color:var(--fg-muted);
+  font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
+.wc{display:flex;gap:2px}
 .wc button{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-xs);color:var(--fg-muted)}
 .wc button:hover{background:var(--surface-2);color:var(--fg)}
 .wc .ico{width:16px;height:16px;stroke-width:1.8}
@@ -217,11 +221,11 @@ h1{font-family:var(--font-display);font-weight:400;font-size:var(--display);lett
   <button class="nav rail-foot"  aria-label="Ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
 </nav>
 <main class="main">
-  <div class="toprow"><span class="meta sub">Todo al día</span><div class="wc">
+  <div class="toprow"><span class="meta sub">Todo al día</span><div class="topbar-right"><span class="update-chip" aria-label="Versión instalada v0.8.1">v0.8.1</span><div class="wc">
   <button aria-label="Minimizar" title="Minimizar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.75h15"/></svg></button>
   <button aria-label="Restaurar" title="Restaurar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.75 8.25h12v12h-12ZM8.25 5.25v-1.5h12v12h-1.5"/></svg></button>
   <button aria-label="Cerrar en la bandeja" title="Cerrar en la bandeja"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.25 5.25l13.5 13.5M18.75 5.25l-13.5 13.5"/></svg></button>
-</div></div>
+</div></div></div>
   <h1>Inicio</h1>
   <div class="band"><section class="hero" aria-labelledby="hero-title">
     <div class="hero-art">
