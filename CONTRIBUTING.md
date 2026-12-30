@@ -93,6 +93,27 @@ to un-publish.
 `scripts/version-sync.sh --tag` refuses to build a release whose tag disagrees with
 `[workspace.package] version` in `Cargo.toml` — that one number is the only place the version lives.
 
+### What's new after an update
+
+Every release must add its user-facing news to the update modal; otherwise a reader who upgrades sees
+no explanation of what changed. The modal is built from two files:
+
+- `crates/mirk-ui-model/src/whats_new.rs` — add a `Release` at the **top** of `RELEASES` with the new
+  `version`, its `date_key` and the `change_keys` for that version. `parse_version`/`should_show`
+  filter releases strictly after the reader's stored version up to the running version; the catalog
+  must stay in strict descending semver order. A test fails if the running `CARGO_PKG_VERSION` has no
+  entry.
+- `crates/mirk-i18n/src/catalog.rs` — add the matching `whatsNew.vX_Y_Z.date` and
+  `whatsNew.vX_Y_Z.c1`… keys to `KEYS`, `en` and `es`, using the exact same placeholders in both
+  languages. Write one short sentence per change in plain language for all readers, describing what
+  they see rather than implementation details (no migrations, tables, crate or file names, or protocol
+  jargon). Then bump the pinned key count in `crates/mirk-i18n/src/lib.rs`.
+
+Run `cargo test -p mirk-ui-model whats_new` and `cargo test -p mirk-i18n` before the release tag. The
+approved visual reference and wording rules live in `design/versiones-nuevas/` and
+`odd/tasks/whats-new-modal.md`; the modal's trigger and dismissal are in
+`crates/mirk-ui/src/whats_new.rs` and `crates/mirk-ui/src/state.rs`.
+
 mirk updates itself, and that needs a minisign signing key pair.
 
 - **The public key** lives in `crates/mirk-ui/src/updater.rs` as `PUBLIC_KEY`: the base64 of the whole

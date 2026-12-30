@@ -200,6 +200,15 @@ mod tests {
     }
 
     #[test]
+    fn the_running_version_has_an_entry_for_the_update_modal() {
+        let current = env!("CARGO_PKG_VERSION");
+        assert!(
+            RELEASES.iter().any(|release| release.version == current),
+            "releasing {current} requires an entry in RELEASES and its whatsNew.* keys so the update modal explains what changed"
+        );
+    }
+
+    #[test]
     fn catalog_covers_published_versions_in_strict_descending_semver_order() {
         assert_eq!(
             versions(&RELEASES.iter().collect::<Vec<_>>()),
