@@ -1,6 +1,6 @@
 # Feature: Novedades tras una actualización
 
-Status: in_progress — mockup aprobado, implementación pendiente
+Status: done — T1–T3 implementadas y verificadas; T4 evidencia registrada (verificación visual live no disponible: entorno sin DISPLAY)
 Created: 2026-12-30
 Branch: `feat/whats-new-modal`
 Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
@@ -25,10 +25,10 @@ Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
 
 | ID | Specs | Task | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2, S5 | Modelo de novedades bilingüe (`mirk-ui-model`): catálogo de versiones, filtrado por versión previa/actual, fechas y pruebas | inline | |
-| T2 | S1, S3 | Persistencia de la última versión vista y detección de actualización al arrancar (`mirk-app` commands + `mirk-ui` state) con pruebas | inline | |
-| T3 | S1, S4, S6, S7 | Modal de Novedades en `mirk-ui`, copys i18n es/en y pruebas de UI | inline | |
-| T4 | S1-S7 | Verificación: fmt, clippy, tests workspace, build x11, app de prueba y evidencia | inline | |
+| T1 | S2, S5 | Modelo de novedades bilingüe (`mirk-ui-model`): catálogo de versiones, filtrado por versión previa/actual, fechas y pruebas | inline | `c36d247` |
+| T2 | S1, S3 | Persistencia de la última versión vista y detección de actualización al arrancar (`mirk-app` commands + `mirk-ui` state) con pruebas | inline | `47a0791` |
+| T3 | S1, S4, S6, S7 | Modal de Novedades en `mirk-ui`, copys i18n es/en y pruebas de UI | inline | `47a0791` |
+| T4 | S1-S7 | Verificación: fmt, clippy, tests workspace, build x11, app de prueba y evidencia | inline | `47a0791` |
 
 ## Log
 
@@ -39,3 +39,5 @@ Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
 - **L2 — Mockup aprobado (2026-12-30):** el owner aprobó los 4 tableros de `design/versiones-nuevas/` (ventana multi-versión, ventana una versión, maximizado y banco de copy 0.1.0–0.7.0) y autorizó implementar. Textos aprobados: título «Novedades de Mirk», botón «Entendido», aviso «Podés cerrar con Esc», etiqueta «Versión actual»; entradas simples por versión.
 - **L3 — Decisión de datos:** el catálogo de cambios vive en la app (es/en) para funcionar sin red y sin límites de API; las notas de GitHub no se consultan en tiempo de ejecución. El modal no usa el aviso de actualización disponible en Ajustes ni reemplaza el flujo de instalación.
 - **L4 — Decisión de primera vez:** una instalación nueva sin datos no ve el modal (no hubo actualización); un usuario con datos existentes sin versión registrada ve todo el historial disponible hasta la versión actual, para cubrir la primera versión que introduce esta función.
+- **L5 — Implementación y verificación (2026-12-30):** T1 en `c36d247` (47 claves `whatsNew.*`, catálogo 0.1.0–0.7.0, helpers semánticos, setting `last_seen_version`, fix R2-001 de artboards). T2–T3 en `47a0791` (detección al cargar, persistencia al cerrar, modal GPUI accesible, seed del capturador para que el modal no tape capturas existentes). Evidencia: `cargo fmt --all --check` ok; `cargo clippy --workspace --all-targets -- -D warnings` ok; `cargo test --workspace` 1107 passed / 0 failed; `cargo check -p mirk-ui --features x11` ok; `scripts/version-sync.sh --check` ok; checks de UI 211, modelo whats_new 8, i18n 11. Límite: el entorno no tiene DISPLAY/Wayland para abrir la ventana de prueba; la verificación visual quedó en el mockup aprobado y los tests estructurales/de estado; `cargo check --features test-support` no aplica porque es feature de dev-dependencia de GPUI (el módulo de captura ya compiló con los tests).
+- **L6 — Slice boundary:** tres commits de trabajo para la feature (`a38d90a` diseño/plan, `c36d247` catálogo/setting, `47a0791` modal+estado+capturador). El acumulado supera el tamaño de una revisión única (~2149 líneas HTML/CSS/Rust), por lo que la entrega se revisa/divide por slice en el flujo RDD.
