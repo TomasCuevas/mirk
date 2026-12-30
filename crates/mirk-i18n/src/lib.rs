@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 394, "the catalogue key count");
+        assert_eq!(keys().len(), 441, "the catalogue key count");
     }
 
     #[test]
@@ -312,6 +312,100 @@ mod tests {
             "12 to 21"
         );
         assert_eq!(en.get("history.pagesAnd"), "and");
+    }
+
+    #[test]
+    fn the_whats_new_copy_ships_in_both_languages() {
+        let keys = [
+            "whatsNew.kicker",
+            "whatsNew.title",
+            "whatsNew.subtitle.multi",
+            "whatsNew.subtitle.single",
+            "whatsNew.subtitle.all",
+            "whatsNew.close",
+            "whatsNew.escHint",
+            "whatsNew.done",
+            "whatsNew.currentVersion",
+            "whatsNew.listLabel",
+            "whatsNew.versionLabel",
+            "whatsNew.v0_7_0.date",
+            "whatsNew.v0_6_1.date",
+            "whatsNew.v0_6_0.date",
+            "whatsNew.v0_5_0.date",
+            "whatsNew.v0_4_0.date",
+            "whatsNew.v0_3_0.date",
+            "whatsNew.v0_1_0.date",
+        ];
+        for key in keys {
+            assert!(is_listed(key), "the catalogue misses {key}");
+            let en = Locale::En.translate().get(key);
+            let es = Locale::Es.translate().get(key);
+            assert_ne!(en, key);
+            assert_ne!(es, key);
+            assert_ne!(en, es, "{key} should be translated in both languages");
+        }
+    }
+
+    #[test]
+    fn the_whats_new_copy_matches_the_approved_wording() {
+        let es = Locale::Es.translate();
+        let en = Locale::En.translate();
+        assert_eq!(es.get("whatsNew.kicker"), "Novedades");
+        assert_eq!(es.get("whatsNew.title"), "Novedades de Mirk");
+        assert_eq!(
+            es.with(
+                "whatsNew.subtitle.multi",
+                &[("current", "0.7.0"), ("previous", "0.4.0"), ("count", "4")]
+            ),
+            "Estás en la 0.7.0. Estos son todos los cambios desde la 0.4.0 — 4 versiones nuevas."
+        );
+        assert_eq!(
+            es.with("whatsNew.subtitle.single", &[("current", "0.7.0")]),
+            "Estás en la 0.7.0. Estos son los cambios de esta versión."
+        );
+        assert_eq!(
+            es.with("whatsNew.subtitle.all", &[("current", "0.7.0")]),
+            "Estos son todos los cambios que incorporó Mirk hasta la 0.7.0."
+        );
+        assert_eq!(es.get("whatsNew.close"), "Cerrar");
+        assert_eq!(es.get("whatsNew.escHint"), "Podés cerrar con Esc");
+        assert_eq!(es.get("whatsNew.done"), "Entendido");
+        assert_eq!(es.get("whatsNew.currentVersion"), "Versión actual");
+        assert_eq!(es.get("whatsNew.listLabel"), "Cambios de las versiones");
+        assert_eq!(
+            es.with("whatsNew.versionLabel", &[("version", "0.7.0")]),
+            "Versión 0.7.0"
+        );
+        assert_eq!(en.get("whatsNew.kicker"), "What's new");
+        assert_eq!(en.get("whatsNew.title"), "What's new in Mirk");
+        assert_eq!(en.get("whatsNew.done"), "Got it");
+        assert_eq!(en.get("whatsNew.escHint"), "Press Esc to close");
+        assert_eq!(es.get("whatsNew.v0_7_0.date"), "29 dic 2026");
+        assert_eq!(en.get("whatsNew.v0_7_0.date"), "Dec 29, 2026");
+        assert_eq!(es.get("whatsNew.v0_6_1.date"), "27 dic 2026");
+        assert_eq!(es.get("whatsNew.v0_6_0.date"), "25 dic 2026");
+        assert_eq!(es.get("whatsNew.v0_5_0.date"), "24 dic 2026");
+        assert_eq!(es.get("whatsNew.v0_4_0.date"), "18 dic 2026");
+        assert_eq!(es.get("whatsNew.v0_3_0.date"), "16 dic 2026");
+        assert_eq!(es.get("whatsNew.v0_1_0.date"), "3 nov 2026");
+        assert_eq!(en.get("whatsNew.v0_1_0.date"), "Nov 3, 2026");
+        assert_eq!(
+            es.get("whatsNew.v0_7_0.c1"),
+            "Las páginas leídas ahora cuentan solo si permaneciste en ellas el tiempo suficiente. Las hojeadas rápidas ya no suman páginas ni tiempo."
+        );
+        assert_eq!(
+            es.get("whatsNew.v0_6_1.c1"),
+            "Mientras leés, F11 (o Fn+F11) activa el modo concentración: se ocultan los controles y la ventana pasa a pantalla completa. Otra vez F11 o Esc para volver."
+        );
+        assert_eq!(
+            es.get("whatsNew.v0_5_0.c1"),
+            "Desde el editor podés guardar el título, los autores y la portada directamente en el archivo PDF. Mirk conserva el original para que puedas volver atrás."
+        );
+        let whats_new_keys: Vec<_> = keys()
+            .iter()
+            .filter(|key| key.starts_with("whatsNew."))
+            .collect();
+        assert_eq!(whats_new_keys.len(), 47, "whatsNew key count");
     }
 
     #[test]

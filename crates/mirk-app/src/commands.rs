@@ -1326,6 +1326,28 @@ fn scan_path_if_any_pdf_inner(
     Ok(Some(view))
 }
 
+/// The `settings` key that records the last Mirk version whose "What's new" modal was seen.
+pub const LAST_SEEN_VERSION_SETTING: &str = "last_seen_version";
+
+/// The last version whose "What's new" modal was seen, or `None` when absent or blank.
+pub fn get_last_seen_version(store: &Store) -> Result<Option<String>, MirkError> {
+    Ok(store
+        .get_setting(LAST_SEEN_VERSION_SETTING)?
+        .filter(|version| !version.trim().is_empty()))
+}
+
+/// Records the version whose "What's new" modal was seen, refusing blank input.
+pub fn set_last_seen_version(store: &Store, version: &str) -> Result<(), MirkError> {
+    if version.trim().is_empty() {
+        return Err(MirkError::InvalidInput {
+            field: "version",
+            value: version.to_string(),
+            expected: "a non-empty version".to_string(),
+        });
+    }
+    store.set_setting(LAST_SEEN_VERSION_SETTING, version)
+}
+
 /// The `settings` key that records first-run onboarding as completed or skipped (S10).
 pub const ONBOARDING_SETTING: &str = "onboarding_done";
 
@@ -3437,6 +3459,52 @@ mod tests {
             store.get_setting(ONBOARDING_SETTING).expect("raw setting"),
             Some("true".to_string())
         );
+    }
+
+    #[test]
+    fn last_seen_version_round_trips_and_absent_or_blank_reads_as_none() {
+        let store = in_memory_store();
+        assert_eq!(get_last_seen_version(&store).expect("read"), None);
+        set_last_seen_version(&store, "0.7.0").expect("write");
+        assert_eq!(
+            get_last_seen_version(&store).expect("read"),
+            Some("0.7.0".to_string())
+        );
+        assert_eq!(
+            store
+                .get_setting(LAST_SEEN_VERSION_SETTING)
+                .expect("raw setting"),
+            Some("0.7.0".to_string())
+        );
+        store
+            .set_setting(LAST_SEEN_VERSION_SETTING, "   ")
+            .expect("blank stored value");
+        assert_eq!(get_last_seen_version(&store).expect("read"), None);
+    }
+
+    #[test]
+    fn last_seen_version_refuses_blank_input_and_keeps_the_stored_value() {
+        let store = in_memory_store();
+        set_last_seen_version(&store, "0.6.1").expect("write");
+        for blank in ["", "   "] {
+            let error = set_last_seen_version(&store, blank).expect_err("blank is refused");
+            match error {
+                MirkError::InvalidInput {
+                    field,
+                    value,
+                    expected,
+                } => {
+                    assert_eq!(field, "version");
+                    assert_eq!(value, blank);
+                    assert!(expected.contains("non-empty"), "{expected}");
+                }
+                other => panic!("expected an InvalidInput error, got {other:?}"),
+            }
+            assert_eq!(
+                get_last_seen_version(&store).expect("read"),
+                Some("0.6.1".to_string())
+            );
+        }
     }
 
     #[test]

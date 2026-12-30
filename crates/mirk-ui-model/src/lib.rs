@@ -12,4 +12,5 @@ pub mod reader_progress;
 pub mod reader_session;
 pub mod screens;
 pub mod update;
+pub mod whats_new;
 pub mod window;
