@@ -155,6 +155,11 @@ fn run_capture(scratch: &Scratch) -> Result<(), String> {
     })?;
     let entries = seed_library(&store, &scratch.data)?;
     materialize_covers(&store, &scratch.data, &entries)?;
+    // Captures are seeded existing libraries; record the running version so the first-launch
+    // "What's new" modal does not cover every captured screen. Its own behaviour is covered by
+    // state and modal tests.
+    commands::set_last_seen_version(&store, env!("CARGO_PKG_VERSION"))
+        .map_err(|error| format!("the capture seed version could not be stored: {error}"))?;
     drop(store);
 
     let text_system = Arc::new(CosmicTextSystem::new("Inter"));

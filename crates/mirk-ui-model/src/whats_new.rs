@@ -113,9 +113,7 @@ pub fn all_up_to(current: &str) -> Vec<&'static Release> {
     };
     RELEASES
         .iter()
-        .filter(|release| {
-            parse_version(release.version).is_some_and(|version| version <= current)
-        })
+        .filter(|release| parse_version(release.version).is_some_and(|version| version <= current))
         .collect()
 }
 
@@ -124,9 +122,7 @@ pub fn should_show(
     current: &str,
     has_existing_data: bool,
 ) -> Option<Vec<&'static Release>> {
-    if parse_version(current).is_none() {
-        return None;
-    }
+    parse_version(current)?;
     let releases = match previous {
         Some(previous) => releases_after(previous, current),
         None if has_existing_data => all_up_to(current),
@@ -179,9 +175,7 @@ mod tests {
         let selected = should_show(None, "0.7.0", true).expect("existing data shows all");
         assert_eq!(
             versions(&selected),
-            vec![
-                "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"
-            ]
+            vec!["0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
         );
         assert_eq!(selected, all_up_to("0.7.0"));
     }
@@ -209,9 +203,7 @@ mod tests {
     fn catalog_covers_published_versions_in_strict_descending_semver_order() {
         assert_eq!(
             versions(&RELEASES.iter().collect::<Vec<_>>()),
-            vec![
-                "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"
-            ]
+            vec!["0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
         );
         let parsed: Vec<_> = RELEASES
             .iter()

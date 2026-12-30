@@ -34,6 +34,7 @@ mod text_input;
 mod theme;
 mod tray;
 mod updater;
+mod whats_new;
 mod window_bar;
 
 use std::path::{Path, PathBuf};
@@ -126,6 +127,10 @@ pub struct Shell {
     history_menu_focus: FocusHandle,
     /// Historial's modal focus handle, focused whenever a dialog opens.
     history_modal_focus: FocusHandle,
+    /// The "What's new" modal's focus handle, focused when the modal first appears.
+    whats_new_focus: FocusHandle,
+    /// Whether the "What's new" modal already claimed focus for this appearance.
+    whats_new_focus_claimed: bool,
     /// Ajustes → Biblioteca's own controls, the scan's outcome and the confirmations it opens.
     settings_library: settings_library_screen::SettingsLibraryState,
     /// The open document editor, one dialog for the whole window (BookGrid's own editor).
@@ -308,6 +313,7 @@ impl Shell {
         }
         let history_menu_focus = cx.focus_handle();
         let history_modal_focus = cx.focus_handle();
+        let whats_new_focus = cx.focus_handle();
 
         // T11's named gap: closing the application with a document open never passed through
         // `close_reader`, so the last quiet period, the chosen zoom and the reading session were lost
@@ -367,6 +373,8 @@ impl Shell {
             history,
             history_menu_focus,
             history_modal_focus,
+            whats_new_focus,
+            whats_new_focus_claimed: false,
             settings_library: settings_library_screen::SettingsLibraryState::new(cx),
             editor: None,
             screen_scroller: ScrollHandle::new(),
@@ -801,6 +809,20 @@ impl Shell {
 
     fn t(&self) -> Translate {
         self.state.locale.translate()
+    }
+
+    /// Dismisses the "What's new" modal, recording the shown version and clearing it in memory.
+    fn dismiss_whats_new(&mut self) {
+        let Some(current) = self
+            .state
+            .pending_whats_new
+            .as_ref()
+            .map(|pending| pending.current.clone())
+        else {
+            return;
+        };
+        self.state.dismiss_whats_new(self.store.as_ref(), &current);
+        self.whats_new_focus_claimed = false;
     }
 
     /// Reloads Historial's snapshot and backup list after a successful clear, restore or delete.
@@ -3269,6 +3291,12 @@ impl Render for Shell {
         };
         let update_chip = mirk_ui_model::update::update_chip(&self.state.update, &t);
 
+        if self.state.pending_whats_new.is_some() && !self.whats_new_focus_claimed {
+            let handle = self.whats_new_focus.clone();
+            window.focus(&handle, cx);
+            self.whats_new_focus_claimed = true;
+        }
+
         let mut root = div()
             .size_full()
             .relative()
@@ -3409,6 +3437,20 @@ impl Render for Shell {
                 t,
                 focus: &self.history_modal_focus,
                 actions: &actions,
+                viewport_height: window.viewport_size().height.to_f64() as f32,
+            }) {
+                root = root.child(modal);
+            }
+        }
+
+        // The "What's new" modal sits above every screen and every other overlay (S1, S6).
+        if self.state.pending_whats_new.is_some() {
+            let dismiss = window_action(&weak, |shell, _window, _cx| shell.dismiss_whats_new());
+            if let Some(modal) = whats_new::whats_new_modal(whats_new::WhatsNewView {
+                state: &self.state,
+                t,
+                focus: &self.whats_new_focus,
+                dismiss: &dismiss,
                 viewport_height: window.viewport_size().height.to_f64() as f32,
             }) {
                 root = root.child(modal);

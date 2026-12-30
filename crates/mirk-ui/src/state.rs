@@ -21,6 +21,7 @@ use mirk_ui_model::screens::{
     Screen, View, WatchedFolder,
 };
 use mirk_ui_model::update::UpdateState;
+use mirk_ui_model::whats_new::Release;
 use mirk_ui_model::window::{
     self as window_model, WindowLayout, DEFAULT_WINDOW_LAYOUT, RESTORE_WINDOW_LAYOUT,
 };
@@ -65,6 +66,19 @@ pub struct AppState {
     pub store_error: Option<FailureReason>,
     /// Whether first-run onboarding was completed or skipped (S10).
     pub onboarding_done: bool,
+    /// The "What's new" modal waiting to be dismissed after an update, if any.
+    pub pending_whats_new: Option<PendingWhatsNew>,
+}
+
+/// The releases one update shows, plus the versions the modal's wording names.
+#[derive(Clone, Debug)]
+pub struct PendingWhatsNew {
+    /// The selected releases, newest first.
+    pub releases: Vec<&'static Release>,
+    /// The version the reader came from, or `None` for existing data with no stored version.
+    pub previous: Option<String>,
+    /// The running version.
+    pub current: String,
 }
 
 impl AppState {
@@ -88,6 +102,7 @@ impl AppState {
             reading_from: ReaderOrigin::Library,
             store_error: None,
             onboarding_done: false,
+            pending_whats_new: None,
         }
     }
 
@@ -98,6 +113,62 @@ impl AppState {
         self.load_library(store);
         self.load_folders(store);
         self.load_onboarding(store);
+        self.load_whats_new(store);
+    }
+
+    /// Decides whether this launch shows the "What's new" modal, using the running version.
+    pub(crate) fn load_whats_new(&mut self, store: &Store) {
+        self.load_whats_new_for(store, env!("CARGO_PKG_VERSION"));
+    }
+
+    /// The version-taking form of [`Self::load_whats_new`], so tests can use synthetic versions.
+    pub(crate) fn load_whats_new_for(&mut self, store: &Store, current_version: &str) {
+        let previous = match commands::get_last_seen_version(store) {
+            Ok(version) => version,
+            Err(error) => {
+                eprintln!("the last seen version could not be read: {error}");
+                None
+            }
+        };
+        let has_existing_data = self.onboarding_done
+            || !self.entries.is_empty()
+            || self
+                .folders
+                .as_ref()
+                .is_some_and(|folders| !folders.is_empty());
+        match mirk_ui_model::whats_new::should_show(
+            previous.as_deref(),
+            current_version,
+            has_existing_data,
+        ) {
+            Some(releases) => {
+                self.pending_whats_new = Some(PendingWhatsNew {
+                    releases,
+                    previous,
+                    current: current_version.to_string(),
+                });
+            }
+            None => {
+                self.pending_whats_new = None;
+                // A fresh empty install has no update to announce, but records this build so the
+                // next real update is shown (S3).
+                if previous.is_none() && !has_existing_data {
+                    if let Err(error) = commands::set_last_seen_version(store, current_version) {
+                        eprintln!("the last seen version could not be stored: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dismisses the modal and records the running version, clearing memory even if the write fails.
+    pub(crate) fn dismiss_whats_new(&mut self, store: Option<&Store>, current_version: &str) {
+        self.pending_whats_new = None;
+        if let Some(store) = store {
+            if let Err(error) = commands::set_last_seen_version(store, current_version) {
+                eprintln!("the last seen version could not be stored: {error}");
+            }
+        }
     }
 
     /// Records a store-open failure as screen state and stops the first-read loader.
@@ -717,6 +788,203 @@ mod tests {
         assert_eq!(
             commands::get_onboarding_done(&store).expect("read"),
             Some(true)
+        );
+    }
+
+    fn load_ready_state(store: &Store) -> AppState {
+        let mut state = AppState::new();
+        state.load_library(store);
+        state.load_folders(store);
+        state.load_onboarding(store);
+        state
+    }
+
+    fn release_versions(pending: &PendingWhatsNew) -> Vec<&'static str> {
+        pending
+            .releases
+            .iter()
+            .map(|release| release.version)
+            .collect()
+    }
+
+    fn sample_entry() -> LibraryEntry {
+        LibraryEntry {
+            id: 1,
+            path: "/library/one.pdf".to_string(),
+            title: "One".to_string(),
+            user_title: None,
+            authors: Vec::new(),
+            reader_authors: Vec::new(),
+            pages: None,
+            progress: None,
+            cover_page: None,
+            cover_image: None,
+            cover_source: None,
+        }
+    }
+
+    #[test]
+    fn fresh_install_without_data_records_the_current_version_and_shows_nothing() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let mut state = load_ready_state(&store);
+        state.load_whats_new_for(&store, "0.7.0");
+
+        assert!(state.pending_whats_new.is_none());
+        assert!(!state.onboarding_done);
+        assert_eq!(
+            commands::get_last_seen_version(&store).expect("read"),
+            Some("0.7.0".to_string()),
+            "a fresh install records its version immediately"
+        );
+    }
+
+    #[test]
+    fn legacy_existing_data_without_a_stored_version_shows_every_release() {
+        let all = vec![
+            "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0",
+        ];
+
+        let completed = Store::open_in_memory().expect("in-memory store");
+        commands::set_onboarding_done(&completed).expect("onboarding completed");
+        let mut state = load_ready_state(&completed);
+        state.load_whats_new_for(&completed, "0.7.0");
+        let pending = state
+            .pending_whats_new
+            .as_ref()
+            .expect("existing data shows every release");
+        assert_eq!(pending.previous, None);
+        assert_eq!(pending.current, "0.7.0");
+        assert_eq!(release_versions(pending), all);
+        assert_eq!(
+            commands::get_last_seen_version(&completed).expect("read"),
+            None,
+            "showing the modal does not record the version before dismissal"
+        );
+
+        let folders = Store::open_in_memory().expect("in-memory store");
+        folders
+            .record_folder("/library/existing", true)
+            .expect("record a folder");
+        let mut state = AppState::new();
+        state.load_library(&folders);
+        state.load_folders(&folders);
+        state.load_whats_new_for(&folders, "0.7.0");
+        assert_eq!(
+            release_versions(state.pending_whats_new.as_ref().expect("folders count")),
+            all
+        );
+
+        let entries = Store::open_in_memory().expect("in-memory store");
+        let mut state = AppState::new();
+        state.entries.push(sample_entry());
+        state.load_whats_new_for(&entries, "0.7.0");
+        assert_eq!(
+            release_versions(state.pending_whats_new.as_ref().expect("entries count")),
+            all
+        );
+    }
+
+    #[test]
+    fn upgrading_across_releases_lists_every_newer_version_newest_first() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.4.0").expect("store previous version");
+        let mut state = load_ready_state(&store);
+        state.load_whats_new_for(&store, "0.7.0");
+
+        let pending = state.pending_whats_new.as_ref().expect("an upgrade shows");
+        assert_eq!(pending.previous.as_deref(), Some("0.4.0"));
+        assert_eq!(pending.current, "0.7.0");
+        assert_eq!(
+            release_versions(pending),
+            vec!["0.7.0", "0.6.1", "0.6.0", "0.5.0"]
+        );
+        assert_eq!(
+            commands::get_last_seen_version(&store).expect("read"),
+            Some("0.4.0".to_string()),
+            "the old version stays stored until dismissal"
+        );
+    }
+
+    #[test]
+    fn a_single_newer_release_shows_that_release_only() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.6.1").expect("store previous version");
+        let mut state = load_ready_state(&store);
+        state.load_whats_new_for(&store, "0.7.0");
+
+        let pending = state.pending_whats_new.as_ref().expect("an upgrade shows");
+        assert_eq!(release_versions(pending), vec!["0.7.0"]);
+    }
+
+    #[test]
+    fn same_or_older_current_version_shows_nothing() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.7.0").expect("store previous version");
+        for current in ["0.7.0", "0.6.1"] {
+            let mut state = load_ready_state(&store);
+            state.load_whats_new_for(&store, current);
+            assert!(
+                state.pending_whats_new.is_none(),
+                "{current} must not show a modal"
+            );
+            assert_eq!(
+                commands::get_last_seen_version(&store).expect("read"),
+                Some("0.7.0".to_string()),
+                "the stored version stays unchanged"
+            );
+        }
+    }
+
+    #[test]
+    fn an_undismissed_update_reappears_on_the_next_launch() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.6.1").expect("store previous version");
+
+        let mut first = load_ready_state(&store);
+        first.load_whats_new_for(&store, "0.7.0");
+        assert!(first.pending_whats_new.is_some());
+        drop(first);
+
+        let mut second = load_ready_state(&store);
+        second.load_whats_new_for(&store, "0.7.0");
+        let pending = second
+            .pending_whats_new
+            .as_ref()
+            .expect("the undismissed update reappears");
+        assert_eq!(release_versions(pending), vec!["0.7.0"]);
+    }
+
+    #[test]
+    fn dismissing_the_modal_records_the_current_version_and_clears_it() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.6.1").expect("store previous version");
+        let mut state = load_ready_state(&store);
+        state.load_whats_new_for(&store, "0.7.0");
+        assert!(state.pending_whats_new.is_some());
+
+        state.dismiss_whats_new(Some(&store), "0.7.0");
+        assert!(state.pending_whats_new.is_none());
+        assert_eq!(
+            commands::get_last_seen_version(&store).expect("read"),
+            Some("0.7.0".to_string())
+        );
+
+        let mut next = load_ready_state(&store);
+        next.load_whats_new_for(&store, "0.7.0");
+        assert!(next.pending_whats_new.is_none());
+    }
+
+    #[test]
+    fn dismissing_without_a_store_still_clears_the_modal_in_memory() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.6.1").expect("store previous version");
+        let mut state = load_ready_state(&store);
+        state.load_whats_new_for(&store, "0.7.0");
+        state.dismiss_whats_new(None, "0.7.0");
+        assert!(state.pending_whats_new.is_none());
+        assert_eq!(
+            commands::get_last_seen_version(&store).expect("read"),
+            Some("0.6.1".to_string())
         );
     }
 
