@@ -451,6 +451,9 @@ pub const KEYS: &[&str] = &[
     "whatsNew.v0_8_0.date",
     "whatsNew.v0_8_0.c1",
     "whatsNew.v0_8_0.c2",
+    "whatsNew.v0_8_1.date",
+    "whatsNew.v0_8_1.c1",
+    "whatsNew.v0_8_1.c2",
 ];
 
 pub fn en(key: &str) -> Option<&'static str> {
@@ -901,6 +904,9 @@ pub fn en(key: &str) -> Option<&'static str> {
         "whatsNew.v0_8_0.date" => "Dec 30, 2026",
         "whatsNew.v0_8_0.c1" => "After an update, Mirk shows you a window with everything that changed since the version you had, even if you skipped several versions.",
         "whatsNew.v0_8_0.c2" => "The news is explained in plain words and grouped by version, so you know what changed without technical details.",
+        "whatsNew.v0_8_1.date" => "Dec 30, 2026",
+        "whatsNew.v0_8_1.c1" => "The What's new window now fits better: compact in a window and wider in full screen.",
+        "whatsNew.v0_8_1.c2" => "You can reopen What's new whenever you want from Settings → Application with the See what's new button.",
         _ => return None,
     })
 }
@@ -1353,6 +1359,9 @@ pub fn es(key: &str) -> Option<&'static str> {
         "whatsNew.v0_8_0.date" => "30 dic 2026",
         "whatsNew.v0_8_0.c1" => "Después de una actualización, Mirk te muestra una ventana con todo lo que cambió desde la versión que tenías, aunque hayas salteado varias versiones.",
         "whatsNew.v0_8_0.c2" => "Las novedades están explicadas con palabras simples y agrupadas por versión, para que sepas qué cambió sin entrar en detalles técnicos.",
+        "whatsNew.v0_8_1.date" => "30 dic 2026",
+        "whatsNew.v0_8_1.c1" => "El modal de Novedades ahora se ve más cómodo: compacto en ventana y más ancho en pantalla completa.",
+        "whatsNew.v0_8_1.c2" => "Podés volver a abrir Novedades cuando quieras desde Ajustes → Aplicación con el botón Ver novedades.",
         _ => return None,
     })
 }
