@@ -1,8 +1,8 @@
 //! Biblioteca in the V2 boards 03 and 04 (S7 of `odd/tasks/mirk-v2.md`).
 //!
 //! The screen states its heading and the counts lede, keeps the hairline search/author/sort row and
-//! its popovers, renders the pure cover grid (three columns windowed, seven maximized) and closes
-//! with one hairline pager stating `1–9 de 26` beside quiet previous/next chevrons. The old
+//! its popovers, renders the pure cover grid (three columns windowed, seven maximized) in batches
+//! and closes with a subtle loading row while more books remain (S1/S2). There is no pager. The old
 //! "Continuar leyendo" band and "Recientes" row are gone. An empty library shows the V2 empty plate
 //! with the one loud "Agregar carpeta" action that routes to Ajustes.
 
@@ -15,9 +15,8 @@ use gpui::{
 use mirk_i18n::Translate;
 use mirk_library_model::library::{
     author_filter, current_unix_seconds, describe_library_message, describe_no_matches,
-    describe_page_range, filter_authors, filter_by_author, filter_entries, library_lede,
-    library_view, paginate, sort_entries, FailureReason, LibraryEntry, LibraryPage, LibraryView,
-    SortKey, ALL_AUTHORS, SORT_KEYS,
+    filter_authors, filter_by_author, filter_entries, library_lede, library_view, sort_entries,
+    FailureReason, LibraryEntry, LibraryView, SortKey, ALL_AUTHORS, SORT_KEYS,
 };
 use mirk_ui_model::window::{library_page_size, screen_padding, WindowLayout};
 
@@ -31,8 +30,6 @@ use crate::popover::{self, PopoverKey};
 use crate::text_input::{self, FieldInput, FieldKeyAction, FieldPointerAction, FieldState};
 use crate::theme;
 
-const ICON_PREV: &[u8] = include_bytes!("../assets/icons/chevron_left.svg");
-const ICON_NEXT: &[u8] = include_bytes!("../assets/icons/chevron_right.svg");
 const ICON_CARET: &[u8] = include_bytes!("../assets/icons/chevron_down.svg");
 const ICON_USER: &[u8] = include_bytes!("../assets/icons/user.svg");
 const ICON_SORT: &[u8] = include_bytes!("../assets/icons/sort.svg");
@@ -46,29 +43,45 @@ pub enum SelectKind {
     Sort,
 }
 
-/// The screen's three controls and its page, held as local view state (S3/L19).
+/// The batches Biblioteca loads before the reader scrolls: two make the grid scrollable in both
+/// layouts (18 cards windowed, 28 maximized) while leaving more books to append (S1).
+pub const LIBRARY_INITIAL_BATCHES: usize = 2;
+
+/// The part of the listing Biblioteca has loaded: the visible items of the current batches, the
+/// listing's total and whether more batches remain (S1).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LibraryLoaded {
+    /// The documents drawn in the grid, in the composed order.
+    pub items: Vec<LibraryEntry>,
+    /// How many documents the filtered and ordered listing holds in total.
+    pub total: usize,
+    /// Whether another batch can still be appended.
+    pub has_more: bool,
+}
+
+/// The screen's three controls and its loaded batches, held as local view state (S3/L19).
 ///
 /// The query, the author selector and the order compose over the whole listing in one pipeline, and
-/// the page is cut afterwards, so changing any of them cannot drop another's effect.
+/// the loaded batches are cut afterwards, so changing any of them cannot drop another's effect.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LibraryControls {
     /// What the reader typed into the search field.
     pub query: String,
     /// The order the sort selector holds.
     pub sort: SortKey,
-    /// The page the reader asked for; `paginate` clamps it into range.
-    pub page: i64,
+    /// How many layout batches the grid has loaded.
+    pub batches: usize,
     /// The author selector's own value, where [`ALL_AUTHORS`] means "all".
     pub author_choice: String,
 }
 
 impl LibraryControls {
-    /// The screen as it opens: everything, in title order, on the first page.
+    /// The screen as it opens: everything, in title order, with the initial batches loaded.
     pub fn new() -> Self {
         Self {
             query: String::new(),
             sort: SortKey::Title,
-            page: 1,
+            batches: LIBRARY_INITIAL_BATCHES,
             author_choice: ALL_AUTHORS.to_string(),
         }
     }
@@ -92,20 +105,68 @@ impl LibraryControls {
         sort_entries(&by_author, self.sort, locale)
     }
 
-    /// The page of the listing the reader is looking at, cut at the layout's own page size (L11).
-    pub fn paged(
+    /// The loaded portion of the listing, capped at the total so it never overruns (S1).
+    pub fn loaded(
         &self,
         entries: &[LibraryEntry],
         locale: &str,
         layout: WindowLayout,
-    ) -> LibraryPage<LibraryEntry> {
+    ) -> LibraryLoaded {
         let visible = self.visible(entries, locale);
-        paginate(&visible, self.page, library_page_size(layout))
+        let total = visible.len();
+        let cap = self
+            .batches
+            .saturating_mul(library_page_size(layout))
+            .min(total);
+        let has_more = cap < total;
+        LibraryLoaded {
+            items: visible.into_iter().take(cap).collect(),
+            total,
+            has_more,
+        }
     }
 
-    /// Turns to `page`, keeping every filter and the order.
-    pub fn turn_to(&mut self, page: i64) {
-        self.page = page.max(1);
+    /// Appends one layout batch when the listing has more, reporting whether anything changed.
+    pub fn load_next_batch(
+        &mut self,
+        entries: &[LibraryEntry],
+        locale: &str,
+        layout: WindowLayout,
+    ) -> bool {
+        if !self.loaded(entries, locale, layout).has_more {
+            return false;
+        }
+        self.batches = self.batches.saturating_add(1);
+        true
+    }
+
+    /// Returns the loaded batches to the initial two without touching the filters or order.
+    pub fn reset_batches(&mut self) {
+        self.batches = LIBRARY_INITIAL_BATCHES;
+    }
+
+    /// Changes the search text and returns to the initial batches when it actually changes.
+    pub fn set_query(&mut self, query: String) {
+        if self.query != query {
+            self.query = query;
+            self.reset_batches();
+        }
+    }
+
+    /// Changes the author filter and returns to the initial batches when it actually changes.
+    pub fn set_author_choice(&mut self, author_choice: String) {
+        if self.author_choice != author_choice {
+            self.author_choice = author_choice;
+            self.reset_batches();
+        }
+    }
+
+    /// Changes the order and returns to the initial batches when it actually changes.
+    pub fn set_sort(&mut self, sort: SortKey) {
+        if self.sort != sort {
+            self.sort = sort;
+            self.reset_batches();
+        }
     }
 
     /// Returns to the controls the screen opens with, as a screen opened afresh does.
@@ -185,7 +246,7 @@ pub fn author_values(entries: &[LibraryEntry], locale: &str) -> Vec<String> {
 
 /// The controls the screen is holding, with the search field's focus and whichever selector is open.
 pub struct LibraryState {
-    /// The reader's filter, order and page.
+    /// The reader's filter, order and loaded batches.
     pub controls: LibraryControls,
     /// The selector whose option list is open, if any.
     pub open_select: Option<SelectKind>,
@@ -251,8 +312,6 @@ pub struct LibraryActions {
     pub choose_author: StrAction,
     /// Chooses one order from the selector.
     pub choose_sort: ValueAction<SortKey>,
-    /// Turns to one page.
-    pub turn_to: ValueAction<i64>,
 }
 
 /// The shell state Biblioteca draws from for a frame.
@@ -293,7 +352,6 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
         edit_document: &actions.edit_document,
     };
     let body = library_body(entries, in_flight, error, &t);
-    let page_size = library_page_size(layout);
 
     let mut screen = div().flex().flex_col().w_full();
 
@@ -325,8 +383,8 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
             screen = screen.child(home_screen::empty_library(&t, on_navigate));
         }
         LibraryBody::Content => {
-            let paged = state.controls.paged(entries, locale, layout);
-            if paged.total == 0 {
+            let loaded = state.controls.loaded(entries, locale, layout);
+            if loaded.total == 0 {
                 let chosen = state.controls.chosen_author(entries, locale);
                 if let Some(line) = no_matches_line(&state.controls.query, &chosen, &t) {
                     screen = screen.child(state_line(line, false));
@@ -334,16 +392,15 @@ pub fn render(view: LibraryScreenView<'_>) -> AnyElement {
             } else {
                 screen = screen.child(div().mt(px(22.0)).w_full().child(book_grid::render_grid(
                     "library",
-                    &paged.items,
+                    &loaded.items,
                     layout,
                     window_width,
                     t,
                     covers,
                     &card_actions,
                 )));
-                if paged.page_count > 1 {
-                    screen =
-                        screen.child(pager("library", &paged, page_size, &t, &actions.turn_to));
+                if loaded.has_more {
+                    screen = screen.child(loading_more_row(&t));
                 }
             }
         }
@@ -738,97 +795,32 @@ pub(crate) fn selector(
     holder.into_any_element()
 }
 
-/// The single hairline pager at the bottom of the grid (boards 03–04): the range of documents on
-/// this page out of the listing's total, beside quiet previous and next chevrons.
-pub(crate) fn pager<T>(
-    id_prefix: &str,
-    paged: &LibraryPage<T>,
-    page_size: usize,
-    t: &Translate,
-    on_turn: &ValueAction<i64>,
-) -> AnyElement {
-    let Some(range) = describe_page_range(paged, page_size, t) else {
-        return div().into_any_element();
-    };
+/// The subtle centered loading row under the grid while more batches remain (S1).
+fn loading_more_row(t: &Translate) -> impl IntoElement {
     div()
-        .id(SharedString::from(format!("{id_prefix}-pager")))
+        .id("library-loading-more")
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap(px(12.0))
+        .justify_center()
+        .gap(px(8.0))
         .w_full()
-        .mt(px(26.0))
-        .pt(px(14.0))
-        .border_t_1()
-        .border_color(theme::line())
-        .aria_label(SharedString::from(t.get("library.pagination")))
-        .child(
-            div()
-                .text_size(theme::text_xs())
-                .text_color(theme::fg_muted())
-                .child(SharedString::from(range)),
-        )
+        .mt(px(22.0))
+        .pb(px(2.0))
+        .text_size(theme::text_sm())
+        .text_color(theme::fg_muted())
         .child(
             div()
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap(px(2.0))
-                .child(pager_button(
-                    format!("{id_prefix}-previous"),
-                    paged.page <= 1,
-                    t.get("library.previousPage"),
-                    ICON_PREV,
-                    paged.page as i64 - 1,
-                    on_turn,
-                ))
-                .child(pager_button(
-                    format!("{id_prefix}-next"),
-                    paged.page >= paged.page_count,
-                    t.get("library.nextPage"),
-                    ICON_NEXT,
-                    paged.page as i64 + 1,
-                    on_turn,
-                )),
+                .justify_center()
+                .size(px(12.0))
+                .rounded_full()
+                .border_1()
+                .border_color(theme::line_strong())
+                .child(div().size(px(4.0)).rounded_full().bg(theme::brand_mid())),
         )
-        .into_any_element()
-}
-
-/// One quiet chevron of the pager: disabled at its end rather than hidden.
-fn pager_button(
-    id: String,
-    disabled: bool,
-    aria_label: String,
-    icon: &'static [u8],
-    target: i64,
-    turn: &ValueAction<i64>,
-) -> impl IntoElement {
-    let mut button = div()
-        .id(SharedString::from(id))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(28.0))
-        .rounded(theme::r_sm())
-        .text_color(theme::fg_muted())
-        .aria_label(SharedString::from(aria_label))
-        .child(
-            svg()
-                .data(icon)
-                .size(px(16.0))
-                .text_color(theme::fg_muted()),
-        );
-    if disabled {
-        button = button.opacity(0.45).cursor_default();
-    } else {
-        let turn = turn.clone();
-        button = button
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_1()).text_color(theme::fg()))
-            .on_click(move |_event, window, cx| turn(target, window, cx));
-    }
-    button
+        .child(SharedString::from(t.get("library.loadingMore")))
 }
 
 #[cfg(test)]
@@ -985,41 +977,133 @@ mod tests {
     }
 
     #[test]
-    fn cuts_a_page_at_the_board_rows_and_keeps_the_filters_when_turning() {
-        let (locale, t) = ("en", english());
-        let listing = entries(30);
+    fn starts_with_enough_batches_to_scroll_in_both_layouts() {
+        let listing = entries(40);
+        let controls = LibraryControls::new();
+
+        let windowed = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(windowed.items.len(), 18);
+        assert_eq!(windowed.total, 40);
+        assert!(windowed.has_more);
+
+        let maximized = controls.loaded(&listing, "en", WindowLayout::Auto);
+        assert_eq!(maximized.items.len(), 28);
+        assert_eq!(maximized.total, 40);
+        assert!(maximized.has_more);
+
+        // A listing shorter than the initial batches is capped at its total and loads no more.
+        let short = controls.loaded(&entries(10), "en", WindowLayout::Columns3);
+        assert_eq!(short.items.len(), 10);
+        assert_eq!(short.total, 10);
+        assert!(!short.has_more);
+    }
+
+    #[test]
+    fn loads_the_next_batch_without_duplicates_or_omissions_and_stops_at_the_total() {
+        let listing = entries(40);
         let mut controls = LibraryControls::new();
 
-        // Boards 03 and 04: nine documents (three rows of three) windowed, fourteen maximized.
-        for (layout, expected) in [(WindowLayout::Columns3, 9), (WindowLayout::Auto, 14)] {
-            let page = controls.paged(&listing, locale, layout);
-            assert_eq!(page.items.len(), expected, "{layout:?}");
-            assert_eq!(page.total, 30);
-            assert_eq!(page.page, 1);
+        for expected in [18, 27, 36, 40] {
+            let loaded = controls.loaded(&listing, "en", WindowLayout::Columns3);
+            assert_eq!(loaded.items.len(), expected);
+            let ids: Vec<i64> = loaded.items.iter().map(|row| row.id).collect();
+            assert_eq!(ids, (1..=expected as i64).collect::<Vec<_>>());
+            assert_eq!(loaded.has_more, expected < 40);
+            let changed = controls.load_next_batch(&listing, "en", WindowLayout::Columns3);
+            assert_eq!(changed, expected < 40);
         }
+        // Asking again after the total changes nothing and never loops.
+        assert!(!controls.load_next_batch(&listing, "en", WindowLayout::Columns3));
+        let loaded = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(loaded.items.len(), 40);
+        assert!(!loaded.has_more);
 
-        // Turning to the second page keeps the listing and cuts the row's own size from it.
-        controls.turn_to(2);
-        let page = controls.paged(&listing, locale, WindowLayout::Columns3);
-        assert_eq!(page.page, 2);
-        assert_eq!(page.total, 30);
-        assert_eq!(page.items.len(), 9);
-        assert_eq!(page.page_count, 4);
+        // Maximized appends its own 14-item batch and reaches the total in one step.
+        let mut maximized = LibraryControls::new();
+        assert!(maximized.load_next_batch(&listing, "en", WindowLayout::Auto));
+        let loaded = maximized.loaded(&listing, "en", WindowLayout::Auto);
+        assert_eq!(loaded.items.len(), 40);
+        assert_eq!(loaded.total, 40);
+        assert!(!loaded.has_more);
+        assert!(!maximized.load_next_batch(&listing, "en", WindowLayout::Auto));
+    }
 
-        // A filter narrows the whole listing before the cut, and the requested page is clamped into
-        // the pages that remain rather than emptying the screen.
-        controls.query = "Document 1".to_string();
-        let page = controls.paged(&listing, locale, WindowLayout::Columns3);
-        assert_eq!(page.total, 10);
-        assert_eq!(page.page_count, 2);
-        assert_eq!(page.page, 2);
-        assert_eq!(page.items.len(), 1);
+    #[test]
+    fn filters_search_and_order_narrow_the_listing_and_reset_the_batches() {
+        let listing: Vec<LibraryEntry> = (0..40)
+            .map(|index| {
+                if index % 2 == 0 {
+                    entry(index + 1, &format!("Document {index:02}"), &["Author A"])
+                } else {
+                    entry(index + 1, &format!("Document {index:02}"), &["Author B"])
+                }
+            })
+            .collect();
+        let mut controls = LibraryControls::new();
+        assert!(controls.load_next_batch(&listing, "en", WindowLayout::Columns3));
+        assert_eq!(
+            controls
+                .loaded(&listing, "en", WindowLayout::Columns3)
+                .items
+                .len(),
+            27
+        );
 
-        // A filter that leaves nothing names what was filtered (R39/S5).
-        controls.query = "nothing matches this".to_string();
-        let page = controls.paged(&listing, locale, WindowLayout::Columns3);
-        assert_eq!(page.total, 0);
-        assert_eq!(page.page_count, 1);
+        // A query narrows the whole listing and returns to the initial batches.
+        controls.set_query("Document 1".to_string());
+        let filtered = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(filtered.total, 10);
+        assert_eq!(filtered.items.len(), 10);
+        assert!(!filtered.has_more);
+
+        controls.set_query(String::new());
+        assert!(controls.load_next_batch(&listing, "en", WindowLayout::Columns3));
+        assert_eq!(
+            controls
+                .loaded(&listing, "en", WindowLayout::Columns3)
+                .items
+                .len(),
+            27
+        );
+
+        // An author filter narrows and resets too, then appending reaches its own total.
+        controls.set_author_choice("Author A".to_string());
+        let by_author = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(by_author.total, 20);
+        assert_eq!(by_author.items.len(), 18);
+        assert!(by_author.has_more);
+        assert!(controls.load_next_batch(&listing, "en", WindowLayout::Columns3));
+        let by_author = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(by_author.items.len(), 20);
+        assert!(!by_author.has_more);
+
+        // Changing the order keeps the listing and resets the batches to the initial two.
+        controls.set_author_choice(ALL_AUTHORS.to_string());
+        assert!(controls.load_next_batch(&listing, "en", WindowLayout::Columns3));
+        assert_eq!(
+            controls
+                .loaded(&listing, "en", WindowLayout::Columns3)
+                .items
+                .len(),
+            27
+        );
+        controls.set_sort(SortKey::Pages);
+        let reordered = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(reordered.total, 40);
+        assert_eq!(reordered.items.len(), 18);
+        assert!(reordered.has_more);
+    }
+
+    #[test]
+    fn no_matches_still_names_what_was_filtered_with_no_loaded_items() {
+        let listing = entries(30);
+        let t = english();
+        let mut controls = LibraryControls::new();
+        controls.set_query("nothing matches this".to_string());
+        let loaded = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(loaded.total, 0);
+        assert!(loaded.items.is_empty());
+        assert!(!loaded.has_more);
         assert_eq!(
             no_matches_line(&controls.query, ALL_AUTHORS, &t),
             Some("No document matches “nothing matches this”.".to_string())
@@ -1028,22 +1112,33 @@ mod tests {
 
     #[test]
     fn opens_again_from_the_top_when_the_screen_returns() {
-        let listing = vec![entry(1, "Cosmos", &["Carl Sagan"])];
+        let listing = entries(40);
         let mut controls = LibraryControls::new();
-        controls.query = "cos".to_string();
-        controls.sort = SortKey::Progress;
-        controls.author_choice = "Carl Sagan".to_string();
-        controls.turn_to(3);
+        controls.set_query("Document".to_string());
+        controls.set_sort(SortKey::Progress);
+        controls.set_author_choice("Author A".to_string());
+        assert!(controls.load_next_batch(&listing, "en", WindowLayout::Columns3));
 
         controls.reset();
         assert_eq!(controls, LibraryControls::new());
         assert_eq!(controls.query, "");
         assert_eq!(controls.sort, SortKey::Title);
         assert_eq!(controls.author_choice, ALL_AUTHORS);
-        assert_eq!(controls.page, 1);
+        let loaded = controls.loaded(&listing, "en", WindowLayout::Columns3);
+        assert_eq!(loaded.items.len(), 18);
+        assert_eq!(loaded.total, 40);
+        assert!(loaded.has_more);
+    }
+
+    #[test]
+    fn names_the_loading_row_copy_in_both_languages() {
         assert_eq!(
-            controls.paged(&listing, "en", WindowLayout::Columns3).page,
-            1
+            Locale::En.translate().get("library.loadingMore"),
+            "Loading more books…"
+        );
+        assert_eq!(
+            Locale::Es.translate().get("library.loadingMore"),
+            "Cargando más libros…"
         );
     }
 

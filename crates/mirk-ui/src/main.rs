@@ -119,7 +119,7 @@ pub struct Shell {
     data_directory: Option<PathBuf>,
     /// The covers directory and the requests the last frame recorded, shared by every screen (T12).
     covers: CoverCache,
-    /// Biblioteca's own controls: the query, the author, the order and the page.
+    /// Biblioteca's own controls: the query, the author, the order and the loaded batches.
     library: LibraryState,
     /// Historial's snapshot and selected day, refreshed when the screen opens.
     history: history_screen::HistoryState,
@@ -135,7 +135,7 @@ pub struct Shell {
     settings_library: settings_library_screen::SettingsLibraryState,
     /// The open document editor, one dialog for the whole window (BookGrid's own editor).
     editor: Option<Editor>,
-    /// The shell's one scrolling container, so turning a library page can return to the top (L73).
+    /// The shell's one scrolling container, so changing filters or layout can return to the top (L73).
     screen_scroller: ScrollHandle,
     /// The open document's reader, or `None` while no document has the window (T10C).
     reader: Option<reader::Reader>,
@@ -260,6 +260,7 @@ impl Shell {
 
         cx.observe_window_bounds(window, |this, window, cx| {
             let was_maximized = this.state.window_maximized == Some(true);
+            let previous_layout = this.state.window_layout;
             if let Some(chosen) = layout_after_window_gesture(
                 was_maximized,
                 window.is_maximized(),
@@ -275,6 +276,10 @@ impl Shell {
                 if persisted {
                     apply_window_layout(window, chosen);
                 }
+            }
+            if this.state.window_layout != previous_layout {
+                this.library.controls.reset_batches();
+                this.screen_scroller.set_offset(point(px(0.0), px(0.0)));
             }
             this.state.window_width = Some(window.viewport_size().width.to_f64());
             this.state.window_maximized = Some(window.is_maximized());
@@ -360,7 +365,11 @@ impl Shell {
                     search_edit,
                     ..
                 } = &mut shell.library;
+                let before = controls.query.clone();
                 search_edit.apply_ime(&mut controls.query, op);
+                if controls.query != before {
+                    controls.reset_batches();
+                }
             },
         );
         Self {
@@ -480,6 +489,7 @@ impl Shell {
             return;
         };
         let chosen = state::layout_from_app(reconciled);
+        let previous_layout = self.state.window_layout;
         // The store goes first, so the interface reads the layout the window is about to take even if
         // applying it fails; a failure leaves the two disagreeing and the next tick tries again.
         let saved = match self.store.as_ref() {
@@ -490,6 +500,10 @@ impl Shell {
             return;
         }
         apply_window_layout(window, chosen);
+        if self.state.window_layout != previous_layout {
+            self.library.controls.reset_batches();
+            self.screen_scroller.set_offset(point(px(0.0), px(0.0)));
+        }
         self.state.window_width = Some(window.viewport_size().width.to_f64());
         self.state.window_maximized = Some(window.is_maximized());
         cx.notify();
@@ -513,6 +527,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let previous_layout = self.state.window_layout;
         let persisted = match self.store.as_ref() {
             Some(store) => self.state.save_window_layout(store, layout),
             None => {
@@ -524,6 +539,10 @@ impl Shell {
             return;
         }
         apply_window_layout(window, layout);
+        if self.state.window_layout != previous_layout {
+            self.library.controls.reset_batches();
+            self.screen_scroller.set_offset(point(px(0.0), px(0.0)));
+        }
         self.state.window_width = Some(window.viewport_size().width.to_f64());
         self.state.window_maximized = Some(window.is_maximized());
         cx.notify();
@@ -1370,9 +1389,13 @@ impl Shell {
                 {
                     match choice {
                         SelectChoice::Author(author) => {
-                            self.library.controls.author_choice = author;
+                            self.library.controls.set_author_choice(author);
+                            self.screen_scroller.set_offset(point(px(0.0), px(0.0)));
                         }
-                        SelectChoice::Sort(sort) => self.library.controls.sort = sort,
+                        SelectChoice::Sort(sort) => {
+                            self.library.controls.set_sort(sort);
+                            self.screen_scroller.set_offset(point(px(0.0), px(0.0)));
+                        }
                     }
                 }
                 self.library.open_select = None;
@@ -1520,18 +1543,29 @@ impl Shell {
                             shell.library.select_highlight = None;
                         }),
                         search_key: field_key_action(&weak, |shell, key, _window, cx| {
-                            let LibraryState {
-                                controls,
-                                search_edit,
-                                ..
-                            } = &mut shell.library;
-                            if !text_input::handle_clipboard_key(
-                                &mut controls.query,
-                                search_edit,
-                                &key,
-                                cx,
-                            ) {
-                                text_input::apply_field_key(&mut controls.query, search_edit, &key);
+                            let changed = {
+                                let LibraryState {
+                                    controls,
+                                    search_edit,
+                                    ..
+                                } = &mut shell.library;
+                                let mut query = controls.query.clone();
+                                if !text_input::handle_clipboard_key(
+                                    &mut query,
+                                    search_edit,
+                                    &key,
+                                    cx,
+                                ) {
+                                    text_input::apply_field_key(&mut query, search_edit, &key);
+                                }
+                                let changed = query != controls.query;
+                                if changed {
+                                    controls.set_query(query);
+                                }
+                                changed
+                            };
+                            if changed {
+                                shell.screen_scroller.set_offset(point(px(0.0), px(0.0)));
                             }
                         }),
                         search_pointer: field_pointer_action(
@@ -1576,7 +1610,8 @@ impl Shell {
                             Rc::new(move |author: &str, _window: &mut Window, cx: &mut App| {
                                 let author = author.to_string();
                                 weak.update(cx, |shell, cx| {
-                                    shell.library.controls.author_choice = author;
+                                    shell.library.controls.set_author_choice(author);
+                                    shell.screen_scroller.set_offset(point(px(0.0), px(0.0)));
                                     shell.library.open_select = None;
                                     shell.library.select_highlight = None;
                                     cx.notify();
@@ -1588,22 +1623,10 @@ impl Shell {
                             let weak = weak.clone();
                             Rc::new(move |sort: SortKey, _window: &mut Window, cx: &mut App| {
                                 weak.update(cx, |shell, cx| {
-                                    shell.library.controls.sort = sort;
+                                    shell.library.controls.set_sort(sort);
+                                    shell.screen_scroller.set_offset(point(px(0.0), px(0.0)));
                                     shell.library.open_select = None;
                                     shell.library.select_highlight = None;
-                                    cx.notify();
-                                })
-                                .ok();
-                            })
-                        },
-                        turn_to: {
-                            let weak = weak.clone();
-                            Rc::new(move |page: i64, _window: &mut Window, cx: &mut App| {
-                                weak.update(cx, |shell, cx| {
-                                    shell.library.controls.turn_to(page);
-                                    // L73: the shell owns the one scrolling container, so turning a
-                                    // page returns to the top.
-                                    shell.screen_scroller.set_offset(point(px(0.0), px(0.0)));
                                     cx.notify();
                                 })
                                 .ok();
@@ -1671,6 +1694,7 @@ impl Shell {
         } else {
             12.0
         };
+        let scroll_weak = weak.clone();
         div()
             .id("screen-scroller")
             .flex()
@@ -1680,6 +1704,29 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.screen_scroller)
+            .on_scroll(move |_event, window, cx| {
+                let viewport_height = window.viewport_size().height.to_f64() as f32;
+                scroll_weak
+                    .update(cx, |shell, cx| {
+                        if !matches!(shell.state.view, View::Screen(Screen::Library)) {
+                            return;
+                        }
+                        let offset_y = shell.screen_scroller.offset().y.to_f64() as f32;
+                        let max_offset_y = shell.screen_scroller.max_offset().y.to_f64() as f32;
+                        if !library_scroll_should_load(offset_y, max_offset_y, viewport_height) {
+                            return;
+                        }
+                        let loaded = shell.library.controls.load_next_batch(
+                            &shell.state.entries,
+                            shell.state.locale.as_str(),
+                            shell.state.window_layout,
+                        );
+                        if loaded {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            })
             .pt(px(top_padding))
             .pb(padding)
             .pl(padding)
@@ -2689,6 +2736,28 @@ fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
     }
 }
 
+/// Share of the viewport from the bottom at which Biblioteca appends its next batch (S1).
+const LIBRARY_SCROLL_LOAD_FRACTION: f32 = 0.25;
+
+/// Whether a vertical scroll position is close enough to the bottom to load another library batch.
+///
+/// GPUI reports `offset_y` as zero at the top and negative as the reader scrolls down, while
+/// `max_offset_y` is the positive distance the content can scroll. The chosen threshold is the last
+/// quarter of the viewport, at least 1 px, so the next batch starts loading just before the loading
+/// row reaches the bottom and a content that fits the screen still loads on scroll without looping.
+pub(crate) fn library_scroll_should_load(
+    offset_y: f32,
+    max_offset_y: f32,
+    viewport_height: f32,
+) -> bool {
+    if !offset_y.is_finite() || !max_offset_y.is_finite() || !viewport_height.is_finite() {
+        return false;
+    }
+    let remaining = (max_offset_y + offset_y).max(0.0);
+    let threshold = (viewport_height * LIBRARY_SCROLL_LOAD_FRACTION).max(1.0);
+    remaining <= threshold
+}
+
 /// The layout correction a compositor maximize or restore gesture needs immediately.
 ///
 /// Windows + Up/Down talks to the window manager directly, so the window reports its new bounds
@@ -3298,11 +3367,8 @@ impl Render for Shell {
                 shell.start_update_install(cx);
             }),
         };
-        let update_chip = mirk_ui_model::update::update_chip(
-            &self.state.update,
-            env!("CARGO_PKG_VERSION"),
-            &t,
-        );
+        let update_chip =
+            mirk_ui_model::update::update_chip(&self.state.update, env!("CARGO_PKG_VERSION"), &t);
 
         if self.state.pending_whats_new.is_some() && !self.whats_new_focus_claimed {
             let handle = self.whats_new_focus.clone();
@@ -3756,6 +3822,24 @@ mod tests {
         untouched.author_input = "   ".to_string();
         let (_, chips) = prepare_editor_save(&mut untouched, &t).expect("save payload");
         assert_eq!(chips, vec!["Ursula K. Le Guin"]);
+    }
+
+    #[test]
+    fn loads_the_next_library_batch_within_the_last_quarter_of_the_viewport() {
+        // Deeper than the threshold: the reader is still reading the loaded batches.
+        assert!(!library_scroll_should_load(0.0, 600.0, 800.0));
+        assert!(!library_scroll_should_load(-399.0, 600.0, 800.0));
+        // Exactly at the threshold and nearer the bottom the next batch loads.
+        assert!(library_scroll_should_load(-400.0, 600.0, 800.0));
+        assert!(library_scroll_should_load(-550.0, 600.0, 800.0));
+        assert!(library_scroll_should_load(-600.0, 600.0, 800.0));
+        // An offset clamped past the bottom still reads as at the bottom, never negative.
+        assert!(library_scroll_should_load(-700.0, 600.0, 800.0));
+        // Content that does not overflow yet loads on any scroll instead of looping.
+        assert!(library_scroll_should_load(0.0, 0.0, 800.0));
+        // Non-finite measurements never trigger a load.
+        assert!(!library_scroll_should_load(f32::NAN, 600.0, 800.0));
+        assert!(!library_scroll_should_load(0.0, f32::INFINITY, 800.0));
     }
 
     #[test]

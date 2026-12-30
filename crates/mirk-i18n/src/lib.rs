@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 450, "the catalogue key count");
+        assert_eq!(keys().len(), 451, "the catalogue key count");
     }
 
     #[test]
@@ -414,6 +414,19 @@ mod tests {
             .filter(|key| key.starts_with("whatsNew."))
             .collect();
         assert_eq!(whats_new_keys.len(), 53, "whatsNew key count");
+    }
+
+    #[test]
+    fn the_library_loading_more_copy_ships_in_both_languages() {
+        assert!(is_listed("library.loadingMore"));
+        assert_eq!(
+            Locale::Es.translate().get("library.loadingMore"),
+            "Cargando más libros…"
+        );
+        assert_eq!(
+            Locale::En.translate().get("library.loadingMore"),
+            "Loading more books…"
+        );
     }
 
     #[test]

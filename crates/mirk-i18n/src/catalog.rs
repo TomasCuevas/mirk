@@ -1,6 +1,6 @@
 //! Generated from the Svelte-era `web/src/lib/i18n.ts` (removed in the GPUI migration; see git
 //! history) — do not edit by hand.
-//! 441 keys, English and Spanish key-for-key.
+//! 451 keys, English and Spanish key-for-key.
 
 /// The shipping catalogue's keys, in catalogue order. Membership is asked of this list, never of a
 /// translator's output (see `error_sentence`).
@@ -171,6 +171,7 @@ pub const KEYS: &[&str] = &[
     "library.continueResume",
     "library.heading",
     "library.loading",
+    "library.loadingMore",
     "library.error",
     "library.emptyTitle",
     "library.emptyBody",
@@ -625,6 +626,7 @@ pub fn en(key: &str) -> Option<&'static str> {
         "library.continueResume" => "Keep reading",
         "library.heading" => "Library",
         "library.loading" => "Loading the library…",
+        "library.loadingMore" => "Loading more books…",
         "library.error" => "Could not load the library: {message}",
         "library.emptyTitle" => "No documents yet",
         "library.emptyBody" => "Add a folder and Mirk reads every PDF it finds. It never copies or moves them.",
@@ -1081,6 +1083,7 @@ pub fn es(key: &str) -> Option<&'static str> {
         "library.continueResume" => "Seguir leyendo",
         "library.heading" => "Biblioteca",
         "library.loading" => "Cargando la biblioteca…",
+        "library.loadingMore" => "Cargando más libros…",
         "library.error" => "No se pudo cargar la biblioteca: {message}",
         "library.emptyTitle" => "Todavía no hay documentos",
         "library.emptyBody" => "Agregá una carpeta y Mirk lee los PDF que encuentre. No los copia ni los mueve.",

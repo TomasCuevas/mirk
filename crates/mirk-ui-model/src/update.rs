@@ -568,12 +568,8 @@ mod tests {
     fn the_top_bar_chip_names_the_offer_then_the_installs_progress() {
         let en = english();
         let es = spanish();
-        let available = update_chip(
-            &UpdateState::Available { offer: offer() },
-            "0.8.1",
-            &en,
-        )
-        .unwrap();
+        let available =
+            update_chip(&UpdateState::Available { offer: offer() }, "0.8.1", &en).unwrap();
         assert_eq!(
             available.label,
             en.with("update.chip.available", &[("version", "0.2.0")])
