@@ -1,0 +1,41 @@
+# Feature: Novedades tras una actualización
+
+Status: in_progress — mockup aprobado, implementación pendiente
+Created: 2026-12-30
+Branch: `feat/whats-new-modal`
+Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
+
+## Specs
+
+**S1 — Modal al actualizar.** Al abrir Mirk después de una actualización, si la versión actual es mayor que la última versión registrada en la app, se muestra una sola vez un modal de «Novedades de Mirk» sobre la pantalla. Al cerrarlo con «Entendido», Escape o el botón de cerrar, se guarda la versión actual como vista. Si la app se cierra sin cerrar el modal, vuelve a mostrarse en el siguiente arranque.
+
+**S2 — Todas las versiones intermedias.** El modal lista los cambios de todas las versiones publicadas posteriores a la versión anterior del usuario e iguales o anteriores a la actual. Ejemplo exacto del usuario: «si el usuario estaba en 0.2.0 y habia salido 0.3.0, 0.4.0, 0.5.0 y recien actualizo cuando ya estaba 0.6.0, tiene que mostrarle todas las cosas que se agregaron en todas las versiones». Se muestran de la más nueva a la más vieja, agrupadas por versión con su fecha.
+
+**S3 — Primera vez y datos existentes.** En una instalación nueva vacía no se muestra el modal; se registra la versión actual. Si la app ya tenía datos (biblioteca o configuración inicial completada) pero no hay versión registrada —la primera versión con esta función— se muestran todos los cambios disponibles hasta la versión actual. Si la versión registrada es igual o mayor que la actual (sin actualización o downgrade), no se muestra.
+
+**S4 — Lenguaje simple.** «Los cambios deben ser descriptos facilmente, para que lo entiendan todo tipo de usuarios, nada de tecnisimos complejos.» Cada entrada es una frase breve en español neutro impersonal y en inglés, sin nombres de tecnologías, tablas, archivos ni detalles internos; se describen los cambios que el usuario nota.
+
+**S5 — Contenido de todas las versiones publicadas.** El catálogo incluye 0.1.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.6.1 y 0.7.0 con los cambios aprobados en el banco de contenido de `design/versiones-nuevas/04-todas-las-versiones.html`. Las versiones futuras agregan su entrada al catálogo y sus textos es/en.
+
+**S6 — Diseño aprobado.** Modal de 544 px centrado sobre el fondo atenuado; encabezado con ícono de destellos, etiqueta de versión, título serif «Novedades de Mirk» y subtítulo que nombra la versión actual y desde cuál se actualiza; lista desplazable con versiones y viñetas; pie fijo con «Podés cerrar con Esc» y botón principal «Entendido»; con una sola versión nueva el modal se adapta al contenido sin scroll. Texto del subtítulo: «Estás en la 0.7.0. Estos son todos los cambios desde la 0.4.0 — 4 versiones nuevas.» / «Estás en la 0.7.0. Estos son los cambios de esta versión.» / «Estos son todos los cambios que incorporó Mirk hasta la 0.7.0.»
+
+**S7 — Accesibilidad y cierre.** El diálogo atrapa el foco al abrir; Escape y el clic en el fondo lo cierran; el botón de cerrar tiene etiqueta accesible; la lista tiene foco propio para desplazarse con teclado; el cierre no interpreta Enter/Space fuera de sus controles.
+
+## Tasks
+
+| ID | Specs | Task | Route | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S2, S5 | Modelo de novedades bilingüe (`mirk-ui-model`): catálogo de versiones, filtrado por versión previa/actual, fechas y pruebas | inline | |
+| T2 | S1, S3 | Persistencia de la última versión vista y detección de actualización al arrancar (`mirk-app` commands + `mirk-ui` state) con pruebas | inline | |
+| T3 | S1, S4, S6, S7 | Modal de Novedades en `mirk-ui`, copys i18n es/en y pruebas de UI | inline | |
+| T4 | S1-S7 | Verificación: fmt, clippy, tests workspace, build x11, app de prueba y evidencia | inline | |
+
+## Log
+
+- **L1 — Pedido original del usuario (verbatim):** «Quiero que desarrolles un modal que se muestre cada vez que el usuario actualiza la aplicacion, esto para informar de los cambios que se han introducido en las versiones nuevas.
+
+  - Tiene que listar todos los cambios de todas las versiones. Por ejemplo, si el usuario estaba en 0.2.0 y habia salido 0.3.0, 0.4.0, 0.5.0 y recien actualizo cuando ya estaba 0.6.0, tiene que mostrarle todas las cosas que se agregaron en todas las versiones.
+  - Los cambios deben ser descriptos facilmente, para que lo entiendan todo tipo de usuarios, nada de tecnisimos complejos.»
+- **L2 — Mockup aprobado (2026-12-30):** el owner aprobó los 4 tableros de `design/versiones-nuevas/` (ventana multi-versión, ventana una versión, maximizado y banco de copy 0.1.0–0.7.0) y autorizó implementar. Textos aprobados: título «Novedades de Mirk», botón «Entendido», aviso «Podés cerrar con Esc», etiqueta «Versión actual»; entradas simples por versión.
+- **L3 — Decisión de datos:** el catálogo de cambios vive en la app (es/en) para funcionar sin red y sin límites de API; las notas de GitHub no se consultan en tiempo de ejecución. El modal no usa el aviso de actualización disponible en Ajustes ni reemplaza el flujo de instalación.
+- **L4 — Decisión de primera vez:** una instalación nueva sin datos no ve el modal (no hubo actualización); un usuario con datos existentes sin versión registrada ve todo el historial disponible hasta la versión actual, para cubrir la primera versión que introduce esta función.

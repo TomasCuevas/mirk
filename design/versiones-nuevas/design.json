@@ -1,0 +1,35 @@
+{
+  "title": "Mirk — Novedades de actualización",
+  "brief": "Mostrar al abrir Mirk después de una actualización un modal con todos los cambios introducidos desde la versión que el usuario tenía, redactados en lenguaje simple y agrupados por versión.",
+  "feature": "odd/tasks/whats-new-modal.md",
+  "artboards": [
+    {
+      "file": "01-modal-actualizacion.html",
+      "title": "Novedades · varias versiones (ventana)",
+      "tradeoff": "Un solo modal con el título fijo arriba, la lista desplazable de versiones agrupadas y Entendido siempre visible abajo; al actualizar desde la 0.4.0 a la 0.7.0 se ven las cuatro versiones nuevas.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "02-modal-una-version.html",
+      "title": "Novedades · una sola versión (ventana)",
+      "tradeoff": "Cuando solo hay una versión nueva el modal se adapta a su contenido y no muestra scroll; mismo encabezado, pie y acción principal.",
+      "width": 634,
+      "height": 844
+    },
+    {
+      "file": "03-modal-maximizado.html",
+      "title": "Novedades · maximizado",
+      "tradeoff": "En pantalla completa el modal mantiene su ancho de lectura de 544 px centrado sobre el inicio; entran más versiones visibles a la vez.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "04-todas-las-versiones.html",
+      "title": "Novedades · banco de contenido completo",
+      "tradeoff": "Tablero de revisión de copy: muestra todas las entradas de 0.1.0 a 0.7.0; en la app solo aparecen las versiones posteriores a la versión anterior del usuario.",
+      "width": 634,
+      "height": 2012
+    }
+  ]
+}
