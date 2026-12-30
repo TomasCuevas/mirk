@@ -7,8 +7,8 @@ use crate::actions::WindowAction;
 use crate::state::AppState;
 use crate::theme;
 
-/// The dialog's width from the approved board (S6), and the compact windowed cap (S8).
-const MODAL_MAX_WIDTH: f32 = 544.0;
+/// The dialog's width from the approved maximized board: 816 px, 50% wider than the original 544.
+const MODAL_MAX_WIDTH: f32 = 816.0;
 const COMPACT_MAX_WIDTH: f32 = 480.0;
 const COMPACT_MAX_HEIGHT: f32 = 620.0;
 const WINDOWED_BREAKPOINT: f32 = 900.0;
@@ -480,7 +480,8 @@ mod tests {
     fn the_dialog_height_stays_inside_the_viewport_margin() {
         assert_eq!(modal_max_width(634.0), 480.0);
         assert_eq!(modal_max_width(430.0), 382.0);
-        assert_eq!(modal_max_width(1440.0), 544.0);
+        assert_eq!(modal_max_width(1440.0), 816.0);
+        assert_eq!(modal_max_width(900.0), 816.0);
         assert_eq!(modal_max_height(844.0, 634.0), 620.0);
         assert_eq!(modal_max_height(844.0, 1440.0), 812.0);
         assert_eq!(modal_max_height(900.0, 1440.0), 868.0);
