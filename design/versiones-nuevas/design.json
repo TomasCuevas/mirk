@@ -20,7 +20,7 @@
     {
       "file": "03-modal-maximizado.html",
       "title": "Novedades · maximizado",
-      "tradeoff": "En pantalla completa el modal conserva el ancho de lectura de 544 px centrado sobre el inicio; entran más versiones visibles a la vez.",
+      "tradeoff": "En pantalla completa el modal se ensancha un 50%: 816 px (antes 544) centrado sobre el inicio, manteniendo el alto disponible para ver más versiones a la vez.",
       "width": 1440,
       "height": 900
     },
