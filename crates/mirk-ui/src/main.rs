@@ -3462,6 +3462,7 @@ impl Render for Shell {
                 dismiss: &dismiss,
                 viewport_height: window.viewport_size().height.to_f64() as f32,
                 viewport_width: window.viewport_size().width.to_f64() as f32,
+                maximized: window.is_maximized(),
             }) {
                 root = root.child(modal);
             }
