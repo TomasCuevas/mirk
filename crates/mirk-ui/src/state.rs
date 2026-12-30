@@ -841,19 +841,19 @@ mod tests {
     #[test]
     fn legacy_existing_data_without_a_stored_version_shows_every_release() {
         let all = vec![
-            "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0",
+            "0.8.0", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0",
         ];
 
         let completed = Store::open_in_memory().expect("in-memory store");
         commands::set_onboarding_done(&completed).expect("onboarding completed");
         let mut state = load_ready_state(&completed);
-        state.load_whats_new_for(&completed, "0.7.0");
+        state.load_whats_new_for(&completed, "0.8.0");
         let pending = state
             .pending_whats_new
             .as_ref()
             .expect("existing data shows every release");
         assert_eq!(pending.previous, None);
-        assert_eq!(pending.current, "0.7.0");
+        assert_eq!(pending.current, "0.8.0");
         assert_eq!(release_versions(pending), all);
         assert_eq!(
             commands::get_last_seen_version(&completed).expect("read"),
@@ -868,7 +868,7 @@ mod tests {
         let mut state = AppState::new();
         state.load_library(&folders);
         state.load_folders(&folders);
-        state.load_whats_new_for(&folders, "0.7.0");
+        state.load_whats_new_for(&folders, "0.8.0");
         assert_eq!(
             release_versions(state.pending_whats_new.as_ref().expect("folders count")),
             all
@@ -877,7 +877,7 @@ mod tests {
         let entries = Store::open_in_memory().expect("in-memory store");
         let mut state = AppState::new();
         state.entries.push(sample_entry());
-        state.load_whats_new_for(&entries, "0.7.0");
+        state.load_whats_new_for(&entries, "0.8.0");
         assert_eq!(
             release_versions(state.pending_whats_new.as_ref().expect("entries count")),
             all

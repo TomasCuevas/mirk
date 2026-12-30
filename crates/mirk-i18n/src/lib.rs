@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 441, "the catalogue key count");
+        assert_eq!(keys().len(), 444, "the catalogue key count");
     }
 
     #[test]
@@ -390,6 +390,14 @@ mod tests {
         assert_eq!(es.get("whatsNew.v0_1_0.date"), "3 nov 2026");
         assert_eq!(en.get("whatsNew.v0_1_0.date"), "Nov 3, 2026");
         assert_eq!(
+            es.get("whatsNew.v0_8_0.c1"),
+            "Después de una actualización, Mirk te muestra una ventana con todo lo que cambió desde la versión que tenías, aunque hayas salteado varias versiones."
+        );
+        assert_eq!(
+            es.get("whatsNew.v0_8_0.c2"),
+            "Las novedades están explicadas con palabras simples y agrupadas por versión, para que sepas qué cambió sin entrar en detalles técnicos."
+        );
+        assert_eq!(
             es.get("whatsNew.v0_7_0.c1"),
             "Las páginas leídas ahora cuentan solo si permaneciste en ellas el tiempo suficiente. Las hojeadas rápidas ya no suman páginas ni tiempo."
         );
@@ -405,7 +413,7 @@ mod tests {
             .iter()
             .filter(|key| key.starts_with("whatsNew."))
             .collect();
-        assert_eq!(whats_new_keys.len(), 47, "whatsNew key count");
+        assert_eq!(whats_new_keys.len(), 50, "whatsNew key count");
     }
 
     #[test]

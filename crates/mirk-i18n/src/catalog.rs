@@ -446,6 +446,9 @@ pub const KEYS: &[&str] = &[
     "whatsNew.v0_1_0.c3",
     "whatsNew.v0_1_0.c4",
     "whatsNew.v0_1_0.c5",
+    "whatsNew.v0_8_0.date",
+    "whatsNew.v0_8_0.c1",
+    "whatsNew.v0_8_0.c2",
 ];
 
 pub fn en(key: &str) -> Option<&'static str> {
@@ -891,6 +894,9 @@ pub fn en(key: &str) -> Option<&'static str> {
         "whatsNew.v0_1_0.c3" => "Automatic updates: the app tells you when a new version is available.",
         "whatsNew.v0_1_0.c4" => "Reading suggestions with search and sorting.",
         "whatsNew.v0_1_0.c5" => "Mirk tells apart pages read in the app, pages marked by hand and pages read in another viewer.",
+        "whatsNew.v0_8_0.date" => "Dec 30, 2026",
+        "whatsNew.v0_8_0.c1" => "After an update, Mirk shows you a window with everything that changed since the version you had, even if you skipped several versions.",
+        "whatsNew.v0_8_0.c2" => "The news is explained in plain words and grouped by version, so you know what changed without technical details.",
         _ => return None,
     })
 }
@@ -1338,6 +1344,9 @@ pub fn es(key: &str) -> Option<&'static str> {
         "whatsNew.v0_1_0.c3" => "Actualizaciones automáticas: la app te avisa cuando hay una versión nueva.",
         "whatsNew.v0_1_0.c4" => "Sugerencias de lectura con búsqueda y orden.",
         "whatsNew.v0_1_0.c5" => "Mirk distingue las páginas leídas en la app, las escritas a mano y las leídas en otro visor.",
+        "whatsNew.v0_8_0.date" => "30 dic 2026",
+        "whatsNew.v0_8_0.c1" => "Después de una actualización, Mirk te muestra una ventana con todo lo que cambió desde la versión que tenías, aunque hayas salteado varias versiones.",
+        "whatsNew.v0_8_0.c2" => "Las novedades están explicadas con palabras simples y agrupadas por versión, para que sepas qué cambió sin entrar en detalles técnicos.",
         _ => return None,
     })
 }

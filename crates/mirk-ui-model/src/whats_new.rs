@@ -11,6 +11,11 @@ pub struct Release {
 
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.8.0",
+        date_key: "whatsNew.v0_8_0.date",
+        change_keys: &["whatsNew.v0_8_0.c1", "whatsNew.v0_8_0.c2"],
+    },
+    Release {
         version: "0.7.0",
         date_key: "whatsNew.v0_7_0.date",
         change_keys: &[
@@ -172,12 +177,12 @@ mod tests {
 
     #[test]
     fn legacy_existing_data_without_previous_version_shows_everything() {
-        let selected = should_show(None, "0.7.0", true).expect("existing data shows all");
+        let selected = should_show(None, "0.8.0", true).expect("existing data shows all");
         assert_eq!(
             versions(&selected),
-            vec!["0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
+            vec!["0.8.0", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
         );
-        assert_eq!(selected, all_up_to("0.7.0"));
+        assert_eq!(selected, all_up_to("0.8.0"));
     }
 
     #[test]
@@ -212,7 +217,7 @@ mod tests {
     fn catalog_covers_published_versions_in_strict_descending_semver_order() {
         assert_eq!(
             versions(&RELEASES.iter().collect::<Vec<_>>()),
-            vec!["0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
+            vec!["0.8.0", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
         );
         let parsed: Vec<_> = RELEASES
             .iter()
