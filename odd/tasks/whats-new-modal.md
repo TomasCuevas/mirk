@@ -1,6 +1,6 @@
 # Feature: Novedades tras una actualización
 
-Status: done — T1–T3 implementadas y verificadas; T4 evidencia registrada (verificación visual live no disponible: entorno sin DISPLAY)
+Status: done — release 0.8.0 publicada; fix de tamaño compacto y reapertura en curso (L8)
 Created: 2026-12-30
 Branch: `feat/whats-new-modal`
 Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
@@ -21,6 +21,8 @@ Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
 
 **S7 — Accesibilidad y cierre.** El diálogo atrapa el foco al abrir; Escape y el clic en el fondo lo cierran; el botón de cerrar tiene etiqueta accesible; la lista tiene foco propio para desplazarse con teclado; el cierre no interpreta Enter/Space fuera de sus controles.
 
+**S8 — Tamaño compacto en ventana y reapertura.** En ventana no maximizada el modal mide 480 px de ancho y como máximo 620 px de alto, con el pie fijo y la lista desplazándose; en maximizado conserva 544 px de ancho y el alto disponible. Ajustes → Aplicación agrega una fila «Novedades de Mirk» debajo de Versión con detalle «Volvé a ver los cambios de las últimas versiones.» y botón «Ver novedades» que reabre el modal con todas las versiones hasta la actual, sin depender de si ya se cerró antes; al cerrarlo se conserva la última versión guardada.
+
 ## Tasks
 
 | ID | Specs | Task | Route | Commit |
@@ -29,6 +31,8 @@ Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
 | T2 | S1, S3 | Persistencia de la última versión vista y detección de actualización al arrancar (`mirk-app` commands + `mirk-ui` state) con pruebas | inline | `47a0791` |
 | T3 | S1, S4, S6, S7 | Modal de Novedades en `mirk-ui`, copys i18n es/en y pruebas de UI | inline | `47a0791` |
 | T4 | S1-S7 | Verificación: fmt, clippy, tests workspace, build x11, app de prueba y evidencia | inline | `47a0791` |
+| T5 | S6, S8 | Fix aprobado: modal compacto en ventana, fila Ver novedades en Ajustes → Aplicación, copys es/en y tests | inline | `d7306d1` |
+| T6 | S8 | Limpiar y reorganizar mockups en design/versiones-nuevas y verificar el fix | inline | `79696c7` |
 
 ## Log
 
@@ -42,3 +46,5 @@ Design: `design/versiones-nuevas/` (4 tableros aprobados en L2)
 - **L5 — Implementación y verificación (2026-12-30):** T1 en `c36d247` (47 claves `whatsNew.*`, catálogo 0.1.0–0.7.0, helpers semánticos, setting `last_seen_version`, fix R2-001 de artboards). T2–T3 en `47a0791` (detección al cargar, persistencia al cerrar, modal GPUI accesible, seed del capturador para que el modal no tape capturas existentes). Evidencia: `cargo fmt --all --check` ok; `cargo clippy --workspace --all-targets -- -D warnings` ok; `cargo test --workspace` 1107 passed / 0 failed; `cargo check -p mirk-ui --features x11` ok; `scripts/version-sync.sh --check` ok; checks de UI 211, modelo whats_new 8, i18n 11. Límite: el entorno no tiene DISPLAY/Wayland para abrir la ventana de prueba; la verificación visual quedó en el mockup aprobado y los tests estructurales/de estado; `cargo check --features test-support` no aplica porque es feature de dev-dependencia de GPUI (el módulo de captura ya compiló con los tests).
 - **L6 — Slice boundary:** tres commits de trabajo para la feature (`a38d90a` diseño/plan, `c36d247` catálogo/setting, `47a0791` modal+estado+capturador). El acumulado supera el tamaño de una revisión única (~2149 líneas HTML/CSS/Rust), por lo que la entrega se revisa/divide por slice en el flujo RDD.
 - **L7 — Guía para releases futuros:** `CONTRIBUTING.md` › «What's new after an update» documenta los dos archivos a tocar (`whats_new.rs` y `catalog.rs`), la regla de lenguaje simple, paridad de placeholders y el conteo fijado; `whats_new.rs` agrega el test `the_running_version_has_an_entry_for_the_update_modal` que falla si se bumpea la versión sin entrada en el catálogo.
+- **L8 — Pedido de fix del owner (verbatim):** «Un fix que hay que realizar. El modal es demasiado grande cuando no esta maximizada la aplicacion [Image #1] y tambien hay que agregar algun boton en algun lugar para poder ver el modal nuevamente cuando se desee». Aprobación del mockup: «Apruebo, pero ten cuidado, ve eliminando los mockups que no se ocupen mas, que fueron reemplazados por otros, porque si no, se llena de basura. Tambien, reorganiza para mantener un orden logico en los mockups». Decisión: ventana 480×máx 620, maximizado igual; fila «Novedades de Mirk» con botón «Ver novedades» en Ajustes → Aplicación; mockups activos renumerados 01–05 y obsoletos eliminados.
+- **L9 — Fix implementado (2026-12-30):** `d7306d1` modal compacto (`modal_max_width`/`modal_max_height` según ancho <900), `AppState::show_whats_new` + acción `show_whats_new` en Ajustes, fila con copys es/en y tests de sizing, reapertura y copy. `79696c7` reorganiza mockups: 01 ventana, 02 una versión, 03 maximizado, 04 ajustes, 05 contenido completo; eliminados los reemplazados. Checks: fmt, clippy `-D warnings`, tests workspace, x11 y version-sync en verde (`ALL_OK`). Slice boundary: dos commits (diseño y fix, ~587 líneas agregadas); la entrega se revisa/divide por slice.
