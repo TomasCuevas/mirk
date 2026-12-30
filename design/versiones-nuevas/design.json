@@ -4,32 +4,39 @@
   "feature": "odd/tasks/whats-new-modal.md",
   "artboards": [
     {
-      "file": "01-modal-actualizacion.html",
-      "title": "Novedades · varias versiones (ventana)",
-      "tradeoff": "Un solo modal con el título fijo arriba, la lista desplazable de versiones agrupadas y Entendido siempre visible abajo; al actualizar desde la 0.4.0 a la 0.7.0 se ven las cuatro versiones nuevas.",
+      "file": "01-modal-ventana.html",
+      "title": "Novedades · ventana",
+      "tradeoff": "En ventana no maximizada el modal mide 480 px de ancho y como máximo 620 px de alto, dejando aire alrededor con el pie Entendido siempre visible; la lista de versiones se desplaza adentro.",
       "width": 634,
       "height": 844
     },
     {
       "file": "02-modal-una-version.html",
-      "title": "Novedades · una sola versión (ventana)",
-      "tradeoff": "Cuando solo hay una versión nueva el modal se adapta a su contenido y no muestra scroll; mismo encabezado, pie y acción principal.",
+      "title": "Novedades · una sola versión",
+      "tradeoff": "Con una sola versión nueva el modal conserva el ancho compacto de ventana y se adapta al contenido sin scroll.",
       "width": 634,
       "height": 844
     },
     {
       "file": "03-modal-maximizado.html",
       "title": "Novedades · maximizado",
-      "tradeoff": "En pantalla completa el modal mantiene su ancho de lectura de 544 px centrado sobre el inicio; entran más versiones visibles a la vez.",
+      "tradeoff": "En pantalla completa el modal conserva el ancho de lectura de 544 px centrado sobre el inicio; entran más versiones visibles a la vez.",
       "width": 1440,
       "height": 900
     },
     {
-      "file": "04-todas-las-versiones.html",
-      "title": "Novedades · banco de contenido completo",
-      "tradeoff": "Tablero de revisión de copy: muestra todas las entradas de 0.1.0 a 0.7.0; en la app solo aparecen las versiones posteriores a la versión anterior del usuario.",
+      "file": "04-ajustes-ver-novedades.html",
+      "title": "Ajustes · Ver novedades",
+      "tradeoff": "Una fila propia en Ajustes → Aplicación, debajo de Versión, permite reabrir el modal cuando el lector quiera sin competir con Buscar actualizaciones.",
       "width": 634,
-      "height": 2012
+      "height": 844
+    },
+    {
+      "file": "05-contenido-completo.html",
+      "title": "Novedades · banco de contenido completo",
+      "tradeoff": "Tablero de revisión de copy: muestra todas las entradas de 0.1.0 a 0.8.0; en la app el modal muestra las versiones posteriores a la anterior del usuario y, al reabrirlo, todas hasta la actual.",
+      "width": 634,
+      "height": 2160
     }
   ]
 }
