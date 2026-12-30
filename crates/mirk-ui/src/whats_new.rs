@@ -7,8 +7,11 @@ use crate::actions::WindowAction;
 use crate::state::AppState;
 use crate::theme;
 
-/// The dialog's width from the approved board (S6).
+/// The dialog's width from the approved board (S6), and the compact windowed cap (S8).
 const MODAL_MAX_WIDTH: f32 = 544.0;
+const COMPACT_MAX_WIDTH: f32 = 480.0;
+const COMPACT_MAX_HEIGHT: f32 = 620.0;
+const WINDOWED_BREAKPOINT: f32 = 900.0;
 
 const ICON_SPARKLE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15ZM5.5 15l.7 1.8 1.8.7-1.8.7L5.5 20l-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/></svg>"##;
 const ICON_CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
@@ -20,6 +23,8 @@ pub struct WhatsNewView<'a> {
     pub focus: &'a FocusHandle,
     pub dismiss: &'a WindowAction,
     pub viewport_height: f32,
+    /// Viewport width, choosing the compact windowed cap from the maximized one.
+    pub viewport_width: f32,
 }
 
 /// The localized subtitle naming the current version, and the previous one when known.
@@ -51,8 +56,21 @@ pub fn version_aria(t: &Translate, version: &str) -> String {
     t.with("whatsNew.versionLabel", &[("version", version)])
 }
 
-fn modal_max_height(viewport_height: f32) -> f32 {
-    (viewport_height - 32.0).max(200.0)
+fn modal_max_width(viewport_width: f32) -> f32 {
+    if viewport_width < WINDOWED_BREAKPOINT {
+        COMPACT_MAX_WIDTH.min((viewport_width - 48.0).max(240.0))
+    } else {
+        MODAL_MAX_WIDTH
+    }
+}
+
+fn modal_max_height(viewport_height: f32, viewport_width: f32) -> f32 {
+    let available = (viewport_height - 32.0).max(200.0);
+    if viewport_width < WINDOWED_BREAKPOINT {
+        available.min(COMPACT_MAX_HEIGHT)
+    } else {
+        available
+    }
 }
 
 /// Renders the "What's new" modal over the shell, or `None` when no update is waiting.
@@ -63,9 +81,11 @@ pub fn whats_new_modal(view: WhatsNewView<'_>) -> Option<AnyElement> {
         focus,
         dismiss,
         viewport_height,
+        viewport_width,
     } = view;
     let pending = state.pending_whats_new.as_ref()?;
-    let max_height = modal_max_height(viewport_height);
+    let max_width = modal_max_width(viewport_width);
+    let max_height = modal_max_height(viewport_height, viewport_width);
     let dismiss_backdrop = dismiss.clone();
     let dismiss_key = dismiss.clone();
     let dismiss_close = dismiss.clone();
@@ -354,7 +374,7 @@ pub fn whats_new_modal(view: WhatsNewView<'_>) -> Option<AnyElement> {
         .flex()
         .flex_col()
         .w_full()
-        .max_w(px(MODAL_MAX_WIDTH))
+        .max_w(px(max_width))
         .max_h(px(max_height))
         .overflow_hidden()
         .bg(theme::dialog_surface())
@@ -458,9 +478,14 @@ mod tests {
 
     #[test]
     fn the_dialog_height_stays_inside_the_viewport_margin() {
-        assert_eq!(modal_max_height(844.0), 812.0);
-        assert_eq!(modal_max_height(300.0), 268.0);
-        assert_eq!(modal_max_height(100.0), 200.0);
+        assert_eq!(modal_max_width(634.0), 480.0);
+        assert_eq!(modal_max_width(430.0), 382.0);
+        assert_eq!(modal_max_width(1440.0), 544.0);
+        assert_eq!(modal_max_height(844.0, 634.0), 620.0);
+        assert_eq!(modal_max_height(844.0, 1440.0), 812.0);
+        assert_eq!(modal_max_height(900.0, 1440.0), 868.0);
+        assert_eq!(modal_max_height(300.0, 634.0), 268.0);
+        assert_eq!(modal_max_height(100.0, 634.0), 200.0);
     }
 
     #[test]

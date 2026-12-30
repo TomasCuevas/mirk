@@ -161,6 +161,19 @@ impl AppState {
         }
     }
 
+    /// Reopens the update modal from Ajustes with every release up to the running version.
+    pub(crate) fn show_whats_new(&mut self, current_version: &str) {
+        let releases = mirk_ui_model::whats_new::all_up_to(current_version);
+        if releases.is_empty() {
+            return;
+        }
+        self.pending_whats_new = Some(PendingWhatsNew {
+            releases,
+            previous: None,
+            current: current_version.to_string(),
+        });
+    }
+
     /// Dismisses the modal and records the running version, clearing memory even if the write fails.
     pub(crate) fn dismiss_whats_new(&mut self, store: Option<&Store>, current_version: &str) {
         self.pending_whats_new = None;
@@ -985,6 +998,28 @@ mod tests {
         assert_eq!(
             commands::get_last_seen_version(&store).expect("read"),
             Some("0.6.1".to_string())
+        );
+    }
+
+    #[test]
+    fn reopening_from_settings_shows_all_releases_without_changing_the_stored_version() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        commands::set_last_seen_version(&store, "0.8.0").expect("store current version");
+        let mut state = load_ready_state(&store);
+        state.load_whats_new_for(&store, "0.8.0");
+        assert!(state.pending_whats_new.is_none(), "no update pending");
+
+        state.show_whats_new("0.8.0");
+        let pending = state.pending_whats_new.as_ref().expect("manual reopen");
+        assert_eq!(pending.previous, None);
+        assert_eq!(pending.current, "0.8.0");
+        assert_eq!(
+            release_versions(pending),
+            vec!["0.8.0", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.1.0"]
+        );
+        assert_eq!(
+            commands::get_last_seen_version(&store).expect("read"),
+            Some("0.8.0".to_string())
         );
     }
 

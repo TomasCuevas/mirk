@@ -1,10 +1,11 @@
 //! Ajustes → Aplicación in the merged V2 Ajustes screen (S9, S11; boards 08–09 and states 06–07).
 //!
-//! Two hairline rows, no nested cards: Idioma is a segmented English/Español control that persists
+//! Hairline rows, no nested cards: Idioma is a segmented English/Español control that persists
 //! through the shell and re-words the tray; Versión states `Mirk <version> · al día.` (or the update
-//! state machine's own line) beside the one update action that matches the state. An install in
-//! progress draws its thin inline bar, a failed one is painted in the danger tone, and a waiting
-//! update keeps a discreet dot.
+//! state machine's own line) beside the one update action that matches the state; Novedades de Mirk
+//! reopens the update modal with every release up to the running version. An install in progress
+//! draws its thin inline bar, a failed one is painted in the danger tone, and a waiting update keeps
+//! a discreet dot.
 
 use gpui::{div, prelude::*, px, relative, AnyElement, SharedString};
 use mirk_i18n::{Locale, Translate, LOCALES};
@@ -23,6 +24,8 @@ pub struct SettingsAppActions {
     pub check_update: WindowAction,
     /// Starts the verified install and relaunch the state machine offers when a version waits.
     pub install_update: WindowAction,
+    /// Reopens the "Novedades de Mirk" modal with every release up to the running version.
+    pub show_whats_new: WindowAction,
 }
 
 /// The words the one update control shows: the state machine's own action label, or the label of the
@@ -256,7 +259,7 @@ pub fn render_rows(
         .child(SharedString::from(control_label));
 
     rows = rows.child(
-        pref_row(false).child(meta).child(
+        pref_row(true).child(meta).child(
             div()
                 .flex()
                 .flex_none()
@@ -264,6 +267,56 @@ pub fn render_rows(
                 .gap(px(8.0))
                 .child(control),
         ),
+    );
+
+    // ---- Novedades: reopen the update notes whenever the reader wants ----
+    let news_handler = actions.show_whats_new.clone();
+    let news_control = div()
+        .id("settings-whats-new")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .px(px(12.0))
+        .py(px(8.0))
+        .border_1()
+        .border_color(theme::line_strong())
+        .rounded(theme::r_sm())
+        .bg(theme::surface())
+        .text_size(theme::text_sm())
+        .text_color(theme::fg())
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_2()))
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(t.get("settings.app.whatsNewAction")))
+        .on_click(move |_event, window, cx| news_handler(window, cx))
+        .child(SharedString::from(t.get("settings.app.whatsNewAction")));
+    let news_meta = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(theme::text_sm())
+                .line_height(px(19.0))
+                .font_weight(theme::weight_medium())
+                .text_color(theme::fg())
+                .child(SharedString::from(t.get("whatsNew.title"))),
+        )
+        .child(
+            div()
+                .mt(px(2.0))
+                .text_size(theme::text_sm())
+                .line_height(px(19.0))
+                .text_color(theme::fg_muted())
+                .whitespace_normal()
+                .child(SharedString::from(t.get("settings.app.whatsNewDetail"))),
+        );
+    rows = rows.child(
+        pref_row(false)
+            .child(news_meta)
+            .child(div().flex().flex_none().items_center().child(news_control)),
     );
 
     rows.into_any_element()
@@ -374,6 +427,24 @@ mod tests {
             version_status_line(Some("0.2.1"), &available, &es),
             update_line(&available, &es)
         );
+    }
+
+    #[test]
+    fn the_whats_new_row_uses_the_plain_reopen_copy() {
+        let es = Locale::Es.translate();
+        let en = Locale::En.translate();
+        assert_eq!(es.get("whatsNew.title"), "Novedades de Mirk");
+        assert_eq!(en.get("whatsNew.title"), "What's new in Mirk");
+        assert_eq!(
+            es.get("settings.app.whatsNewDetail"),
+            "Volvé a ver los cambios de las últimas versiones."
+        );
+        assert_eq!(
+            en.get("settings.app.whatsNewDetail"),
+            "See the changes from recent versions again."
+        );
+        assert_eq!(es.get("settings.app.whatsNewAction"), "Ver novedades");
+        assert_eq!(en.get("settings.app.whatsNewAction"), "See what's new");
     }
 
     #[test]

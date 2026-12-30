@@ -825,6 +825,12 @@ impl Shell {
         self.whats_new_focus_claimed = false;
     }
 
+    /// Reopens the "What's new" modal from Ajustes with every release up to this build.
+    fn show_whats_new(&mut self) {
+        self.state.show_whats_new(env!("CARGO_PKG_VERSION"));
+        self.whats_new_focus_claimed = false;
+    }
+
     /// Reloads Historial's snapshot and backup list after a successful clear, restore or delete.
     fn refresh_history_after_change(&mut self) -> Result<(), String> {
         let now = current_unix_seconds();
@@ -2655,6 +2661,9 @@ fn settings_app_actions(weak: &WeakEntity<Shell>) -> settings_app_screen::Settin
         install_update: window_action(weak, |shell, _window, cx| {
             shell.start_update_install(cx);
         }),
+        show_whats_new: window_action(weak, |shell, _window, _cx| {
+            shell.show_whats_new();
+        }),
     }
 }
 
@@ -3452,6 +3461,7 @@ impl Render for Shell {
                 focus: &self.whats_new_focus,
                 dismiss: &dismiss,
                 viewport_height: window.viewport_size().height.to_f64() as f32,
+                viewport_width: window.viewport_size().width.to_f64() as f32,
             }) {
                 root = root.child(modal);
             }
