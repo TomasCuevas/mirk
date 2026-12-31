@@ -456,6 +456,10 @@ pub const KEYS: &[&str] = &[
     "whatsNew.v0_8_1.date",
     "whatsNew.v0_8_1.c1",
     "whatsNew.v0_8_1.c2",
+    "whatsNew.v0_9_0.date",
+    "whatsNew.v0_9_0.c1",
+    "whatsNew.v0_9_0.c2",
+    "whatsNew.v0_9_0.c3",
 ];
 
 pub fn en(key: &str) -> Option<&'static str> {
@@ -911,6 +915,10 @@ pub fn en(key: &str) -> Option<&'static str> {
         "whatsNew.v0_8_1.date" => "Dec 30, 2026",
         "whatsNew.v0_8_1.c1" => "The What's new window now fits better: compact in a window and wider in full screen.",
         "whatsNew.v0_8_1.c2" => "You can reopen What's new whenever you want from Settings → Application with the See what's new button.",
+        "whatsNew.v0_9_0.date" => "Dec 30, 2026",
+        "whatsNew.v0_9_0.c1" => "Library now loads more books automatically when you reach the end, with no page buttons.",
+        "whatsNew.v0_9_0.c2" => "In full screen, the sidebar shows the icon and name of each section: Home, Library, History and Settings.",
+        "whatsNew.v0_9_0.c3" => "The top bar shows the installed version (for example v0.9.0) when no update is available, with a bit more space before the window controls.",
         _ => return None,
     })
 }
@@ -1368,6 +1376,10 @@ pub fn es(key: &str) -> Option<&'static str> {
         "whatsNew.v0_8_1.date" => "30 dic 2026",
         "whatsNew.v0_8_1.c1" => "El modal de Novedades ahora se ve más cómodo: compacto en ventana y más ancho en pantalla completa.",
         "whatsNew.v0_8_1.c2" => "Podés volver a abrir Novedades cuando quieras desde Ajustes → Aplicación con el botón Ver novedades.",
+        "whatsNew.v0_9_0.date" => "30 dic 2026",
+        "whatsNew.v0_9_0.c1" => "Biblioteca ahora carga más libros automáticamente al llegar al final, sin botones de página.",
+        "whatsNew.v0_9_0.c2" => "En pantalla completa, la barra lateral muestra el ícono y el nombre de cada sección: Inicio, Biblioteca, Historial y Ajustes.",
+        "whatsNew.v0_9_0.c3" => "La barra superior muestra la versión instalada (por ejemplo v0.9.0) cuando no hay actualizaciones disponibles, con un poco más de espacio antes de los botones de ventana.",
         _ => return None,
     })
 }

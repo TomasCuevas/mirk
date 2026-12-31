@@ -179,7 +179,7 @@ mod tests {
             assert!(!en.trim().is_empty(), "empty english for {key}");
             assert!(!es.trim().is_empty(), "empty spanish for {key}");
         }
-        assert_eq!(keys().len(), 451, "the catalogue key count");
+        assert_eq!(keys().len(), 455, "the catalogue key count");
     }
 
     #[test]
@@ -413,7 +413,7 @@ mod tests {
             .iter()
             .filter(|key| key.starts_with("whatsNew."))
             .collect();
-        assert_eq!(whats_new_keys.len(), 53, "whatsNew key count");
+        assert_eq!(whats_new_keys.len(), 57, "whatsNew key count");
     }
 
     #[test]
