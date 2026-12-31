@@ -29,13 +29,15 @@ body{background:var(--canvas);color:var(--fg);font-family:var(--font-sans);font-
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 svg{display:block}
 .ico{width:20px;height:20px;flex:none;pointer-events:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.app{display:grid;grid-template-columns:56px 1fr;height:100vh;min-height:0;position:relative}
-.rail{position:relative;z-index:8;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 16px;gap:4px;background:var(--canvas)}
+.app{display:grid;grid-template-columns:184px 1fr;height:100vh;min-height:0;position:relative}
+.rail{position:relative;z-index:8;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:stretch;padding:16px;gap:4px;background:var(--canvas)}
 .mark{width:26px;height:26px;flex:none;display:block;filter:drop-shadow(0 0 13px var(--brand-glow));margin-bottom:18px}
-.nav{position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r-sm);color:var(--fg-muted)}
-.nav[aria-current="page"]{color:var(--fg);background:var(--surface-1)}
-.nav[aria-current="page"]::before{content:"";position:absolute;left:-10px;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--brand-mid)}
+.nav{position:relative;display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border-radius:var(--r-md);color:var(--fg-muted);font-family:var(--font-sans);font-size:13.5px;font-weight:500;text-align:left;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+.nav:hover{background:var(--surface-1);color:var(--fg)}
+.nav[aria-current="page"]{color:var(--fg);background:var(--surface-2)}
+.nav[aria-current="page"]::before{content:"";position:absolute;left:-16px;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--brand-mid)}
 .rail-foot{margin-top:auto}
+.nav-label{font:inherit;line-height:1;white-space:nowrap}
 .main{position:relative;overflow:auto;min-height:0;padding:0 var(--s6) var(--s6);color-scheme:dark}
 .toprow{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;height:44px;background:linear-gradient(var(--canvas) 72%,transparent)}
 .wc{margin-left:auto;display:flex;gap:2px}
@@ -118,10 +120,10 @@ html.content{overflow:auto;height:auto} body.content{height:auto;overflow:auto}
 <div class="app" style="width:1440px;height:900px">
 <nav class="rail" aria-label="Principal">
   <svg class="mark" viewBox="0 0 256 256" aria-hidden="true"><use href="#mirk-vigia"/></svg>
-  <button class="nav" aria-current="page" aria-label="Inicio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5"/></svg></button>
-  <button class="nav" aria-label="Biblioteca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h4v16H2ZM9 4h3.5v16H9ZM15.5 5l3.5-1 3 15-3.5 1ZM2 15.5h4"/></svg></button>
-  <button class="nav" aria-label="Historial"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 17v-2m5 2v-4m5 4v-1"/></svg></button>
-  <button class="nav rail-foot" aria-label="Ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
+  <button class="nav" aria-current="page" aria-label="Inicio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11.5 12 3l10 8.5M4.5 9.5V19q0 1.5 1.5 1.5h3.5v-7h5v7H18q1.5 0 1.5-1.5V9.5"/></svg><span class="nav-label">Inicio</span></button>
+  <button class="nav" aria-label="Biblioteca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h4v16H2ZM9 4h3.5v16H9ZM15.5 5l3.5-1 3 15-3.5 1ZM2 15.5h4"/></svg><span class="nav-label">Biblioteca</span></button>
+  <button class="nav" aria-label="Historial"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 17v-2m5 2v-4m5 4v-1"/></svg><span class="nav-label">Historial</span></button>
+  <button class="nav rail-foot" aria-label="Ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg><span class="nav-label">Ajustes</span></button>
 </nav>
 <main class="main" style="padding:0 40px 24px">
   <div class="toprow"><div class="wc">

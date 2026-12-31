@@ -14,7 +14,7 @@
     {
       "file": "02-inicio-maximized.html",
       "title": "Inicio · maximizado",
-      "tradeoff": "Mismo orden, siete por franja; nada se reconstruye, solo entran más libros, el progreso siempre en porcentaje y el chip de versión v0.8.1 junto a los controles.",
+      "tradeoff": "Mismo orden, siete por franja; nada se reconstruye, solo entran más libros, el progreso siempre en porcentaje y el chip de versión v0.8.1 junto a los controles. En maximizado el riel se expande a 184 px con las cuatro etiquetas visibles; en ventana sigue siendo de 56 px con iconos.",
       "width": 1440,
       "height": 900
     },
@@ -28,7 +28,7 @@
     {
       "file": "04-biblioteca-maximized.html",
       "title": "Biblioteca · maximizado con scroll infinito (1440 px)",
-      "tradeoff": "Siete columnas con scroll infinito y sin controles de página; la misma fila de carga se ancla al pie sobre un degradado para ser visible sin desplazar la cabecera ni los filtros.",
+      "tradeoff": "Siete columnas con scroll infinito y sin controles de página; la misma fila de carga se ancla al pie sobre un degradado para ser visible sin desplazar la cabecera ni los filtros. En maximizado el riel se expande a 184 px con las cuatro etiquetas visibles; en ventana sigue siendo de 56 px.",
       "width": 1440,
       "height": 900
     },
@@ -84,7 +84,7 @@
     {
       "file": "12-ajustes-maximized.html",
       "title": "Ajustes · maximizado",
-      "tradeoff": "Una línea vertical separa la columna de carpetas de las preferencias; Agregar carpeta ocupa todo el ancho de la izquierda y Aplicación incluye la misma fila Novedades de Mirk que en ventana.",
+      "tradeoff": "Una línea vertical separa la columna de carpetas de las preferencias; Agregar carpeta ocupa todo el ancho de la izquierda y Aplicación incluye la misma fila Novedades de Mirk que en ventana. En maximizado el riel se expande a 184 px con las cuatro etiquetas visibles; en ventana sigue siendo de 56 px.",
       "width": 1440,
       "height": 900
     },
@@ -119,7 +119,7 @@
     {
       "file": "17-historial-maximizado.html",
       "title": "Historial · maximizado",
-      "tradeoff": "Mantiene la densidad del calendario y el panel del día; el disparador del menú queda lejos del contenido principal.",
+      "tradeoff": "Mantiene la densidad del calendario y el panel del día; el disparador del menú queda lejos del contenido principal. En maximizado el riel se expande a 184 px con las cuatro etiquetas visibles y la celda del calendario baja a 12 px para no desbordar junto al panel del día; en ventana el riel sigue siendo de 56 px.",
       "width": 1440,
       "height": 900
     },
@@ -168,7 +168,7 @@
     {
       "file": "24-novedades-maximizado.html",
       "title": "Novedades · maximizado",
-      "tradeoff": "En pantalla completa el modal se ensancha un 50%: 816 px (antes 544) centrado sobre el inicio, manteniendo el alto disponible para ver más versiones a la vez.",
+      "tradeoff": "En pantalla completa el modal se ensancha un 50%: 816 px (antes 544) centrado sobre el inicio, manteniendo el alto disponible para ver más versiones a la vez. En maximizado el riel se expande a 184 px con las cuatro etiquetas visibles; en ventana sigue siendo de 56 px.",
       "width": 1440,
       "height": 900
     },
