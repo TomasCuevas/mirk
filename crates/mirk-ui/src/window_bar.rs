@@ -203,7 +203,12 @@ pub fn render(
     }
 
     if let Some(update) = update {
-        bar = bar.child(update_chip_view(update, &actions.install_update));
+        bar = bar.child(
+            div()
+                .flex_none()
+                .mr(px(8.0))
+                .child(update_chip_view(update, &actions.install_update)),
+        );
     }
 
     if reading {
