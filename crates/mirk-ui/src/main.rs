@@ -1414,6 +1414,10 @@ impl Shell {
     fn screen_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.t();
         let weak = cx.entity().downgrade();
+        let window_width = effective_screen_width(
+            self.state.window_width,
+            self.state.full_screen() == Some(true),
+        );
 
         let on_open_document: CardAction = Rc::new({
             let weak = weak.clone();
@@ -1503,7 +1507,7 @@ impl Shell {
                         in_flight: self.state.library_loading,
                         error: self.state.library_error.as_ref(),
                         layout: self.state.window_layout,
-                        window_width: self.state.window_width,
+                        window_width,
                         now,
                         t,
                         covers: &self.covers,
@@ -1522,7 +1526,7 @@ impl Shell {
                         in_flight: self.state.library_loading,
                         error: self.state.library_error.as_ref(),
                         layout: self.state.window_layout,
-                        window_width: self.state.window_width,
+                        window_width,
                         t,
                         covers: &self.covers,
                         on_open_document: &on_open_document,
@@ -1639,7 +1643,7 @@ impl Shell {
                         in_flight: self.state.library_loading,
                         error: self.state.library_error.as_ref(),
                         layout: self.state.window_layout,
-                        window_width: self.state.window_width,
+                        window_width,
                         locale: self.state.locale.as_str(),
                         t,
                         covers: &self.covers,
@@ -1654,7 +1658,7 @@ impl Shell {
                         state: &self.history,
                         entries: &self.state.entries,
                         layout: self.state.window_layout,
-                        window_width: self.state.window_width,
+                        window_width,
                         t,
                         covers: &self.covers,
                         actions: &actions,
@@ -2736,6 +2740,23 @@ fn apply_window_layout(window: &mut Window, layout: WindowLayout) {
     }
 }
 
+/// The viewport width the normal screens measure their content against.
+///
+/// The normal screens subtract the compact rail width ([`theme::RAIL_WIDTH`]) and their own side
+/// paddings from the width they receive. When the window is maximized the rail expands to
+/// [`theme::RAIL_EXPANDED_WIDTH`], so those formulas receive the viewport width reduced by the
+/// rail's extra width. Windowed layouts, the reader and onboarding keep the measured viewport.
+pub(crate) fn effective_screen_width(
+    window_width: Option<f64>,
+    expanded_rail: bool,
+) -> Option<f64> {
+    if expanded_rail {
+        window_width.map(|width| width - (theme::RAIL_EXPANDED_WIDTH - theme::RAIL_WIDTH) as f64)
+    } else {
+        window_width
+    }
+}
+
 /// Share of the viewport from the bottom at which Biblioteca appends its next batch (S1).
 const LIBRARY_SCROLL_LOAD_FRACTION: f32 = 0.25;
 
@@ -3446,15 +3467,16 @@ impl Render for Shell {
                 })
                 .ok();
             };
-            // S6: permanent 56 px rail on the left, then the 44 px hairline top row over the scrollable
-            // screen. The reader above keeps the full-width no-rail layout.
+            // S6: permanent rail on the left (56 px windowed, 184 px with labels maximized), then the
+            // 44 px hairline top row over the scrollable screen. The reader above keeps the
+            // full-width no-rail layout.
             root = root.child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(navbar::render(view, t, on_select))
+                    .child(navbar::render(view, t, maximized, on_select))
                     .child(
                         div()
                             .flex_1()
@@ -3840,6 +3862,30 @@ mod tests {
         // Non-finite measurements never trigger a load.
         assert!(!library_scroll_should_load(f32::NAN, 600.0, 800.0));
         assert!(!library_scroll_should_load(0.0, f32::INFINITY, 800.0));
+    }
+
+    #[test]
+    fn the_expanded_rail_only_narrows_the_width_the_screens_measure() {
+        assert_eq!(effective_screen_width(Some(1440.0), false), Some(1440.0));
+        assert_eq!(effective_screen_width(Some(1440.0), true), Some(1312.0));
+        assert_eq!(effective_screen_width(None, false), None);
+        assert_eq!(effective_screen_width(None, true), None);
+
+        let windowed = book_grid::grid_geometry(
+            WindowLayout::Columns3,
+            effective_screen_width(Some(634.0), false),
+        );
+        assert_eq!(
+            windowed,
+            book_grid::grid_geometry(WindowLayout::Columns3, Some(634.0))
+        );
+
+        // Maximized at 1440 px: 1440 - 184 rail - 96 padding = 1160 px beside the expanded rail.
+        let maximized = book_grid::grid_geometry(
+            WindowLayout::Auto,
+            effective_screen_width(Some(1440.0), true),
+        );
+        assert!((maximized.card_width - 148.571_43).abs() < 0.01);
     }
 
     #[test]

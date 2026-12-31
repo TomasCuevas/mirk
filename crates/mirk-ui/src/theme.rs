@@ -5,7 +5,8 @@
 //! screen moved from Svelte to GPUI looks the same on the same canvas.
 //!
 //! The window has two V2 states: the 634 × 844 windowed state and the maximized work area. Every
-//! measurement is sized for the narrowest window first, with the 56 px rail permanent at every width.
+//! measurement is sized for the narrowest window first. The left navigation rail is 56 px and
+//! icon-only in the windowed state, and 184 px with visible labels when the window is maximized.
 
 use std::borrow::Cow;
 
@@ -31,8 +32,20 @@ pub const BRAND_MARK: &[u8] = include_bytes!("../assets/brand-mark.svg");
 /// The canvas: the wallpaper's near-black indigo.
 pub const CANVAS: u32 = 0x0a0714;
 
-/// The permanent left navigation rail's width in CSS pixels (S6).
+/// The compact left navigation rail's width in CSS pixels (S6).
 pub const RAIL_WIDTH: f32 = 56.0;
+
+/// The expanded left navigation rail's width in CSS pixels when the window is maximized.
+pub const RAIL_EXPANDED_WIDTH: f32 = 184.0;
+
+/// The left navigation rail's width for the current window state: compact or expanded.
+pub fn rail_width(expanded: bool) -> f32 {
+    if expanded {
+        RAIL_EXPANDED_WIDTH
+    } else {
+        RAIL_WIDTH
+    }
+}
 
 /// The mark and nothing else: it is not an action colour, and it must not compete with the progress ramp.
 pub fn brand() -> Rgba {
@@ -320,5 +333,18 @@ pub fn load_fonts(cx: &App) {
     ];
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("mirk: the interface fonts could not be loaded: {error:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rail_is_56_px_windowed_and_184_px_when_maximized() {
+        assert_eq!(RAIL_WIDTH, 56.0);
+        assert_eq!(RAIL_EXPANDED_WIDTH, 184.0);
+        assert_eq!(rail_width(false), 56.0);
+        assert_eq!(rail_width(true), 184.0);
     }
 }
